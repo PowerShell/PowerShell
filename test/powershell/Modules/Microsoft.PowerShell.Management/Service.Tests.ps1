@@ -180,8 +180,35 @@ emit_list() {
 }
 # a query for a single unit is answered the way systemctl does: from the enumeration
 # tables and from what has been started or stopped
+# What was started or stopped since, the way the manager reports it: 'active running' or
+# 'inactive dead' for the unit, and nothing when neither happened.
+unit_state() {
+    local unit="$1" line state=""
+    while IFS= read -r line; do
+        case "$line" in
+            "start --no-ask-password -- $unit"|"restart --no-ask-password -- $unit") state="active running" ;;
+            "stop --no-ask-password -- $unit") state="inactive dead" ;;
+        esac
+    done < "$PS_SERVICE_SHIM_LOG"
+    printf '%s' "$state"
+}
+# 'systemctl list-units' reports the units as the manager knows them, so like the real one
+# its table reflects what was started or stopped since
+list_units() {
+    local line unit load active sub rest state
+    set -f
+    while IFS= read -r line; do
+        [ -z "$line" ] && continue
+        set -- $line
+        unit="$1"; load="$2"; active="$3"; sub="$4"; shift 4; rest="$*"
+        state="$(unit_state "$unit")"
+        if [ -n "$state" ]; then active="${state% *}"; sub="${state#* }"; fi
+        printf '%s %s %s %s%s\n' "$unit" "$load" "$active" "$sub" "${rest:+ $rest}"
+    done <<< "$PS_SERVICE_SHIM_STDOUT"
+    set +f
+}
 emit_unit() {
-    local unit="$1" load="" active="" sub="" description="" filestate="" line
+    local unit="$1" load="" active="" sub="" description="" filestate="" line state
     while IFS= read -r line; do
         set -- $line
         if [ "$1" = "$unit" ]; then load="$2"; active="$3"; sub="$4"; shift 4; description="$*"; fi
@@ -192,12 +219,8 @@ emit_unit() {
     done <<< "$PS_SERVICE_SHIM_UF_STDOUT"
     [ "$filestate" = "alias" ] && filestate=""
     if [ -z "$load" ] && [ -n "$filestate" ]; then load="loaded"; fi
-    while IFS= read -r line; do
-        case "$line" in
-            "start --no-ask-password -- $unit"|"restart --no-ask-password -- $unit") active="active"; sub="running" ;;
-            "stop --no-ask-password -- $unit") active="inactive"; sub="dead" ;;
-        esac
-    done < "$PS_SERVICE_SHIM_LOG"
+    state="$(unit_state "$unit")"
+    if [ -n "$state" ]; then active="${state% *}"; sub="${state#* }"; fi
     if [ -z "$load" ]; then
         # the manager reports a unit it doesn't know by its load state, and exits 0
         printf 'LoadState=not-found\nId=%s\nActiveState=inactive\nSubState=dead\nDescription=%s\nUnitFileState=\n' "$unit" "$unit"
@@ -298,7 +321,8 @@ case "$1" in
         esac ;;
     managername) printf '%s\n' "${PS_SERVICE_SHIM_DOMAIN:-System}"; exit 0 ;;
     --list) stdout="$PS_SERVICE_SHIM_RC_LIST_STDOUT"; enum=1 ;;
-    list-units|list|--all|--status-all) stdout="$PS_SERVICE_SHIM_STDOUT"; enum=1 ;;
+    list-units) stdout="$(list_units)"; enum=1 ;;
+    list|--all) stdout="$PS_SERVICE_SHIM_STDOUT"; enum=1 ;;
     *) stdout="$PS_SERVICE_SHIM_STDOUT" ;;
 esac
 if [ "$1" = "list" ] && [ -n "$stdout" ]; then

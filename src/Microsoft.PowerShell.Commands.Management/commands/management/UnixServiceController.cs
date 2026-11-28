@@ -639,6 +639,11 @@ namespace Microsoft.PowerShell.Commands
         {
             _dependentServices = null;
             _servicesDependedOn = null;
+
+            // The state isn't known until the manager has answered again. From here on the
+            // controller is unresolved, so that a query that fails half-way leaves it that
+            // way: a later read asks again instead of going by the state from before.
+            _resolved = false;
             switch (ManagerKind)
             {
                 case ServiceManagerKind.Systemd:
@@ -656,13 +661,13 @@ namespace Microsoft.PowerShell.Commands
                     // script; this runs the one of this service.
                     if (TryQuerySysVStatus())
                     {
+                        _resolved = true;
                         return;
                     }
 
                     break;
             }
 
-            _resolved = false;
             Resolve();
         }
 
@@ -1620,7 +1625,9 @@ namespace Microsoft.PowerShell.Commands
         {
             // Adopt the canonical native name so that subsequent operations target the
             // service that was actually resolved, even when the lookup only matched
-            // case-insensitively.
+            // case-insensitively. A stop this controller asked for is its own to keep: the
+            // service the manager reported knows nothing about it.
+            bool stopPending = _stopPending;
             CopyStateFrom(match);
 
             // From now on the name is the one the manager reported, not one typed by a user.
@@ -1630,7 +1637,7 @@ namespace Microsoft.PowerShell.Commands
             _servicesDependedOn = null;
 
             // A stop that the manager has reported as finished isn't pending any longer.
-            _stopPending &= match._status != ServiceControllerStatus.Stopped;
+            _stopPending = stopPending && match._status != ServiceControllerStatus.Stopped;
         }
 
         private void AttachDisplaySettings()
