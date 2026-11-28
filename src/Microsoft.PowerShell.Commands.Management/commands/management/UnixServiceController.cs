@@ -86,6 +86,10 @@ namespace Microsoft.PowerShell.Commands
         // Whether the name was typed by a user, which allows the Windows-style lookup that
         // isn't case-sensitive. A name reported by the manager is only matched exactly.
         private bool _nameFromUser;
+
+        // Whether a stop was asked for that the manager hasn't reported as finished. Only
+        // launchd needs this: its stop command doesn't wait.
+        private bool _stopPending;
         private string _displayName = string.Empty;
         private string? _description;
         private ServiceControllerStatus _status;
@@ -200,7 +204,7 @@ namespace Microsoft.PowerShell.Commands
                         FormatMessage(ServiceResources.NoServiceFoundForGivenName, Name));
                 }
 
-                return _status;
+                return CurrentStatus;
             }
 
             internal set
@@ -208,6 +212,12 @@ namespace Microsoft.PowerShell.Commands
                 _status = value;
             }
         }
+
+        /// <summary>The status as the manager reported it, with a stop that is still pending.</summary>
+        private ServiceControllerStatus CurrentStatus
+            => _stopPending && _status is ServiceControllerStatus.Running or ServiceControllerStatus.StartPending
+                ? ServiceControllerStatus.StopPending
+                : _status;
 
         /// <summary>
         /// Gets a value indicating whether the manager positively reported the status. A
@@ -244,13 +254,24 @@ namespace Microsoft.PowerShell.Commands
             // found: by name, by display name, or in a listing.
             if (_description is not null
                 || ManagerKind != ServiceManagerKind.Systemd
-                || _catalog is null
-                || _catalog.DescriptionsLoaded)
+                || _catalog is null)
             {
                 return;
             }
 
+            // The lookup fills in the services of the catalog, and only does anything the
+            // first time. A controller that was copied from one of them, a dependency for
+            // example, isn't one of them: it takes the result over, whenever it was copied.
             LoadMissingDescriptions(_catalog, OwnerToken);
+            foreach (UnixServiceController service in _catalog.Services)
+            {
+                if (string.Equals(service.Name, Name, StringComparison.Ordinal) && service._description is not null)
+                {
+                    _description = service._description;
+                    _displayName = service._displayName;
+                    break;
+                }
+            }
         }
 
         /// <summary>Gets the sub state of a systemd service when available.</summary>
@@ -265,7 +286,7 @@ namespace Microsoft.PowerShell.Commands
             get
             {
                 Resolve();
-                return _exists && (_status is ServiceControllerStatus.Running or ServiceControllerStatus.StartPending);
+                return _exists && CurrentStatus is ServiceControllerStatus.Running or ServiceControllerStatus.StartPending;
             }
         }
 
@@ -452,12 +473,31 @@ namespace Microsoft.PowerShell.Commands
         /// <returns>All services reported by the service manager, sorted by name.</returns>
         internal static UnixServiceController[] EnumerateServices(Guid? ownerToken, out ServiceManagerKind managerKind)
         {
+            return EnumerateServices(ownerToken, onlyManager: null, out managerKind);
+        }
+
+        /// <summary>
+        /// Enumerates the services of one manager, or of the first one that answers.
+        /// </summary>
+        /// <param name="ownerToken">The invocation token used to correlate the enumeration
+        /// commands with the owning cmdlet run for cancellation.</param>
+        /// <param name="onlyManager">The one manager to ask, or null to ask the managers in
+        /// order of preference until one answers.</param>
+        /// <param name="managerKind">The manager that answered.</param>
+        /// <returns>All services reported by the service manager, sorted by name.</returns>
+        private static UnixServiceController[] EnumerateServices(Guid? ownerToken, ServiceManagerKind? onlyManager, out ServiceManagerKind managerKind)
+        {
             // Enumeration queries run on a transient instance carrying the caller's
             // invocation token, so cancellation reaches the manager commands.
             var query = new UnixServiceController { OwnerToken = ownerToken };
             Win32Exception? preferredFailure = null;
             foreach ((string control, string status, ServiceManagerKind kind) in FindAvailableManagers())
             {
+                if (onlyManager is ServiceManagerKind requested && requested != kind)
+                {
+                    continue;
+                }
+
                 List<UnixServiceController> services;
                 try
                 {
@@ -499,6 +539,11 @@ namespace Microsoft.PowerShell.Commands
         public void Start()
         {
             RunManagerOperation("start");
+            _stopPending = false;
+
+            // The start commands return once the start job is done, and the job succeeded
+            // when the command did: a oneshot unit can have completed, and be inactive
+            // again, by now. The state the manager reports is read by Refresh().
             Status = ServiceControllerStatus.Running;
             StatusKnown = true;
         }
@@ -513,8 +558,20 @@ namespace Microsoft.PowerShell.Commands
             if (!StatusKnown || Status is ServiceControllerStatus.Running or ServiceControllerStatus.StartPending or ServiceControllerStatus.StopPending)
             {
                 RunManagerOperation("stop");
+
+                if (ManagerKind == ServiceManagerKind.LaunchD)
+                {
+                    // The stop commands of systemd, sysvinit and OpenRC return once the
+                    // service has stopped. launchd's only asks the job to terminate: the
+                    // stop is pending for as long as the manager still sees a process, which
+                    // is what a wait for the stopped state goes by.
+                    _stopPending = true;
+                    Refresh();
+                    return;
+                }
             }
 
+            _stopPending = false;
             Status = ServiceControllerStatus.Stopped;
             StatusKnown = true;
         }
@@ -526,6 +583,7 @@ namespace Microsoft.PowerShell.Commands
         public void Restart()
         {
             RunManagerOperation("restart");
+            _stopPending = false;
             Status = ServiceControllerStatus.Running;
             StatusKnown = true;
         }
@@ -609,11 +667,11 @@ namespace Microsoft.PowerShell.Commands
         }
 
         /// <summary>
-        /// Queries the status of a SysV init script the way 'service --status-all'
-        /// determines it, for this script alone.
+        /// Queries the status of a SysV init script through its 'status' action, for this
+        /// script alone, and reads the answer the way 'service --status-all' does.
         /// </summary>
-        /// <returns>True when the status was determined. False when only an enumeration
-        /// can say whether the service still exists and what its status is.</returns>
+        /// <returns>True when the status was determined, which includes an unknown one. False
+        /// when only an enumeration can say whether the service still exists.</returns>
         private bool TryQuerySysVStatus()
         {
             string? control = FindCommandOnPath("service", GetPathDirectories());
@@ -622,27 +680,35 @@ namespace Microsoft.PowerShell.Commands
                 return false;
             }
 
-            // Some init scripts write their status to standard error.
-            (string stdout, string stderr, int exitCode) = Execute(CreateStartInfo(control, new[] { Name, "status" }));
+            // Some init scripts write their status to standard error, and the wording of the
+            // answer is read, so it must not depend on the locale of the user.
+            ProcessStartInfo startInfo = CreateStartInfo(control, new[] { Name, "status" });
+            UseEnglishLocale(startInfo);
+            (string stdout, string stderr, int exitCode) = Execute(startInfo);
             string output = stdout + stderr;
 
-            // Two answers aren't a status: that of a script without a 'status' action,
-            // which prints its usage, and that of the wrapper for a service it doesn't
-            // know. Both are left to the enumeration: only it can tell a service that is
-            // gone from one that is stopped.
-            if (output.Contains("usage:", StringComparison.OrdinalIgnoreCase)
-                || output.Contains("unrecognized service", StringComparison.OrdinalIgnoreCase))
+            // The wrapper's answer for a service it doesn't know isn't a status. It is left
+            // to the enumeration: only it can tell a service that is gone from one that is
+            // stopped.
+            if (output.Contains("unrecognized service", StringComparison.OrdinalIgnoreCase))
             {
                 return false;
             }
 
-            // What remains is a status action that ran. Like for the wrapper, the script is
-            // taken for running when it succeeded and said something, and for stopped
-            // otherwise.
-            Status = exitCode == 0 && output.Length > 0
-                ? ServiceControllerStatus.Running
-                : ServiceControllerStatus.Stopped;
-            StatusKnown = true;
+            // The wrapper takes a script that answers with its usage for one of unknown
+            // status, as it has no 'status' action. Otherwise LSB has the action tell by its
+            // exit code: 0 when the service is running and 3 when it isn't. Like the
+            // wrapper, a script is taken for running when it exits 0 and says something, and
+            // for stopped when it says nothing at all. Anything else doesn't say, the 4 of
+            // the LSB for an unknown status included.
+            bool answersWithUsage = output.Contains("usage:", StringComparison.OrdinalIgnoreCase);
+            Status = ServiceControllerStatus.Stopped;
+            if (!answersWithUsage && exitCode == 0 && output.Length > 0)
+            {
+                Status = ServiceControllerStatus.Running;
+            }
+
+            StatusKnown = !answersWithUsage && exitCode is 0 or 3;
             return true;
         }
 
@@ -1075,20 +1141,30 @@ namespace Microsoft.PowerShell.Commands
             // The properties are requested in 'key=value' form and read by key: systemctl
             // doesn't preserve the order of the requested properties. '--' ends the options,
             // so that a unit name can't be taken for one.
-            string output;
-            try
+            string? control = FindCommandOnPath("systemctl", GetPathDirectories());
+            if (control is null)
             {
-                output = new UnixServiceController { OwnerToken = ownerToken }.RunQueryCommand(
-                    "systemctl",
-                    new[] { "show", "--property=LoadState,Id,ActiveState,SubState,Description,UnitFileState", "--no-pager", "--", unit });
-            }
-            catch (Win32Exception)
-            {
-                // The manager doesn't know a unit by that name, or didn't answer.
-                return null;
+                throw NewServiceManagerNotFoundException();
             }
 
-            return UnixServiceParser.CreateFromSystemdUnitProperties(output);
+            var query = new UnixServiceController { OwnerToken = ownerToken };
+            (string stdout, string stderr, int exitCode) = query.Execute(
+                CreateStartInfo(control, new[] { "show", "--property=LoadState,Id,ActiveState,SubState,Description,UnitFileState", "--no-pager", "--", unit }));
+
+            // A unit the manager doesn't know is reported with that load state. An answer
+            // without one isn't an answer: the manager isn't running, or didn't let the user
+            // ask. That isn't a missing unit. Taken for one, a lookup would go on to a
+            // differently cased service, and have a cmdlet operate on that one.
+            UnixServiceController? service = UnixServiceParser.CreateFromSystemdUnitProperties(stdout);
+            if (service is null && !stdout.Contains("LoadState=", StringComparison.Ordinal))
+            {
+                ThrowManagerFailure(exitCode, FailureDetail(stderr, stdout));
+            }
+
+            // A unit that isn't listed, like an instance of a template, is known through
+            // this query only. It is to look like the services of the enumeration.
+            service?.AttachDisplaySettings();
+            return service;
         }
 
         private static string UnitForTypedName(string name)
@@ -1213,7 +1289,7 @@ namespace Microsoft.PowerShell.Commands
                     UseEnglishLocale(startInfo);
                 }
 
-                (_, string stderr, int exitCode) = Execute(startInfo);
+                (string stdout, string stderr, int exitCode) = Execute(startInfo);
                 if (exitCode == 0)
                 {
                     return;
@@ -1226,7 +1302,7 @@ namespace Microsoft.PowerShell.Commands
                 // and failed has already done what it does, and must not do it twice.
                 if (isRoot || !canElevate || !IsDeniedToUser(stderr))
                 {
-                    ThrowManagerFailure(exitCode, stderr);
+                    ThrowManagerFailure(exitCode, FailureDetail(stderr, stdout));
                 }
             }
 
@@ -1247,7 +1323,7 @@ namespace Microsoft.PowerShell.Commands
             // sudo's own diagnostics are recognized by their wording as well.
             UseEnglishLocale(elevatedStartInfo);
 
-            (_, string elevatedStderr, int elevatedExitCode) = Execute(elevatedStartInfo);
+            (string elevatedStdout, string elevatedStderr, int elevatedExitCode) = Execute(elevatedStartInfo);
             if (elevatedExitCode != 0)
             {
                 if (HasSudoAuthorizationFailure(elevatedStderr))
@@ -1255,8 +1331,15 @@ namespace Microsoft.PowerShell.Commands
                     throw NewSudoRequiredException();
                 }
 
-                ThrowManagerFailure(elevatedExitCode, elevatedStderr);
+                ThrowManagerFailure(elevatedExitCode, FailureDetail(elevatedStderr, elevatedStdout));
             }
+        }
+
+        // What a failed command reported. Init scripts often write what went wrong to
+        // standard output only.
+        private static string FailureDetail(string stderr, string stdout)
+        {
+            return stderr.Trim().Length > 0 ? stderr : stdout;
         }
 
         private static void UseEnglishLocale(ProcessStartInfo startInfo)
@@ -1404,7 +1487,21 @@ namespace Microsoft.PowerShell.Commands
             // failed half-way would otherwise leave the controller resolved and without
             // its service, so that later reads report a service as gone when all that
             // happened is that the manager didn't answer.
-            UnixServiceController[] catalog = EnumerateServices(OwnerToken, out ServiceManagerKind managerKind);
+            UnixServiceController[] catalog;
+            ServiceManagerKind managerKind;
+            if (_nameFromUser)
+            {
+                // A name typed by a user is looked for across the managers.
+                catalog = EnumerateServices(OwnerToken, out managerKind);
+            }
+            else
+            {
+                // A service the manager reported stays with that manager. A failure of it is
+                // reported as it is, instead of being answered by the service of another
+                // manager that happens to have the same name.
+                catalog = EnumerateServices(OwnerToken, ManagerKind, out managerKind);
+            }
+
             UnixServiceController? match = LookupName(Name, catalog, managerKind, OwnerToken, _nameFromUser);
             if (match is not null)
             {
@@ -1510,6 +1607,7 @@ namespace Microsoft.PowerShell.Commands
             _description = source._description;
             _status = source._status;
             StatusKnown = source.StatusKnown;
+            _stopPending = source._stopPending;
             StartType = source.StartType;
             SubState = source.SubState;
             UnitFileState = source.UnitFileState;
@@ -1530,6 +1628,9 @@ namespace Microsoft.PowerShell.Commands
             _resolved = true;
             _dependentServices = null;
             _servicesDependedOn = null;
+
+            // A stop that the manager has reported as finished isn't pending any longer.
+            _stopPending &= match._status != ServiceControllerStatus.Stopped;
         }
 
         private void AttachDisplaySettings()

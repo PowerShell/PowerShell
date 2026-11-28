@@ -376,6 +376,11 @@ namespace Microsoft.PowerShell.Commands
 
         private ServiceController[] _allServices;
 
+#if UNIX
+        // Whether the enumeration was taken for a record before the one being processed.
+        private bool _enumerationFromEarlierRecord;
+#endif
+
         internal ServiceController GetOneService(string nameOfService)
         {
             Dbg.Assert(!WildcardPattern.ContainsWildcardCharacters(nameOfService), "Caller should verify that nameOfService doesn't contain wildcard characters");
@@ -385,14 +390,30 @@ namespace Microsoft.PowerShell.Commands
 #if UNIX
                 // Look the name up in the cmdlet's enumeration first: resolving each name
                 // through a new controller would enumerate the whole catalog again for
-                // every name. An enumeration that doesn't contain the name is conclusive.
+                // every name.
                 UnixServiceController sc;
                 if (AllServices.Length > 0)
                 {
                     sc = UnixServiceController.FindService(nameOfService, AllServices, ServiceInvocationToken);
                     if (sc is null)
                     {
-                        return null;
+                        // An enumeration that doesn't contain the name is conclusive, unless
+                        // it was taken for an earlier record: the service may have been
+                        // added since.
+                        if (!_enumerationFromEarlierRecord)
+                        {
+                            return null;
+                        }
+
+                        RenewEnumeration();
+                        return GetOneService(nameOfService);
+                    }
+
+                    // An enumeration of an earlier record says that the service exists, but
+                    // not what state it is in now.
+                    if (_enumerationFromEarlierRecord)
+                    {
+                        sc = sc.CreateInvocationLocal(ServiceInvocationToken);
                     }
                 }
                 else
@@ -429,6 +450,13 @@ namespace Microsoft.PowerShell.Commands
         internal List<ServiceController> MatchingServices()
         {
             List<ServiceController> matchingServices;
+#if UNIX
+            // This is called once per record. An enumeration that is already there was
+            // taken for an earlier record: names that arrive through the pipeline come one
+            // record at a time, and an earlier record, or a cmdlet further up the pipeline,
+            // may have changed a service since.
+            _enumerationFromEarlierRecord = _allServices is not null;
+#endif
             try
             {
                 switch (selectionMode)
@@ -504,17 +532,18 @@ namespace Microsoft.PowerShell.Commands
 
                 if (WildcardPattern.ContainsWildcardCharacters(pattern))
                 {
-                    ServiceController[] allServices = AllServices;
-
-                    // The pattern is adapted to the way the manager reports names, which
-                    // the services of the enumeration all have in common.
-                    WildcardPattern wildcard = allServices.Length > 0
-                        ? WildcardPattern.Get(NormalizeServiceNamePattern(pattern, allServices[0]), WildcardOptions.IgnoreCase)
-                        : WildcardPattern.Get(pattern, WildcardOptions.IgnoreCase);
-                    foreach (ServiceController service in allServices)
+#if UNIX
+                    // A pattern is matched against every service, so the enumeration has to
+                    // be the one of this record.
+                    RenewEnumeration();
+#endif
+                    foreach (ServiceController service in AllServices)
                     {
-                        if (!wildcard.IsMatch(service.ServiceName))
+                        if (!NamePatternMatches(pattern, service.ServiceName, service))
+                        {
                             continue;
+                        }
+
                         found = true;
                         IncludeExcludeAdd(matchingServices, service, true);
                     }
@@ -567,6 +596,11 @@ namespace Microsoft.PowerShell.Commands
                 WildcardPattern wildcard =
                     WildcardPattern.Get(pattern, WildcardOptions.IgnoreCase);
                 bool found = false;
+#if UNIX
+                // A pattern is matched against every service, so the enumeration has to be
+                // the one of this record.
+                RenewEnumeration();
+#endif
                 foreach (ServiceController service in AllServices)
                 {
                     if (!wildcard.IsMatch(service.DisplayName))
@@ -677,14 +711,57 @@ namespace Microsoft.PowerShell.Commands
             bool byDisplayName = selectionMode == SelectionMode.DisplayName;
             foreach (string pattern in matchList)
             {
-                WildcardPattern wildcard = WildcardPattern.Get(
-                    byDisplayName ? pattern : NormalizeServiceNamePattern(pattern, service),
-                    WildcardOptions.IgnoreCase);
-                if (wildcard.IsMatch(serviceID))
+                if (byDisplayName
+                    ? WildcardPattern.Get(pattern, WildcardOptions.IgnoreCase).IsMatch(serviceID)
+                    : NamePatternMatches(pattern, serviceID, service))
+                {
                     return true;
+                }
             }
 
             return false;
+        }
+
+#if UNIX
+        /// <summary>
+        /// Takes the enumeration again when the one there was taken for an earlier record,
+        /// so that whatever goes by it next sees the services of this record.
+        /// </summary>
+        private void RenewEnumeration()
+        {
+            if (_enumerationFromEarlierRecord)
+            {
+                _allServices = null;
+                _enumerationFromEarlierRecord = false;
+            }
+        }
+#endif
+
+        /// <summary>
+        /// Tells whether a pattern given for service names matches the name of a service.
+        /// </summary>
+        /// <param name="pattern">The pattern given for a name.</param>
+        /// <param name="serviceName">The name reported for the service.</param>
+        /// <param name="service">The service the pattern is matched against.</param>
+        /// <returns>True when the pattern matches the name.</returns>
+        private static bool NamePatternMatches(string pattern, string serviceName, ServiceController service)
+        {
+            if (WildcardPattern.Get(pattern, WildcardOptions.IgnoreCase).IsMatch(serviceName))
+            {
+                return true;
+            }
+
+#if UNIX
+            // A pattern is tried as it was given first, because a name can itself end in the
+            // unit suffix: '-Exclude foo.service' means the service 'foo.service', the unit
+            // 'foo.service.service', and not every 'foo'. Only a pattern that doesn't match
+            // is tried with the suffix left off, for the names that don't carry it.
+            string withoutSuffix = NormalizeServiceNamePattern(pattern, service);
+            return withoutSuffix != pattern
+                && WildcardPattern.Get(withoutSuffix, WildcardOptions.IgnoreCase).IsMatch(serviceName);
+#else
+            return false;
+#endif
         }
 
         /// <summary>
