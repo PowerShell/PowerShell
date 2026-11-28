@@ -2729,9 +2729,6 @@ namespace Microsoft.PowerShell
                 {
                     ControlSequenceLength(str, ref i);
                 }
-
-                // If offset != i, we're in the middle of a sequence, which the caller should avoid,
-                // but we'll tolerate.
                 while (i < str.Length)
                 {
                     escapeSequenceAdjustment += ControlSequenceLength(str, ref i);
@@ -2739,12 +2736,86 @@ namespace Microsoft.PowerShell
             }
 
             int length = 0;
-            foreach (char c in str)
+            var enumerator = StringInfo.GetTextElementEnumerator(str);
+            while (enumerator.MoveNext())
             {
-                length += LengthInBufferCells(c);
+                length += GraphemeWidth((string)enumerator.Current);
             }
 
             return length - offset - escapeSequenceAdjustment;
+        }
+
+        private static int GraphemeWidth(string grapheme)
+        {
+            int width = 0;
+            bool sawBase = false;
+            foreach (var rune in grapheme.EnumerateRunes())
+            {
+                if (IsZeroWidth(rune))
+                {
+                    continue;
+                }
+
+                int w = RuneWidth(rune);
+                if (!sawBase)
+                {
+                    width = w;
+                    sawBase = true;
+                }
+                else if (w == 2)
+                {
+                    width = 2;
+                }
+            }
+
+            return sawBase ? width : 1;
+        }
+
+        private static int RuneWidth(Rune rune)
+        {
+            int v = rune.Value;
+
+            if ((v >= 0x1100 && v <= 0x115F)
+             || (v >= 0x2E80 && v <= 0x303E)
+             || (v >= 0x3041 && v <= 0x33FF)
+             || (v >= 0x3400 && v <= 0x4DBF)
+             || (v >= 0x4E00 && v <= 0x9FFF)
+             || (v >= 0xA000 && v <= 0xA4CF)
+             || (v >= 0xAC00 && v <= 0xD7A3)
+             || (v >= 0xF900 && v <= 0xFAFF)
+             || (v >= 0xFE30 && v <= 0xFE4F)
+             || (v >= 0xFF00 && v <= 0xFF60)
+             || (v >= 0xFFE0 && v <= 0xFFE6))
+            {
+                return 2;
+            }
+
+            if ((v >= 0x2600 && v <= 0x27BF)
+             || (v >= 0x2B00 && v <= 0x2BFF))
+            {
+                return 2;
+            }
+
+            if ((v >= 0x1F000 && v <= 0x1FFFD)
+             || (v >= 0x20000 && v <= 0x3FFFD))
+            {
+                return 2;
+            }
+
+            return 1;
+        }
+
+        private static bool IsZeroWidth(Rune rune)
+        {
+            int v = rune.Value;
+            return v == 0x200D
+                || v == 0x200C
+                || (v >= 0xFE00 && v <= 0xFE0F)
+                || (v >= 0x0300 && v <= 0x036F)
+                || (v >= 0x1AB0 && v <= 0x1AFF)
+                || (v >= 0x1DC0 && v <= 0x1DFF)
+                || (v >= 0x20D0 && v <= 0x20FF)
+                || (v >= 0xFE20 && v <= 0xFE2F);
         }
 
         internal static int LengthInBufferCells(char c)
