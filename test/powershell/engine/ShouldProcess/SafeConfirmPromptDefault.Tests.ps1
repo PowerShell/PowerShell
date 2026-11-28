@@ -22,7 +22,13 @@ function Test-It {
 }
 Test-It -Confirm
 "@
-        $out = '' | pwsh -NoProfile -Command $script
+        try {
+            [System.Management.Automation.Internal.InternalTestHooks]::SetTestHook('ForcePromptForChoiceDefaultOption', $true)
+            $out = & ([scriptblock]::Create($script))
+        }
+        finally {
+            [System.Management.Automation.Internal.InternalTestHooks]::SetTestHook('ForcePromptForChoiceDefaultOption', $false)
+        }
         $out | Should -Contain 'skipped'
         $out | Should -Not -Contain 'did it'
     }
