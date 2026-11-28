@@ -1202,7 +1202,7 @@ namespace Microsoft.PowerShell.Commands
             }
         }
 
-        private void ThrowManagerFailure(int exitCode, string stderr)
+        private static void ThrowManagerFailure(int exitCode, string stderr)
         {
             string detail = stderr.TrimEnd();
             throw new Win32Exception(
