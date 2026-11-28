@@ -15,6 +15,7 @@ using System.IO; // Path, File
 using System.Management.Automation; // PSObject
 using System.ServiceProcess;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -434,6 +435,7 @@ namespace Microsoft.PowerShell.Commands
                 }
             }
         }
+
         /// <summary>
         /// Enumerates all services known to the service manager.
         /// </summary>
@@ -579,19 +581,69 @@ namespace Microsoft.PowerShell.Commands
         {
             _dependentServices = null;
             _servicesDependedOn = null;
-            if (ManagerKind == ServiceManagerKind.Systemd)
+            switch (ManagerKind)
             {
-                // A single-unit query is much cheaper than enumerating the whole catalog.
-                UnixServiceController? current = QueryUnit();
-                if (current is not null)
-                {
-                    CopyFrom(current);
-                    return;
-                }
+                case ServiceManagerKind.Systemd:
+                    // A single-unit query is much cheaper than enumerating the whole catalog.
+                    if (QueryUnit() is UnixServiceController current)
+                    {
+                        CopyFrom(current);
+                        return;
+                    }
+
+                    break;
+
+                case ServiceManagerKind.SysVInit:
+                    // An enumeration runs the 'status' action of every installed init
+                    // script; this runs the one of this service.
+                    if (TryQuerySysVStatus())
+                    {
+                        return;
+                    }
+
+                    break;
             }
 
             _resolved = false;
             Resolve();
+        }
+
+        /// <summary>
+        /// Queries the status of a SysV init script the way 'service --status-all'
+        /// determines it, for this script alone.
+        /// </summary>
+        /// <returns>True when the status was determined. False when only an enumeration
+        /// can say whether the service still exists and what its status is.</returns>
+        private bool TryQuerySysVStatus()
+        {
+            string? control = FindCommandOnPath("service", GetPathDirectories());
+            if (control is null)
+            {
+                return false;
+            }
+
+            // Some init scripts write their status to standard error.
+            (string stdout, string stderr, int exitCode) = Execute(CreateStartInfo(control, new[] { Name, "status" }));
+            string output = stdout + stderr;
+
+            // Two answers aren't a status: that of a script without a 'status' action,
+            // which prints its usage, and that of the wrapper for a service it doesn't
+            // know. Both are left to the enumeration: only it can tell a service that is
+            // gone from one that is stopped.
+            if (output.Contains("usage:", StringComparison.OrdinalIgnoreCase)
+                || output.Contains("unrecognized service", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            // What remains is a status action that ran. Like for the wrapper, the script is
+            // taken for running when it succeeded and said something, and for stopped
+            // otherwise.
+            Status = exitCode == 0 && output.Length > 0
+                ? ServiceControllerStatus.Running
+                : ServiceControllerStatus.Stopped;
+            StatusKnown = true;
+            return true;
         }
 
         /// <summary>Releases resources used by the service controller.</summary>
@@ -605,8 +657,14 @@ namespace Microsoft.PowerShell.Commands
 
         /// <summary>
         /// Creates a controller for this service that belongs to the given cmdlet invocation
-        /// and queries its current state from the manager.
+        /// and brings its state up to date.
         /// </summary>
+        /// <remarks>
+        /// The state is read for each record when it is processed: an enumeration taken at
+        /// an earlier record can be outdated by then, for example in
+        /// 'Get-Service a,b | Start-Service -PassThru | Stop-Service'. It costs a query for
+        /// that service alone wherever the manager has one.
+        /// </remarks>
         /// <param name="ownerToken">The token of the consuming cmdlet invocation.</param>
         /// <returns>A controller owned by the invocation.</returns>
         internal UnixServiceController CreateInvocationLocal(Guid ownerToken)
@@ -616,43 +674,7 @@ namespace Microsoft.PowerShell.Commands
             // cancellable by it.
             var local = new UnixServiceController { OwnerToken = ownerToken };
             local.CopyStateFrom(this);
-
-            // Each record is refreshed when it is processed: an enumeration taken at an
-            // earlier record can be outdated by now, for example in
-            // 'Get-Service a,b | Start-Service -PassThru | Stop-Service'.
             local.Refresh();
-            local.AttachDisplaySettings();
-            return local;
-        }
-
-        /// <summary>
-        /// Creates a controller for this service that belongs to the given cmdlet invocation,
-        /// with its state brought up to date from an enumeration that the invocation took.
-        /// Used for managers that have no query for a single service.
-        /// </summary>
-        /// <param name="ownerToken">The token of the consuming cmdlet invocation.</param>
-        /// <param name="catalog">An enumeration of all services.</param>
-        /// <returns>A controller owned by the invocation.</returns>
-        internal UnixServiceController CreateInvocationLocal(Guid ownerToken, UnixServiceController[] catalog)
-        {
-            var local = new UnixServiceController { OwnerToken = ownerToken };
-            local.CopyStateFrom(this);
-
-            // A piped service has its own canonical name, so it is matched exactly: a
-            // differently cased service must never be operated on in its place.
-            UnixServiceController? match = MatchExact(catalog, Name);
-            if (match is not null)
-            {
-                local.CopyFrom(match);
-            }
-            else
-            {
-                // Not in that enumeration: ask the manager again instead of keeping a
-                // possibly outdated status and existence. The copy counts as resolved
-                // already, so it takes Refresh() to query the manager.
-                local.Refresh();
-            }
-
             local.AttachDisplaySettings();
             return local;
         }
@@ -808,35 +830,63 @@ namespace Microsoft.PowerShell.Commands
             return UnixServiceNativeMethods.CanExecute(path);
         }
 
-        private static readonly string[] SudoAuthorizationFailures =
+        // The diagnostics of sudo that say the command was not run for lack of
+        // authentication. sudo prints them through its warning function, which prefixes
+        // them with its program name. sudo is started with an English locale, so their
+        // wording is fixed.
+        private static readonly string[] SudoAuthenticationFailures =
         {
             "password is required",
             "incorrect password",
-            "not in the sudoers file",
-            "not allowed",
             "must have a tty",
             "no tty present",
+            "a terminal is required",
+        };
+
+        // The denials of the sudoers policy. The plugin prints them without the prefix, so
+        // they are recognized by their whole format: the output of the command shares the
+        // stream, and a line that merely contains similar words isn't one of sudo's.
+        private static readonly Regex[] SudoersDenials =
+        {
+            // Sorry, user bob is not allowed to execute 'systemctl stop sshd.service' as root on host.
+            new(@"^Sorry, user \S+ is not allowed to execute '.+' as \S+ on \S+\.", RegexOptions.CultureInvariant),
+
+            // Sorry, user bob may not run sudo on host.
+            new(@"^Sorry, user \S+ may not run sudo on \S+\.", RegexOptions.CultureInvariant),
+
+            // bob is not in the sudoers file. Older versions add: This incident will be reported.
+            new(@"^\S+ is not in the sudoers file\.", RegexOptions.CultureInvariant),
+
+            // bob is not allowed to run sudo on host.
+            new(@"^\S+ is not allowed to run sudo on \S+\.", RegexOptions.CultureInvariant),
         };
 
         private static bool HasSudoAuthorizationFailure(string stderr)
         {
-            // sudo is started with an English locale, so its own diagnostics are recognized
-            // by their wording. Only an authorization failure means that elevation is
-            // unavailable. A warning, such as a host name that can't be resolved, is followed
-            // by the command running as usual: what the command then reported is the failure.
+            // Only an authorization failure means that elevation is unavailable. A warning,
+            // such as a host name that can't be resolved, is followed by the command running
+            // as usual: what the command then reported is the failure.
             foreach (string rawLine in stderr.Split('\n'))
             {
                 string line = rawLine.TrimStart();
-                if (!line.StartsWith(SudoDiagnosticPrefix, StringComparison.Ordinal))
+                if (line.StartsWith(SudoDiagnosticPrefix, StringComparison.Ordinal))
                 {
-                    continue;
-                }
-
-                foreach (string phrase in SudoAuthorizationFailures)
-                {
-                    if (line.Contains(phrase, StringComparison.OrdinalIgnoreCase))
+                    foreach (string phrase in SudoAuthenticationFailures)
                     {
-                        return true;
+                        if (line.Contains(phrase, StringComparison.OrdinalIgnoreCase))
+                        {
+                            return true;
+                        }
+                    }
+                }
+                else
+                {
+                    foreach (Regex denial in SudoersDenials)
+                    {
+                        if (denial.IsMatch(line))
+                        {
+                            return true;
+                        }
                     }
                 }
             }
@@ -1139,8 +1189,9 @@ namespace Microsoft.PowerShell.Commands
         /// </summary>
         /// <param name="control">The command of the service manager.</param>
         /// <param name="arguments">The arguments for the command.</param>
-        /// <param name="canRunUnelevated">Whether the command can succeed for a user who
-        /// isn't root, so that it is worth running it without elevation.</param>
+        /// <param name="canRunUnelevated">Whether the manager may let a user who isn't root
+        /// run the command, so that it is tried without elevation first. When the manager
+        /// denies it, the command is run again with elevation.</param>
         /// <param name="canElevate">Whether elevation through sudo can make the command
         /// succeed for a user who isn't root.</param>
         private void RunControlCommand(string control, string[] arguments, bool canRunUnelevated, bool canElevate)
@@ -1152,27 +1203,35 @@ namespace Microsoft.PowerShell.Commands
             }
 
             bool isRoot = UnixServiceNativeMethods.GetEffectiveUserId() == 0;
-            string stderr = string.Empty;
-            int exitCode = 0;
             if (isRoot || canRunUnelevated)
             {
-                (_, stderr, exitCode) = Execute(CreateStartInfo(commandPath, arguments));
+                ProcessStartInfo startInfo = CreateStartInfo(commandPath, arguments);
+                if (!isRoot && canElevate)
+                {
+                    // Whether the command is run again through sudo depends on the wording
+                    // of its failure, so that must not depend on the locale of the user.
+                    UseEnglishLocale(startInfo);
+                }
+
+                (_, string stderr, int exitCode) = Execute(startInfo);
                 if (exitCode == 0)
                 {
                     return;
                 }
+
+                // This was the only attempt for root, and for a command that can't be
+                // elevated. It is also the last one when the command ran with the rights of
+                // the user and the manager let it: running it again as root can only help
+                // when the manager denied it to the user. A command that was allowed to run
+                // and failed has already done what it does, and must not do it twice.
+                if (isRoot || !canElevate || !IsDeniedToUser(stderr))
+                {
+                    ThrowManagerFailure(exitCode, stderr);
+                }
             }
 
-            // For root this was the only attempt. A command that can't be elevated has
-            // reported its failure as well.
-            if (isRoot || !canElevate)
-            {
-                ThrowManagerFailure(exitCode, stderr);
-            }
-
-            // The command failed for a user who isn't root: that may be for lack of
-            // elevation, so it is run again through 'sudo -n', which never prompts for a
-            // password.
+            // The command needs elevation from the start, or was denied to the user: it is
+            // run again through 'sudo -n', which never prompts for a password.
             string? sudoPath = FindCommandOnPath("sudo", GetPathDirectories());
             if (sudoPath is null)
             {
@@ -1183,14 +1242,12 @@ namespace Microsoft.PowerShell.Commands
             sudoArguments[0] = "-n";
             sudoArguments[1] = commandPath;
             arguments.CopyTo(sudoArguments, 2);
-            ProcessStartInfo startInfo = CreateStartInfo(sudoPath, sudoArguments);
+            ProcessStartInfo elevatedStartInfo = CreateStartInfo(sudoPath, sudoArguments);
 
-            // sudo's own diagnostics are recognized by their wording, so they must not
-            // depend on the locale of the user.
-            startInfo.Environment["LC_ALL"] = "C";
-            startInfo.Environment["LANG"] = "C";
+            // sudo's own diagnostics are recognized by their wording as well.
+            UseEnglishLocale(elevatedStartInfo);
 
-            (_, string elevatedStderr, int elevatedExitCode) = Execute(startInfo);
+            (_, string elevatedStderr, int elevatedExitCode) = Execute(elevatedStartInfo);
             if (elevatedExitCode != 0)
             {
                 if (HasSudoAuthorizationFailure(elevatedStderr))
@@ -1200,6 +1257,54 @@ namespace Microsoft.PowerShell.Commands
 
                 ThrowManagerFailure(elevatedExitCode, elevatedStderr);
             }
+        }
+
+        private static void UseEnglishLocale(ProcessStartInfo startInfo)
+        {
+            startInfo.Environment["LC_ALL"] = "C";
+            startInfo.Environment["LANG"] = "C";
+        }
+
+        // How systemctl ends the line 'Failed to <verb> <unit>: ...' when it refused to run
+        // the command for the user who asked for it. What it says depends on the version and
+        // on whether polkit asked for authentication, refused, or isn't installed at all.
+        private static readonly string[] SystemctlDenials =
+        {
+            "Access denied",
+            "Interactive authentication required",
+            "Permission denied",
+        };
+
+        private static bool IsDeniedToUser(string stderr)
+        {
+            // The command ran with a fixed English locale, so its wording is known. The
+            // reason must start the line's message: a failure of the unit itself can say
+            // 'Permission denied' further on, like one whose program can't be executed.
+            foreach (string rawLine in stderr.Split('\n'))
+            {
+                string line = rawLine.TrimStart();
+                if (!line.StartsWith("Failed to ", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                int reasonStart = line.IndexOf(": ", StringComparison.Ordinal);
+                if (reasonStart < 0)
+                {
+                    continue;
+                }
+
+                string reason = line[(reasonStart + 2)..];
+                foreach (string denial in SystemctlDenials)
+                {
+                    if (reason.StartsWith(denial, StringComparison.Ordinal))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
         }
 
         private static void ThrowManagerFailure(int exitCode, string stderr)
@@ -1268,9 +1373,16 @@ namespace Microsoft.PowerShell.Commands
 
                 if (match is null)
                 {
-                    // The dependency isn't reported by the enumeration, for example a
-                    // 'not-found' unit. Skip it instead of emitting a controller whose
-                    // status can't be read.
+                    // Not in the enumeration, but it can be a unit of its own that was
+                    // never loaded, like an instance of a template. The manager is asked
+                    // about it by its exact name.
+                    match = QueryUnit(dependencyName + ServiceSuffix, OwnerToken);
+                }
+
+                if (match is null)
+                {
+                    // The manager doesn't know the unit, for example a 'not-found' one.
+                    // Skip it instead of emitting a controller whose status can't be read.
                     continue;
                 }
 
@@ -1291,9 +1403,10 @@ namespace Microsoft.PowerShell.Commands
                 return;
             }
 
-            _resolved = true;
-            _exists = false;
-
+            // The state is committed only once the manager has answered. A lookup that
+            // failed half-way would otherwise leave the controller resolved and without
+            // its service, so that later reads report a service as gone when all that
+            // happened is that the manager didn't answer.
             UnixServiceController[] catalog = EnumerateServices(OwnerToken, out ServiceManagerKind managerKind);
             UnixServiceController? match = LookupName(Name, catalog, managerKind, OwnerToken, _nameFromUser);
             if (match is not null)
@@ -1303,6 +1416,8 @@ namespace Microsoft.PowerShell.Commands
             else
             {
                 ManagerKind = managerKind;
+                _exists = false;
+                _resolved = true;
             }
 
             AttachDisplaySettings();
@@ -1342,8 +1457,13 @@ namespace Microsoft.PowerShell.Commands
             if (match is null && isSystemd)
             {
                 // Not listed under this name. The exact unit is asked about before a
-                // differently cased name is considered.
-                UnixServiceController? queried = QueryUnit(UnitForTypedName(name), ownerToken);
+                // differently cased name is considered. Like for the catalog, the suffix
+                // is only optional for a name typed by a user: a name the manager reported
+                // is that of the unit with the suffix appended. Dropping it instead would
+                // resolve a controller for a unit that is gone, 'foo.service.service', to
+                // the distinct unit 'foo.service'.
+                string unit = typedByUser ? UnitForTypedName(name) : name + ServiceSuffix;
+                UnixServiceController? queried = QueryUnit(unit, ownerToken);
                 if (queried is not null)
                 {
                     // Prefer the catalog entry so that the service looks the same as in

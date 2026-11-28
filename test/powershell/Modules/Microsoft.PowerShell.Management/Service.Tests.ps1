@@ -27,7 +27,8 @@ function script:Reset-ServiceShim {
         [string]$Domain = "",
         [string]$FailManager = "",
         [string]$FailMessage = "The manager is not running.",
-        [switch]$PolkitAuthorized
+        [switch]$PolkitAuthorized,
+        [string]$Denial = ""
     )
 
     if (-not $PSCmdlet.ShouldProcess("service manager shim invocation log and environment", "Reset shim state")) {
@@ -46,12 +47,15 @@ function script:Reset-ServiceShim {
     $env:PS_SERVICE_SHIM_FAIL_MANAGER = $FailManager
     $env:PS_SERVICE_SHIM_FAIL_MESSAGE = $FailMessage
     $env:PS_SERVICE_SHIM_POLKIT = if ($PolkitAuthorized) { "1" } else { "" }
+    $env:PS_SERVICE_SHIM_DENIAL = $Denial
 
     # the launchd domain of the caller as 'launchctl managername' reports it: the system
     # domain for root, the GUI session otherwise
     $env:PS_SERVICE_SHIM_DOMAIN = if ($Domain) { $Domain } elseif ($script:isRoot) { "System" } else { "Aqua" }
-    if (Test-Path $script:logFile) {
-        Remove-Item $script:logFile -Force
+    foreach ($file in $script:logFile, "$script:logFile.sudo", "$script:logFile.locale") {
+        if (Test-Path $file) {
+            Remove-Item $file -Force
+        }
     }
 }
 
@@ -109,9 +113,13 @@ esac
 # who is neither root nor elevated, unless a polkit rule allows it
 case "$1" in
     start|stop|restart)
+        # the locale each command that changes a service ran with: the cmdlets fix it where
+        # they read the wording of a failure
+        printf '%s\n' "${LC_ALL:-unset}" >> "$PS_SERVICE_SHIM_LOG.locale"
         if [ "$EUID" -ne 0 ] && [ -z "$PS_SERVICE_SHIM_ELEVATED" ] && [ -z "$PS_SERVICE_SHIM_POLKIT" ]; then
-            printf 'Failed to %s %s: Access denied\n' "$1" "$4" >&2
-            exit 4
+            # the wording is that of systemd 259
+            printf 'Failed to %s %s: %s\n' "$1" "$4" "${PS_SERVICE_SHIM_DENIAL:-Access denied as the requested operation requires interactive authentication. However, interactive authentication has not been enabled by the calling program.}" >&2
+            exit 1
         fi ;;
 esac
 # 'launchctl list' reflects what was started and stopped, like launchd does
@@ -165,6 +173,34 @@ emit_unit() {
     fi
     printf 'LoadState=%s\nId=%s\nActiveState=%s\nSubState=%s\nDescription=%s\nUnitFileState=%s\n' "$load" "$unit" "${active:-inactive}" "${sub:-dead}" "$description" "$filestate"
 }
+# 'service <name> status' answers the way an init script does: as in the table that
+# '--status-all' prints from, with what was started or stopped since. A script without a
+# 'status' action answers with its usage, and the wrapper knows no service without a script.
+sysv_status() {
+    local service="$1" line state
+    # the state characters '+' and '?' are not to be taken for file name patterns
+    set -f
+    while IFS= read -r line; do
+        set -- $line
+        if [ "$1" = "[" ] && [ "$4" = "$service" ]; then state="$2"; fi
+    done <<< "$PS_SERVICE_SHIM_STDERR"
+    set +f
+    while IFS= read -r line; do
+        case "$line" in
+            "$service start"*|"$service restart"*) state="+" ;;
+            "$service stop"*) state="-" ;;
+        esac
+    done < "$PS_SERVICE_SHIM_LOG"
+    case "$state" in
+        "+") printf '%s is running\n' "$service"; exit 0 ;;
+        -) printf '%s is not running\n' "$service" >&2; exit 3 ;;
+        "?") printf 'Usage: /etc/init.d/%s {start|stop|status|restart}\n' "$service" >&2; exit 1 ;;
+        *) printf '%s: unrecognized service\n' "$service" >&2; exit 1 ;;
+    esac
+}
+if [ "${0##*/}" = "service" ] && [ "$1" != "--status-all" ] && [ "$2" = "status" ]; then
+    sysv_status "$1"
+fi
 case "$1" in
     list-unit-files) stdout="$PS_SERVICE_SHIM_UF_STDOUT"; enum=1 ;;
     show)
@@ -251,7 +287,7 @@ exec "${@:2}"
             "PS_SERVICE_SHIM_DEP_STDOUT", "PS_SERVICE_SHIM_SHOW_STDOUT", "PS_SERVICE_SHIM_DESC_STDOUT",
             "PS_SERVICE_SHIM_RC_LIST_STDOUT", "PS_SERVICE_SHIM_STDERR", "PS_SERVICE_SHIM_EXITCODE",
             "PS_SERVICE_SHIM_ENUM_FAILS", "PS_SERVICE_SHIM_FAIL_MANAGER", "PS_SERVICE_SHIM_FAIL_MESSAGE",
-            "PS_SERVICE_SHIM_DOMAIN", "PS_SERVICE_SHIM_POLKIT") {
+            "PS_SERVICE_SHIM_DOMAIN", "PS_SERVICE_SHIM_POLKIT", "PS_SERVICE_SHIM_DENIAL") {
             Remove-Item "Env:\$variable" -ErrorAction SilentlyContinue
         }
 
@@ -376,6 +412,23 @@ exec "${@:2}"
             $log = Get-InvocationLog
             $log | Should -Contain "stop --no-ask-password -- foo.service.service"
             @($log | Where-Object { $_ -match "^(stop --no-ask-password -- )?foo\.service$" }).Count | Should -Be 0
+        }
+
+        It "a stale service object is never resolved to a differently suffixed unit" {
+            Reset-ServiceShim -Stdout "foo.service.service loaded active running Double`nfoo.service loaded active running Single"
+            $saved = Get-Service -Name "foo.service.service"
+            $saved.Name | Should -Be "foo.service"
+
+            # 'foo.service.service' is gone, and only the distinct 'foo.service' is left
+            Reset-ServiceShim -Stdout "foo.service loaded active running Single"
+            $output = @($saved | Stop-Service -PassThru -ErrorVariable stopErrors -ErrorAction SilentlyContinue)
+
+            # stopping it fails, and nothing is stopped in its place
+            $output.Count | Should -Be 0
+            @($stopErrors).Count | Should -Be 1
+            $stopErrors[0].FullyQualifiedErrorId | Should -Be "CouldNotStopService,Microsoft.PowerShell.Commands.StopServiceCommand"
+            $log = Get-InvocationLog
+            @($log | Where-Object { $_ -match "^(stop|kill|restart) " }).Count | Should -Be 0
         }
 
         It "Get-Service supports wildcard patterns in -Name" {
@@ -621,6 +674,39 @@ exec "${@:2}"
             (Get-Service -InputObject $saved).Status.ToString() | Should -Be "Stopped"
         }
 
+        It "a refresh that doesn't reach the manager doesn't report the service as gone" {
+            Reset-ServiceShim -Stdout "sshd.service loaded active running OpenSSH server daemon"
+            $saved = Get-Service -Name "sshd"
+            $saved.Status.ToString() | Should -Be "Running"
+
+            # the manager stops answering
+            Reset-ServiceShim -Stderr "System has not been booted with systemd" -ExitCode 1
+            $env:PS_SERVICE_SHIM_ENUM_FAILS = "1"
+            $failure = $null
+            try {
+                $saved.Refresh()
+            } catch {
+                $failure = $_.Exception
+            }
+
+            $failure | Should -BeOfType [System.ComponentModel.Win32Exception]
+
+            # as long as the manager doesn't answer, the service can't be known to be gone:
+            # the saved object must not have become one of a missing service
+            $failure = $null
+            try {
+                $null = $saved.Status
+            } catch {
+                $failure = $_.Exception
+            }
+
+            $failure | Should -BeOfType [System.ComponentModel.Win32Exception]
+
+            # once it answers again, its answer is read
+            Reset-ServiceShim -Stdout "sshd.service loaded inactive dead OpenSSH server daemon"
+            $saved.Status.ToString() | Should -Be "Stopped"
+        }
+
         It "reports a non-terminating error with stderr when the command fails" {
             Reset-ServiceShim -Stdout "sshd.service loaded active running OpenSSH server daemon" -Stderr "Failed to stop sshd.service" -ExitCode 1
 
@@ -671,6 +757,118 @@ exec "${@:2}"
             @($log | Where-Object { $_ -match "^stop --no-ask-password -- sshd\.service$" }).Count | Should -Be 1
         }
 
+        It "a command systemd let the user run isn't run again as root when it fails" {
+            if (Test-SkipAsRoot -Because "elevation isn't involved when running as root") { return }
+
+            # systemd authorized the user, and the job itself failed. That is the failure
+            # to report, and the job must not be started a second time, as root.
+            Reset-ServiceShim -Stdout "sshd.service loaded inactive dead OpenSSH server daemon" -PolkitAuthorized `
+                -Stderr "Job for sshd.service failed because the control process exited with error code.`nFailed to start sshd.service: Unit sshd.service has a bad unit file setting." -ExitCode 1
+
+            $failure = $null
+            try {
+                Start-Service -Name "sshd" -ErrorAction Stop
+            } catch {
+                $failure = $_
+            }
+
+            $failure.FullyQualifiedErrorId | Should -Be "CouldNotStartService,Microsoft.PowerShell.Commands.StartServiceCommand"
+            $failure.Exception.Message | Should -Match "bad unit file setting"
+            $log = Get-InvocationLog
+            $log[-1] | Should -Be "start --no-ask-password -- sshd.service"
+            @($log | Where-Object { $_ -match "start --no-ask-password" }).Count | Should -Be 1
+        }
+
+        It "the failure of a command systemd let the user run isn't replaced by SudoRequired" {
+            if (Test-SkipAsRoot -Because "elevation isn't involved when running as root") { return }
+
+            $sudoPath = Join-Path $script:shimDir "sudo"
+            Move-Item $sudoPath "$sudoPath.bak"
+            $savedPath = $env:PATH
+            $env:PATH = $script:shimDir
+            try {
+                # without sudo, a user who was allowed to run the command is told why the
+                # command failed, not that they need elevation
+                Reset-ServiceShim -Stdout "sshd.service loaded inactive dead OpenSSH server daemon" -PolkitAuthorized `
+                    -Stderr "Failed to start sshd.service: Unit sshd.service is masked." -ExitCode 1
+
+                { Start-Service -Name "sshd" -ErrorAction Stop } |
+                    Should -Throw -ErrorId "CouldNotStartService,Microsoft.PowerShell.Commands.StartServiceCommand"
+            } finally {
+                Move-Item "$sudoPath.bak" $sudoPath
+                $env:PATH = $savedPath
+            }
+        }
+
+        It "a failure that mentions a denial further on isn't one" {
+            if (Test-SkipAsRoot -Because "elevation isn't involved when running as root") { return }
+
+            # the program of the unit can't be executed: that is a failure of the unit
+            Reset-ServiceShim -Stdout "sshd.service loaded inactive dead OpenSSH server daemon" -PolkitAuthorized `
+                -Stderr "sshd.service: Failed at step EXEC spawning /usr/sbin/sshd: Permission denied`nFailed to start sshd.service: Unit sshd.service has a bad unit file setting." -ExitCode 1
+
+            { Start-Service -Name "sshd" -ErrorAction Stop } |
+                Should -Throw -ErrorId "CouldNotStartService,Microsoft.PowerShell.Commands.StartServiceCommand"
+            (Get-InvocationLog)[-1] | Should -Be "start --no-ask-password -- sshd.service"
+        }
+
+        It "each way systemctl has of refusing a command leads to sudo" {
+            if (Test-SkipAsRoot -Because "elevation isn't involved when running as root") { return }
+
+            # What follows 'Failed to stop sshd.service: ' depends on the version of
+            # systemd and on whether polkit asked for authentication, refused, or isn't
+            # installed at all.
+            $reasons = @(
+                "Access denied as the requested operation requires interactive authentication. However, interactive authentication has not been enabled by the calling program.",
+                "Access denied",
+                "Permission denied",
+                "Interactive authentication required."
+            )
+            foreach ($reason in $reasons) {
+                Reset-ServiceShim -Stdout "sshd.service loaded active running OpenSSH server daemon" -Denial $reason
+
+                Stop-Service -Name "sshd" -ErrorAction Stop
+
+                # the command was tried once by the user and once more through sudo; the
+                # reason is part of both sides, so that a failure names which one it was
+                $log = Get-InvocationLog
+                $attempts = @($log | Where-Object { $_ -eq "stop --no-ask-password -- sshd.service" }).Count
+                $elevated = @($log | Where-Object { $_ -match "^-n " }).Count
+                "$reason => attempts=$attempts elevated=$elevated" | Should -Be "$reason => attempts=2 elevated=1"
+            }
+        }
+
+        It "a command whose failure decides about sudo runs with an English locale" {
+            if (Test-SkipAsRoot -Because "elevation isn't involved when running as root") { return }
+
+            Reset-ServiceShim -Stdout "sshd.service loaded active running OpenSSH server daemon"
+
+            Stop-Service -Name "sshd"
+
+            # systemctl reports in the locale of its environment. Its wording is read to
+            # tell a refusal to the user from a failure of the unit, so it must be fixed:
+            # for the attempt of the user and for the one through sudo.
+            (Get-Content "$script:logFile.locale") -join "," | Should -Be "C,C"
+        }
+
+        It "the command of root keeps the locale of the user" {
+            # The root flag is established in BeforeAll, after the tests were already
+            # created, so 'It -Skip' can't use it; the test requests the skip when it runs.
+            if (-not $script:isRoot) {
+                Set-ItResult -Skipped -Because "only root runs the command without elevation"
+                return
+            }
+
+            Reset-ServiceShim -Stdout "sshd.service loaded active running OpenSSH server daemon" -Denial "Permission denied"
+
+            Stop-Service -Name "sshd"
+
+            # Nothing is read from what root's command reported: a refusal to the user
+            # can't be what made it fail, so its output is left in the user's language.
+            $expected = if ($env:LC_ALL) { $env:LC_ALL } else { "unset" }
+            (Get-Content "$script:logFile.locale") -join "," | Should -Be $expected
+        }
+
         It "reports a clear error when sudo requires a password" {
             if (Test-SkipAsRoot -Because "sudo is not used when running as root") { return }
 
@@ -683,21 +881,49 @@ exec "${@:2}"
         It "reports a clear error when sudo doesn't allow the user to run the command" {
             if (Test-SkipAsRoot -Because "sudo is not used when running as root") { return }
 
+            # The sudoers plugin prints its policy denials without the 'sudo:' that the
+            # other diagnostics of sudo carry.
             Reset-ServiceShim -Stdout "sshd.service loaded active running OpenSSH server daemon" `
-                -Stderr "sudo: user tester is not allowed to execute '/tmp/pwsh-service-shims/systemctl stop sshd.service' as root on myhost." -ExitCode 1
+                -Stderr "Sorry, user tester is not allowed to execute '$script:shimDir/systemctl stop --no-ask-password -- sshd.service' as root on myhost." -ExitCode 1
 
             { Stop-Service -Name "sshd" -ErrorAction Stop } |
                 Should -Throw -ErrorId "SudoRequired,Microsoft.PowerShell.Commands.StopServiceCommand"
         }
 
-        It "reports a clear error when the user isn't known to sudo" {
+        It "reports a clear error for each denial that sudo prints without its prefix" {
             if (Test-SkipAsRoot -Because "sudo is not used when running as root") { return }
 
-            Reset-ServiceShim -Stdout "sshd.service loaded active running OpenSSH server daemon" `
-                -Stderr "sudo: tester is not in the sudoers file. This incident will be reported." -ExitCode 1
+            $command = "'$script:shimDir/systemctl stop --no-ask-password -- sshd.service'"
+            $denials = @(
+                "Sorry, user tester is not allowed to execute $command as root:wheel on myhost.",
+                "Sorry, user tester may not run sudo on myhost.",
+                "tester is not in the sudoers file.",
+                "tester is not in the sudoers file.  This incident will be reported.",
+                "tester is not allowed to run sudo on myhost."
+            )
+            foreach ($denial in $denials) {
+                Reset-ServiceShim -Stdout "sshd.service loaded active running OpenSSH server daemon" -Stderr $denial -ExitCode 1
 
+                $errorId = $null
+                try {
+                    Stop-Service -Name "sshd" -ErrorAction Stop
+                } catch {
+                    $errorId = $_.FullyQualifiedErrorId
+                }
+
+                # the denial is part of both sides, so that a failure names the one it was
+                "$denial => $errorId" | Should -Be "$denial => SudoRequired,Microsoft.PowerShell.Commands.StopServiceCommand"
+            }
+        }
+
+        It "a failure of the command that only resembles a denial is reported as the command's" {
+            Reset-ServiceShim -Stdout "sshd.service loaded active running OpenSSH server daemon" `
+                -Stderr "Sorry, the user is not allowed to execute this operation.`nuser tester is not in the sudoers list." -ExitCode 1
+
+            # the output of the command shares the stream with the messages of sudo, so a
+            # denial is recognized by its whole format, not by words it contains
             { Stop-Service -Name "sshd" -ErrorAction Stop } |
-                Should -Throw -ErrorId "SudoRequired,Microsoft.PowerShell.Commands.StopServiceCommand"
+                Should -Throw -ErrorId "CouldNotStopService,Microsoft.PowerShell.Commands.StopServiceCommand"
         }
 
         It "starts sudo with an English locale so that its diagnostics are recognized" {
@@ -765,6 +991,20 @@ exec "${@:2}"
 
             $dependents = @(Get-Service -Name "sshd" -DependentServices)
             $dependents.Count | Should -Be 0
+        }
+
+        It "a dependency that was never loaded is asked for by its own name" {
+            Reset-ServiceShim -Stdout "parent.service loaded active running Parent" `
+                -DependencyStdout "worker@one.service" `
+                -ShowStdout "LoadState=loaded`nId=worker@one.service`nActiveState=inactive`nSubState=dead`nDescription=Worker`nUnitFileState="
+
+            # An instance of a template that was never started isn't in the enumeration,
+            # but it is what parent.service wants.
+            $required = @(Get-Service -Name "parent" -RequiredServices)
+            $required.Count | Should -Be 1
+            $required[0].Name | Should -Be "worker@one"
+            $required[0].Status.ToString() | Should -Be "Stopped"
+            (Get-InvocationLog)[-1] | Should -Be "show --property=LoadState,Id,ActiveState,SubState,Description,UnitFileState --no-pager -- worker@one.service"
         }
 
         It "dependency names are matched case-sensitively" {
@@ -1079,6 +1319,127 @@ exec "${@:2}"
 
                 # a service that is known to be stopped isn't stopped again
                 @($log | Where-Object { $_ -match "cron stop$" }).Count | Should -Be 0
+            } finally {
+                Move-Item "$systemctlShim.bak" $systemctlShim
+                Move-Item "$launchctlShim.bak" $launchctlShim
+                Move-Item "$rcServiceShim.bak" $rcServiceShim
+                $env:PATH = $script:testPath
+            }
+        }
+
+        It "a sysvinit pipeline refreshes one service at a time" {
+            $systemctlShim = Join-Path $script:shimDir "systemctl"
+            $launchctlShim = Join-Path $script:shimDir "launchctl"
+            $rcServiceShim = Join-Path $script:shimDir "rc-service"
+            Move-Item $systemctlShim "$systemctlShim.bak"
+            Move-Item $launchctlShim "$launchctlShim.bak"
+            Move-Item $rcServiceShim "$rcServiceShim.bak"
+            $env:PATH = $script:shimDir
+            try {
+                Reset-ServiceShim -Stderr "[ + ]  sshd`n[ + ]  cron`n[ - ]  netmount"
+
+                Get-Service | Stop-Service -ErrorAction Stop
+
+                # 'service --status-all' runs the status action of every installed init
+                # script. Each record is refreshed by running the one of its own service,
+                # so that a pipeline over many services stays linear.
+                $log = Get-InvocationLog
+                @($log | Where-Object { $_ -eq "--status-all" }).Count | Should -Be 1
+                @($log | Where-Object { $_ -eq "sshd status" }).Count | Should -Be 1
+                @($log | Where-Object { $_ -eq "cron status" }).Count | Should -Be 1
+                @($log | Where-Object { $_ -eq "netmount status" }).Count | Should -Be 1
+                @($log | Where-Object { $_ -eq "sshd stop" }).Count | Should -Be 1
+                @($log | Where-Object { $_ -eq "cron stop" }).Count | Should -Be 1
+
+                # a service that is already stopped isn't stopped again
+                @($log | Where-Object { $_ -eq "netmount stop" }).Count | Should -Be 0
+            } finally {
+                Move-Item "$systemctlShim.bak" $systemctlShim
+                Move-Item "$launchctlShim.bak" $launchctlShim
+                Move-Item "$rcServiceShim.bak" $rcServiceShim
+                $env:PATH = $script:testPath
+            }
+        }
+
+        It "a later pipeline record sees the state an earlier cmdlet produced under sysvinit" {
+            $systemctlShim = Join-Path $script:shimDir "systemctl"
+            $launchctlShim = Join-Path $script:shimDir "launchctl"
+            $rcServiceShim = Join-Path $script:shimDir "rc-service"
+            Move-Item $systemctlShim "$systemctlShim.bak"
+            Move-Item $launchctlShim "$launchctlShim.bak"
+            Move-Item $rcServiceShim "$rcServiceShim.bak"
+            $env:PATH = $script:shimDir
+            try {
+                Reset-ServiceShim -Stderr "[ - ]  a`n[ - ]  b"
+
+                # both are stopped at first. By the time Stop-Service handles the second,
+                # Start-Service has started it: the enumeration of the first record must
+                # not be reused, it still says that the second is stopped
+                Get-Service a, b | Start-Service -PassThru | Stop-Service
+
+                $log = Get-InvocationLog
+                @($log | Where-Object { $_ -eq "a stop" }).Count | Should -Be 1
+                @($log | Where-Object { $_ -eq "b stop" }).Count | Should -Be 1
+            } finally {
+                Move-Item "$systemctlShim.bak" $systemctlShim
+                Move-Item "$launchctlShim.bak" $launchctlShim
+                Move-Item "$rcServiceShim.bak" $rcServiceShim
+                $env:PATH = $script:testPath
+            }
+        }
+
+        It "a sysvinit service whose script has no status action is refreshed by an enumeration" {
+            $systemctlShim = Join-Path $script:shimDir "systemctl"
+            $launchctlShim = Join-Path $script:shimDir "launchctl"
+            $rcServiceShim = Join-Path $script:shimDir "rc-service"
+            Move-Item $systemctlShim "$systemctlShim.bak"
+            Move-Item $launchctlShim "$launchctlShim.bak"
+            Move-Item $rcServiceShim "$rcServiceShim.bak"
+            $env:PATH = $script:shimDir
+            try {
+                Reset-ServiceShim -Stderr "[ ? ]  apparmor`n[ + ]  sshd"
+
+                Get-Service | Stop-Service -ErrorAction Stop
+
+                $log = Get-InvocationLog
+                @($log | Where-Object { $_ -eq "apparmor status" }).Count | Should -Be 1
+                @($log | Where-Object { $_ -eq "sshd status" }).Count | Should -Be 1
+
+                # only the record whose script has no status action falls back to the
+                # enumeration: the one of Get-Service, and one more
+                @($log | Where-Object { $_ -eq "--status-all" }).Count | Should -Be 2
+
+                # a service of unknown status is stopped all the same
+                @($log | Where-Object { $_ -eq "apparmor stop" }).Count | Should -Be 1
+                @($log | Where-Object { $_ -eq "sshd stop" }).Count | Should -Be 1
+            } finally {
+                Move-Item "$systemctlShim.bak" $systemctlShim
+                Move-Item "$launchctlShim.bak" $launchctlShim
+                Move-Item "$rcServiceShim.bak" $rcServiceShim
+                $env:PATH = $script:testPath
+            }
+        }
+
+        It "a saved sysvinit service whose script was removed since is reported as missing" {
+            $systemctlShim = Join-Path $script:shimDir "systemctl"
+            $launchctlShim = Join-Path $script:shimDir "launchctl"
+            $rcServiceShim = Join-Path $script:shimDir "rc-service"
+            Move-Item $systemctlShim "$systemctlShim.bak"
+            Move-Item $launchctlShim "$launchctlShim.bak"
+            Move-Item $rcServiceShim "$rcServiceShim.bak"
+            $env:PATH = $script:shimDir
+            try {
+                Reset-ServiceShim -Stderr "[ + ]  sshd"
+                $saved = Get-Service -Name "sshd"
+
+                # the init script was removed in the meantime
+                Reset-ServiceShim -Stderr "[ + ]  cron"
+                $output = @($saved | Stop-Service -PassThru -ErrorVariable stopErrors -ErrorAction SilentlyContinue)
+
+                # it must not pass for a service that is merely stopped
+                $output.Count | Should -Be 0
+                @($stopErrors).Count | Should -Be 1
+                $stopErrors[0].FullyQualifiedErrorId | Should -Be "CouldNotStopService,Microsoft.PowerShell.Commands.StopServiceCommand"
             } finally {
                 Move-Item "$systemctlShim.bak" $systemctlShim
                 Move-Item "$launchctlShim.bak" $launchctlShim

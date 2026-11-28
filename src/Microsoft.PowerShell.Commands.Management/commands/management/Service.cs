@@ -429,12 +429,6 @@ namespace Microsoft.PowerShell.Commands
         internal List<ServiceController> MatchingServices()
         {
             List<ServiceController> matchingServices;
-#if UNIX
-            // The enumeration is only good for the record that is being processed: an
-            // earlier record of the same cmdlet, or a cmdlet further up the pipeline, may
-            // have changed a service in the meantime.
-            _allServices = null;
-#endif
             try
             {
                 switch (selectionMode)
@@ -615,14 +609,10 @@ namespace Microsoft.PowerShell.Commands
             // Create invocation-local controllers for the input objects: they carry the
             // producer run's owner token, so refresh and mutation must run under the
             // consuming run's token and stay cancellable by it. Each record is brought up
-            // to date when it is processed: with a single-unit query on systemd, and from
-            // the cmdlet's enumeration for the managers that have no such query.
+            // to date when it is processed, by the service controller.
             foreach (ServiceController service in InputObject)
             {
-                UnixServiceController source = (UnixServiceController)service;
-                UnixServiceController local = source.ManagerKind == ServiceManagerKind.Systemd
-                    ? source.CreateInvocationLocal(ServiceInvocationToken)
-                    : source.CreateInvocationLocal(ServiceInvocationToken, AllServices);
+                UnixServiceController local = ((UnixServiceController)service).CreateInvocationLocal(ServiceInvocationToken);
                 IncludeExcludeAdd(matchingServices, local, false);
             }
 #else
