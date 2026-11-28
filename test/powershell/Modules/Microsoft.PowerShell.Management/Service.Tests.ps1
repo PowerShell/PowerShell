@@ -436,13 +436,15 @@ exec "${@:2}"
             $byName.Description | Should -Be "Time scheduler"
             (Get-Service -DisplayName "Time*").Name | Should -Be "cron"
 
-            # Each cmdlet takes its own enumeration. Within one, a single lookup covers
-            # every service that lacks a description: here two of them.
+            # Each cmdlet takes its own enumeration, and looks the missing descriptions up
+            # once for that enumeration: four invocations, four lookups. Each lookup is
+            # one batch for both services that lack a description, not one per service.
             Get-Service | Select-Object -Property DisplayName | Out-Null
             (Get-Service | Where-Object { $_.Name -eq "rsyslog" }).DisplayName | Should -Be "System logger"
             $log = Get-InvocationLog
-            @($log | Where-Object { $_ -match "^show --property=Id,Description --no-pager -- cron\.service rsyslog\.service$" }).Count | Should -Be 1
-            @($log | Where-Object { $_ -match "^show --property=Id,Description" }).Count | Should -Be 4
+            $lookups = @($log | Where-Object { $_ -match "^show --property=Id,Description" })
+            $lookups.Count | Should -Be 4
+            @($log | Where-Object { $_ -match "^show --property=Id,Description --no-pager -- cron\.service rsyslog\.service$" }).Count | Should -Be 4
         }
 
         It "Get-Service supports -Include and -Exclude" {
