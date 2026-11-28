@@ -693,19 +693,15 @@ exec "${@:2}"
 
             $failure | Should -BeOfType [System.ComponentModel.Win32Exception]
 
-            # as long as the manager doesn't answer, the service can't be known to be gone:
-            # the saved object must not have become one of a missing service
-            $failure = $null
-            try {
-                $null = $saved.Status
-            } catch {
-                $failure = $_.Exception
-                while ($failure.InnerException) { $failure = $failure.InnerException }
-            }
+            # While the manager doesn't answer, a read has no status to give: PowerShell
+            # reports nothing for a property whose getter throws, and yields nothing. The
+            # read must not take the service for gone, nor go by the saved state, but ask
+            # the manager again.
+            $saved.Status | Should -Be $null
+            $enumerations = @((Get-InvocationLog) | Where-Object { $_ -eq "list-units --type=service --all --plain --no-legend --no-pager" })
+            $enumerations.Count | Should -Be 2
 
-            $failure | Should -BeOfType [System.ComponentModel.Win32Exception]
-
-            # once it answers again, its answer is read
+            # once the manager answers again, its answer is read
             Reset-ServiceShim -Stdout "sshd.service loaded inactive dead OpenSSH server daemon"
             $saved.Status.ToString() | Should -Be "Stopped"
         }
