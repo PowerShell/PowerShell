@@ -173,11 +173,10 @@ emit_unit() {
     fi
     printf 'LoadState=%s\nId=%s\nActiveState=%s\nSubState=%s\nDescription=%s\nUnitFileState=%s\n' "$load" "$unit" "${active:-inactive}" "${sub:-dead}" "$description" "$filestate"
 }
-# 'service <name> status' answers the way an init script does: as in the table that
-# '--status-all' prints from, with what was started or stopped since. A script without a
-# 'status' action answers with its usage, and the wrapper knows no service without a script.
-sysv_status() {
-    local service="$1" line state
+# The state of a SysV service: the one the table of '--status-all' gives it, with what was
+# started or stopped since. A script without a 'status' action ('?') can't report a state.
+sysv_state() {
+    local service="$1" line state=""
     # the state characters '+' and '?' are not to be taken for file name patterns
     set -f
     while IFS= read -r line; do
@@ -185,21 +184,52 @@ sysv_status() {
         if [ "$1" = "[" ] && [ "$4" = "$service" ]; then state="$2"; fi
     done <<< "$PS_SERVICE_SHIM_STDERR"
     set +f
-    while IFS= read -r line; do
-        case "$line" in
-            "$service start"*|"$service restart"*) state="+" ;;
-            "$service stop"*) state="-" ;;
-        esac
-    done < "$PS_SERVICE_SHIM_LOG"
-    case "$state" in
+    if [ "$state" != "?" ]; then
+        while IFS= read -r line; do
+            case "$line" in
+                "$service start"*|"$service restart"*) state="+" ;;
+                "$service stop"*) state="-" ;;
+            esac
+        done < "$PS_SERVICE_SHIM_LOG"
+    fi
+    printf '%s' "$state"
+}
+# 'service <name> status' answers the way an init script does. A script without a 'status'
+# action answers with its usage, and the wrapper knows no service without a script.
+sysv_status() {
+    local service="$1"
+    case "$(sysv_state "$service")" in
         "+") printf '%s is running\n' "$service"; exit 0 ;;
         -) printf '%s is not running\n' "$service" >&2; exit 3 ;;
         "?") printf 'Usage: /etc/init.d/%s {start|stop|status|restart}\n' "$service" >&2; exit 1 ;;
         *) printf '%s: unrecognized service\n' "$service" >&2; exit 1 ;;
     esac
 }
+# 'service --status-all' runs the status action of every installed script, so like the real
+# one its table reflects what was started or stopped since
+sysv_table() {
+    local line rest
+    set -f
+    while IFS= read -r line; do
+        set -- $line
+        if [ "$1" = "[" ] && [ -n "$4" ]; then
+            rest="${line#*] }"
+            printf '[ %s ]  %s\n' "$(sysv_state "$4")" "${rest# }"
+        else
+            printf '%s\n' "$line"
+        fi
+    done <<< "$PS_SERVICE_SHIM_STDERR"
+    set +f
+}
 if [ "${0##*/}" = "service" ] && [ "$1" != "--status-all" ] && [ "$2" = "status" ]; then
     sysv_status "$1"
+fi
+if [ "$1" = "--status-all" ]; then
+    sysv_table >&2
+    # an enumeration command: it exits 0 unless the enumeration is made to fail
+    code="${PS_SERVICE_SHIM_EXITCODE:-0}"
+    if [ -z "$PS_SERVICE_SHIM_ENUM_FAILS" ]; then code=0; fi
+    exit "$code"
 fi
 case "$1" in
     list-unit-files) stdout="$PS_SERVICE_SHIM_UF_STDOUT"; enum=1 ;;
@@ -808,7 +838,11 @@ exec "${@:2}"
 
             { Start-Service -Name "sshd" -ErrorAction Stop } |
                 Should -Throw -ErrorId "CouldNotStartService,Microsoft.PowerShell.Commands.StartServiceCommand"
-            (Get-InvocationLog)[-1] | Should -Be "start --no-ask-password -- sshd.service"
+
+            # the job was started once, by the user, and not again through sudo
+            $log = Get-InvocationLog
+            @($log | Where-Object { $_ -eq "start --no-ask-password -- sshd.service" }).Count | Should -Be 1
+            @($log | Where-Object { $_ -match "^-n " }).Count | Should -Be 0
         }
 
         It "each way systemctl has of refusing a command leads to sudo" {
