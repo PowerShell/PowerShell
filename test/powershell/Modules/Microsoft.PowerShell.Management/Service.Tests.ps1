@@ -686,7 +686,9 @@ exec "${@:2}"
             try {
                 $saved.Refresh()
             } catch {
+                # A method's exception arrives wrapped, the way it does for WaitForStatus
                 $failure = $_.Exception
+                while ($failure.InnerException) { $failure = $failure.InnerException }
             }
 
             $failure | Should -BeOfType [System.ComponentModel.Win32Exception]
@@ -698,6 +700,7 @@ exec "${@:2}"
                 $null = $saved.Status
             } catch {
                 $failure = $_.Exception
+                while ($failure.InnerException) { $failure = $failure.InnerException }
             }
 
             $failure | Should -BeOfType [System.ComponentModel.Win32Exception]
