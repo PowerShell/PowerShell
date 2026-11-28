@@ -1371,13 +1371,10 @@ namespace Microsoft.PowerShell.Commands
                     }
                 }
 
-                if (match is null)
-                {
-                    // Not in the enumeration, but it can be a unit of its own that was
-                    // never loaded, like an instance of a template. The manager is asked
-                    // about it by its exact name.
-                    match = QueryUnit(dependencyName + ServiceSuffix, OwnerToken);
-                }
+                // Not in the enumeration, but it can be a unit of its own that was never
+                // loaded, like an instance of a template. The manager is asked about it by
+                // its exact name.
+                match ??= QueryUnit(dependencyName + ServiceSuffix, OwnerToken);
 
                 if (match is null)
                 {
