@@ -428,17 +428,21 @@ exec "${@:2}"
 
         It "a service that was never loaded has the same description however it is found" {
             Reset-ServiceShim -Stdout "sshd.service loaded active running OpenSSH server daemon" `
-                -UnitFilesStdout "sshd.service enabled enabled`ncron.service enabled enabled" `
-                -DescriptionStdout "Id=sshd.service`nDescription=`n`nId=cron.service`nDescription=Time scheduler"
+                -UnitFilesStdout "sshd.service enabled enabled`ncron.service enabled enabled`nrsyslog.service enabled enabled" `
+                -DescriptionStdout "Id=sshd.service`nDescription=`n`nId=cron.service`nDescription=Time scheduler`n`nId=rsyslog.service`nDescription=System logger"
 
             $byName = Get-Service -Name "cron"
             $byName.DisplayName | Should -Be "Time scheduler"
             $byName.Description | Should -Be "Time scheduler"
             (Get-Service -DisplayName "Time*").Name | Should -Be "cron"
 
-            # one lookup covers the whole catalog
+            # Each cmdlet takes its own enumeration. Within one, a single lookup covers
+            # every service that lacks a description: here two of them.
+            Get-Service | Select-Object -Property DisplayName | Out-Null
+            (Get-Service | Where-Object { $_.Name -eq "rsyslog" }).DisplayName | Should -Be "System logger"
             $log = Get-InvocationLog
-            @($log | Where-Object { $_ -match "^show --property=Id,Description" }).Count | Should -Be 1
+            @($log | Where-Object { $_ -match "^show --property=Id,Description --no-pager -- cron\.service rsyslog\.service$" }).Count | Should -Be 1
+            @($log | Where-Object { $_ -match "^show --property=Id,Description" }).Count | Should -Be 4
         }
 
         It "Get-Service supports -Include and -Exclude" {
@@ -576,7 +580,7 @@ exec "${@:2}"
             Get-Service | Stop-Service -WhatIf
             $log = Get-InvocationLog
             @($log | Where-Object { $_ -match "^list-units " }).Count | Should -Be 1
-            @($log | Where-Object { $_ -match "^show .+--property=LoadState" }).Count | Should -Be 3
+            @($log | Where-Object { $_ -match "^show --property=LoadState" }).Count | Should -Be 3
         }
 
         It "a later pipeline record sees the state an earlier cmdlet produced" {
