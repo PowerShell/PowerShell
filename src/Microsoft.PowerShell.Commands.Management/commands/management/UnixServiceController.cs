@@ -843,6 +843,7 @@ namespace Microsoft.PowerShell.Commands
 
             return false;
         }
+
         private static ProcessStartInfo CreateStartInfo(string fileName, string[] arguments)
         {
             var startInfo = new ProcessStartInfo
@@ -1208,6 +1209,7 @@ namespace Microsoft.PowerShell.Commands
                 exitCode,
                 detail.Length > 0 ? detail : FormatMessage(ServiceResources.ExitCodeWithoutStderr, exitCode));
         }
+
         private InvalidOperationException NewSudoRequiredException()
         {
             var exception = new InvalidOperationException(
