@@ -174,6 +174,12 @@ Describe "Select-String" -Tags "CI" {
             $result | Should -BeTrue
         }
 
+        It "Should return a single false when neither a string nor a file matches in quiet mode" {
+            $result = "no match here", (Get-Item $testInputFile) | Select-String -Quiet "pattern-not-in-the-file"
+            $result | Should -HaveCount 1
+            $result | Should -BeFalse
+        }
+
         It "Should return an object when a match is found is the file on only one line" {
             $result = Select-String $testInputFile -Pattern "string"
             ,$result | Should -BeOfType System.Object
