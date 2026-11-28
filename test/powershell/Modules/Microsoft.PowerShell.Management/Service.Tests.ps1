@@ -474,12 +474,20 @@ exec "${@:2}"
             $service.Status.ToString() | Should -Be "Stopped"
             $service.DisplayName | Should -Be "Worker"
 
-            # a service that is known through the unit query alone looks like the others
-            $service.PSObject.Members["PSStandardMembers"] | Should -Not -BeNullOrEmpty
-
             # so it can be started on the first try
             Start-Service -Name "worker@one"
             (Get-InvocationLog)[-1] | Should -Be "start --no-ask-password -- worker@one.service"
+        }
+
+        It "a unit that only the query knows looks like the enumerated services" {
+            Reset-ServiceShim -Stdout "sshd.service loaded active running OpenSSH server daemon" `
+                -ShowStdout "LoadState=loaded`nId=worker@one.service`nActiveState=inactive`nSubState=dead`nDescription=Worker`nUnitFileState="
+
+            # The enumeration knows other services, but not this instance of a template: it
+            # comes from the unit query alone, and is to have the default display set too.
+            $service = Get-Service -Name "worker@one"
+            $service.Name | Should -Be "worker@one"
+            $service.PSObject.Members["PSStandardMembers"] | Should -Not -BeNullOrEmpty
         }
 
         It "a unit whose name ends in the unit suffix keeps its identity" {
