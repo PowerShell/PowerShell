@@ -429,6 +429,12 @@ namespace Microsoft.PowerShell.Commands
         internal List<ServiceController> MatchingServices()
         {
             List<ServiceController> matchingServices;
+#if UNIX
+            // The enumeration is only good for the record that is being processed: an
+            // earlier record of the same cmdlet, or a cmdlet further up the pipeline, may
+            // have changed a service in the meantime.
+            _allServices = null;
+#endif
             try
             {
                 switch (selectionMode)
@@ -504,8 +510,14 @@ namespace Microsoft.PowerShell.Commands
 
                 if (WildcardPattern.ContainsWildcardCharacters(pattern))
                 {
-                    WildcardPattern wildcard = WildcardPattern.Get(NormalizeServiceNamePattern(pattern, AllServices), WildcardOptions.IgnoreCase);
-                    foreach (ServiceController service in AllServices)
+                    ServiceController[] allServices = AllServices;
+
+                    // The pattern is adapted to the way the manager reports names, which
+                    // the services of the enumeration all have in common.
+                    WildcardPattern wildcard = allServices.Length > 0
+                        ? WildcardPattern.Get(NormalizeServiceNamePattern(pattern, allServices[0]), WildcardOptions.IgnoreCase)
+                        : WildcardPattern.Get(pattern, WildcardOptions.IgnoreCase);
+                    foreach (ServiceController service in allServices)
                     {
                         if (!wildcard.IsMatch(service.ServiceName))
                             continue;
@@ -555,12 +567,6 @@ namespace Microsoft.PowerShell.Commands
                 Diagnostics.Assert(false, "null DisplayName");
                 throw PSTraceSource.NewInvalidOperationException();
             }
-
-#if UNIX
-            // Installed services that were never loaded are listed without a description.
-            // Look their descriptions up so that they can be found by display name as well.
-            UnixServiceController.LoadMissingDescriptions(AllServices, ServiceInvocationToken);
-#endif
 
             foreach (string pattern in DisplayName)
             {
@@ -682,7 +688,7 @@ namespace Microsoft.PowerShell.Commands
             foreach (string pattern in matchList)
             {
                 WildcardPattern wildcard = WildcardPattern.Get(
-                    byDisplayName ? pattern : NormalizeServiceNamePattern(pattern, AllServices),
+                    byDisplayName ? pattern : NormalizeServiceNamePattern(pattern, service),
                     WildcardOptions.IgnoreCase);
                 if (wildcard.IsMatch(serviceID))
                     return true;
@@ -695,15 +701,18 @@ namespace Microsoft.PowerShell.Commands
         /// Adapts a service name pattern to the way the platform reports service names.
         /// </summary>
         /// <param name="pattern">The pattern given for a service name.</param>
-        /// <param name="services">The services the pattern is matched against.</param>
-        /// <returns>The pattern to match against the reported names.</returns>
-        private static string NormalizeServiceNamePattern(string pattern, ServiceController[] services)
+        /// <param name="service">The service the pattern is matched against.</param>
+        /// <returns>The pattern to match against the reported name.</returns>
+        private static string NormalizeServiceNamePattern(string pattern, ServiceController service)
         {
 #if UNIX
             // systemd unit suffixes are left off service names, so they are left off
             // patterns too: 'ssh*.service' matches the same services as 'ssh*'. Only the
-            // manager that reported the services decides whether names carry the suffix.
-            return UnixServiceController.RemoveUnitSuffixFromPattern(pattern, UnixServiceController.UsesUnitSuffix(services));
+            // manager that reported the service decides whether names carry the suffix;
+            // this must not require an enumeration.
+            return UnixServiceController.RemoveUnitSuffixFromPattern(
+                pattern,
+                ((UnixServiceController)service).ManagerKind == ServiceManagerKind.Systemd);
 #else
             return pattern;
 #endif

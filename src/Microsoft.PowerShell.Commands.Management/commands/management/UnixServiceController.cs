@@ -85,11 +85,30 @@ namespace Microsoft.PowerShell.Commands
         // Whether the name was typed by a user, which allows the Windows-style lookup that
         // isn't case-sensitive. A name reported by the manager is only matched exactly.
         private bool _nameFromUser;
+        private string _displayName = string.Empty;
+        private string? _description;
         private ServiceControllerStatus _status;
         private PSObject? _displayMemberSet;
         private UnixServiceController[]? _dependentServices;
         private UnixServiceController[]? _servicesDependedOn;
-        private UnixServiceController[]? _catalog;
+        private Catalog? _catalog;
+
+        /// <summary>
+        /// The services reported by one enumeration. They share it, so that resolving a
+        /// name or a dependency against it doesn't enumerate the manager again.
+        /// </summary>
+        private sealed class Catalog
+        {
+            internal Catalog(UnixServiceController[] services)
+            {
+                Services = services;
+            }
+
+            internal UnixServiceController[] Services { get; }
+
+            // Whether the descriptions of the units that weren't loaded were looked up.
+            internal bool DescriptionsLoaded { get; set; }
+        }
 
         /// <summary>
         /// Initializes a new instance of the <see cref="UnixServiceController"/> class
@@ -147,7 +166,19 @@ namespace Microsoft.PowerShell.Commands
         internal ServiceManagerKind ManagerKind { get; set; } = ServiceManagerKind.Systemd;
 
         /// <summary>Gets the display name of the service.</summary>
-        public string DisplayName { get; internal set; } = string.Empty;
+        public string DisplayName
+        {
+            get
+            {
+                LoadMissingDescription();
+                return _displayName;
+            }
+
+            internal set
+            {
+                _displayName = value;
+            }
+        }
 
         /// <summary>Gets the machine the service resides on (always the local machine).</summary>
         public string MachineName => ".";
@@ -190,7 +221,36 @@ namespace Microsoft.PowerShell.Commands
         public ServiceStartMode StartType { get; internal set; }
 
         /// <summary>Gets the description of the service when the manager provides one.</summary>
-        public string? Description { get; internal set; }
+        public string? Description
+        {
+            get
+            {
+                LoadMissingDescription();
+                return _description;
+            }
+
+            internal set
+            {
+                _description = value;
+            }
+        }
+
+        private void LoadMissingDescription()
+        {
+            // A unit that was never loaded is listed without a description. It is looked up
+            // for the whole catalog once, when a description is first read, so that
+            // Get-Service reports the same display name for such a service however it was
+            // found: by name, by display name, or in a listing.
+            if (_description is not null
+                || ManagerKind != ServiceManagerKind.Systemd
+                || _catalog is null
+                || _catalog.DescriptionsLoaded)
+            {
+                return;
+            }
+
+            LoadMissingDescriptions(_catalog, OwnerToken);
+        }
 
         /// <summary>Gets the sub state of a systemd service when available.</summary>
         public string? SubState { get; internal set; }
@@ -282,17 +342,6 @@ namespace Microsoft.PowerShell.Commands
         }
 
         /// <summary>
-        /// Determines whether the manager that reported the given services names its units
-        /// with the systemd unit suffix.
-        /// </summary>
-        /// <param name="services">The enumerated services.</param>
-        /// <returns>True for a catalog that was reported by systemd.</returns>
-        internal static bool UsesUnitSuffix(UnixServiceController[] services)
-        {
-            return services.Length > 0 && services[0].ManagerKind == ServiceManagerKind.Systemd;
-        }
-
-        /// <summary>
         /// Finds a service by the name a user gave for it in an enumerated catalog. Resolving
         /// each name through a new controller would enumerate the catalog again per name.
         /// </summary>
@@ -317,18 +366,22 @@ namespace Microsoft.PowerShell.Commands
         }
 
         /// <summary>
-        /// Loads the descriptions of installed services that were never loaded and therefore
-        /// aren't listed with a description. A display-name lookup can't find them otherwise.
+        /// Loads the descriptions of the services of a catalog that were never loaded and
+        /// therefore aren't listed with a description.
         /// </summary>
-        /// <param name="services">The enumerated services.</param>
+        /// <param name="catalog">The catalog to complete.</param>
         /// <param name="ownerToken">The invocation token used to correlate the query with the
         /// owning cmdlet run for cancellation.</param>
-        internal static void LoadMissingDescriptions(UnixServiceController[] services, Guid? ownerToken)
+        private static void LoadMissingDescriptions(Catalog catalog, Guid? ownerToken)
         {
+            // Set first: the getters that lead here must not come back while the
+            // descriptions are being read.
+            catalog.DescriptionsLoaded = true;
+
             List<UnixServiceController> pending = new();
-            foreach (UnixServiceController service in services)
+            foreach (UnixServiceController service in catalog.Services)
             {
-                if (service.ManagerKind == ServiceManagerKind.Systemd && service.Description is null)
+                if (service.ManagerKind == ServiceManagerKind.Systemd && service._description is null)
                 {
                     pending.Add(service);
                 }
@@ -339,22 +392,24 @@ namespace Microsoft.PowerShell.Commands
                 return;
             }
 
-            // One query for a batch of units keeps this at a single manager command for the
-            // usual case.
+            // One query for a batch of units keeps this at few manager commands for a
+            // large catalog.
             const int batchSize = 50;
             var query = new UnixServiceController { OwnerToken = ownerToken };
             for (int start = 0; start < pending.Count; start += batchSize)
             {
                 int count = Math.Min(batchSize, pending.Count - start);
-                string[] arguments = new string[count + 3];
+
+                // '--' ends the options, so that a unit name can't be taken for one.
+                string[] arguments = new string[count + 4];
                 arguments[0] = "show";
+                arguments[1] = "--property=Id,Description";
+                arguments[2] = "--no-pager";
+                arguments[3] = "--";
                 for (int index = 0; index < count; index++)
                 {
-                    arguments[index + 1] = pending[start + index].Name + ServiceSuffix;
+                    arguments[index + 4] = pending[start + index].UnitName();
                 }
-
-                arguments[arguments.Length - 2] = "--property=Id,Description";
-                arguments[arguments.Length - 1] = "--no-pager";
 
                 string output;
                 try
@@ -373,13 +428,12 @@ namespace Microsoft.PowerShell.Commands
                     UnixServiceController service = pending[start + index];
                     if (descriptions.TryGetValue(service.Name, out string? description) && description.Length > 0)
                     {
-                        service.Description = description;
-                        service.DisplayName = description;
+                        service._description = description;
+                        service._displayName = description;
                     }
                 }
             }
         }
-
         /// <summary>
         /// Enumerates all services known to the service manager.
         /// </summary>
@@ -414,11 +468,12 @@ namespace Microsoft.PowerShell.Commands
                 }
 
                 services.Sort(static (x, y) => string.CompareOrdinal(x.Name, y.Name));
-                UnixServiceController[] catalog = services.ToArray();
+                UnixServiceController[] snapshot = services.ToArray();
 
                 // The services share the catalog they came from: resolving a name or a
                 // dependency against it doesn't need to enumerate the manager again.
-                foreach (UnixServiceController service in catalog)
+                var catalog = new Catalog(snapshot);
+                foreach (UnixServiceController service in snapshot)
                 {
                     service.ManagerKind = kind;
                     service._catalog = catalog;
@@ -426,7 +481,7 @@ namespace Microsoft.PowerShell.Commands
                 }
 
                 managerKind = kind;
-                return catalog;
+                return snapshot;
             }
 
             if (preferredFailure is not null)
@@ -593,8 +648,9 @@ namespace Microsoft.PowerShell.Commands
             else
             {
                 // Not in that enumeration: ask the manager again instead of keeping a
-                // possibly outdated status and existence.
-                local.Resolve();
+                // possibly outdated status and existence. The copy counts as resolved
+                // already, so it takes Refresh() to query the manager.
+                local.Refresh();
             }
 
             local.AttachDisplaySettings();
@@ -752,23 +808,41 @@ namespace Microsoft.PowerShell.Commands
             return UnixServiceNativeMethods.CanExecute(path);
         }
 
-        private static bool HasSudoDiagnostic(string stderr)
+        private static readonly string[] SudoAuthorizationFailures =
         {
-            // sudo reports its own failures on stderr with a 'sudo:' prefix, for example when
-            // a password is required or the user isn't allowed to run the command. The prefix
-            // is the program name, so it's stable across locales; everything else is the
-            // wrapped command's own output.
+            "password is required",
+            "incorrect password",
+            "not in the sudoers file",
+            "not allowed",
+            "must have a tty",
+            "no tty present",
+        };
+
+        private static bool HasSudoAuthorizationFailure(string stderr)
+        {
+            // sudo is started with an English locale, so its own diagnostics are recognized
+            // by their wording. Only an authorization failure means that elevation is
+            // unavailable. A warning, such as a host name that can't be resolved, is followed
+            // by the command running as usual: what the command then reported is the failure.
             foreach (string rawLine in stderr.Split('\n'))
             {
-                if (rawLine.TrimStart().StartsWith(SudoDiagnosticPrefix, StringComparison.Ordinal))
+                string line = rawLine.TrimStart();
+                if (!line.StartsWith(SudoDiagnosticPrefix, StringComparison.Ordinal))
                 {
-                    return true;
+                    continue;
+                }
+
+                foreach (string phrase in SudoAuthorizationFailures)
+                {
+                    if (line.Contains(phrase, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return true;
+                    }
                 }
             }
 
             return false;
         }
-
         private static ProcessStartInfo CreateStartInfo(string fileName, string[] arguments)
         {
             var startInfo = new ProcessStartInfo
@@ -938,23 +1012,24 @@ namespace Microsoft.PowerShell.Commands
 
         private UnixServiceController? QueryUnit()
         {
-            return QueryUnit(Name, OwnerToken);
+            // The name of this controller is the one the manager reported, without its unit
+            // suffix, so the unit is always the name with the suffix appended. A unit can
+            // itself end in '.service', like 'foo.service.service', whose name is
+            // 'foo.service': that must not be taken for the unit 'foo.service'.
+            return QueryUnit(UnitName(), OwnerToken);
         }
 
-        private static UnixServiceController? QueryUnit(string serviceName, Guid? ownerToken)
+        private static UnixServiceController? QueryUnit(string unit, Guid? ownerToken)
         {
-            string unit = serviceName.EndsWith(ServiceSuffix, StringComparison.OrdinalIgnoreCase)
-                ? serviceName
-                : serviceName + ServiceSuffix;
-
             // The properties are requested in 'key=value' form and read by key: systemctl
-            // doesn't preserve the order of the requested properties.
+            // doesn't preserve the order of the requested properties. '--' ends the options,
+            // so that a unit name can't be taken for one.
             string output;
             try
             {
                 output = new UnixServiceController { OwnerToken = ownerToken }.RunQueryCommand(
                     "systemctl",
-                    new[] { "show", unit, "--property=LoadState,Id,ActiveState,SubState,Description,UnitFileState", "--no-pager" });
+                    new[] { "show", "--property=LoadState,Id,ActiveState,SubState,Description,UnitFileState", "--no-pager", "--", unit });
             }
             catch (Win32Exception)
             {
@@ -963,6 +1038,14 @@ namespace Microsoft.PowerShell.Commands
             }
 
             return UnixServiceParser.CreateFromSystemdUnitProperties(output);
+        }
+
+        private static string UnitForTypedName(string name)
+        {
+            // A name typed by a user may or may not carry the unit suffix.
+            return name.EndsWith(ServiceSuffix, StringComparison.OrdinalIgnoreCase)
+                ? name
+                : name + ServiceSuffix;
         }
 
         private string QueryLaunchDomain()
@@ -1007,44 +1090,59 @@ namespace Microsoft.PowerShell.Commands
 
         private void RunManagerOperation(string action)
         {
-            bool isRoot = UnixServiceNativeMethods.GetEffectiveUserId() == 0;
             string control;
             string[] arguments;
-            bool needsElevation = !isRoot;
             switch (ManagerKind)
             {
                 case ServiceManagerKind.Systemd:
                     control = "systemctl";
-                    arguments = new[] { action, UnitName() };
-                    break;
+
+                    // '--no-ask-password' keeps systemd from bringing up an authentication
+                    // prompt, and '--' ends the options, so that a unit name can't be taken
+                    // for one. systemd may authorize a user on its own, for example through
+                    // a polkit rule, so the command is tried without elevation first.
+                    arguments = new[] { action, "--no-ask-password", "--", UnitName() };
+                    RunControlCommand(control, arguments, canRunUnelevated: true, canElevate: true);
+                    return;
 
                 case ServiceManagerKind.LaunchD:
                     {
                         control = "launchctl";
                         string domain = QueryLaunchDomain();
 
-                        // Jobs in the caller's own domain are managed without elevation;
-                        // only the system domain needs it.
-                        needsElevation = !isRoot && domain == SystemLaunchDomain;
-                        arguments = LaunchArguments(action, domain + "/" + Name);
-                        break;
+                        // Jobs in the caller's own domain are managed without elevation, and
+                        // only the system domain is elevated to.
+                        bool isSystemDomain = domain == SystemLaunchDomain;
+                        RunControlCommand(
+                            control,
+                            LaunchArguments(action, domain + "/" + Name),
+                            canRunUnelevated: !isSystemDomain,
+                            canElevate: isSystemDomain);
+                        return;
                     }
 
                 case ServiceManagerKind.OpenRC:
                     control = "rc-service";
-                    arguments = new[] { Name, action };
                     break;
 
                 default:
                     control = "service";
-                    arguments = new[] { Name, action };
                     break;
             }
 
-            RunControlCommand(control, arguments, needsElevation);
+            RunControlCommand(control, new[] { Name, action }, canRunUnelevated: false, canElevate: true);
         }
 
-        private void RunControlCommand(string control, string[] arguments, bool needsElevation)
+        /// <summary>
+        /// Runs a command that changes a service.
+        /// </summary>
+        /// <param name="control">The command of the service manager.</param>
+        /// <param name="arguments">The arguments for the command.</param>
+        /// <param name="canRunUnelevated">Whether the command can succeed for a user who
+        /// isn't root, so that it is worth running it without elevation.</param>
+        /// <param name="canElevate">Whether elevation through sudo can make the command
+        /// succeed for a user who isn't root.</param>
+        private void RunControlCommand(string control, string[] arguments, bool canRunUnelevated, bool canElevate)
         {
             string? commandPath = FindCommandOnPath(control, GetPathDirectories());
             if (commandPath is null)
@@ -1052,44 +1150,64 @@ namespace Microsoft.PowerShell.Commands
                 throw NewServiceManagerNotFoundException();
             }
 
-            ProcessStartInfo startInfo = CreateStartInfo(commandPath, arguments);
-            bool usedSudo = false;
-            if (needsElevation)
+            bool isRoot = UnixServiceNativeMethods.GetEffectiveUserId() == 0;
+            string stderr = string.Empty;
+            int exitCode = 0;
+            if (isRoot || canRunUnelevated)
             {
-                // Wrap with 'sudo -n' so that prompts never hang; failures surface
-                // as SudoRequired errors in the cmdlet layer.
-                string? sudoPath = FindCommandOnPath("sudo", GetPathDirectories());
-                if (sudoPath is null)
+                (_, stderr, exitCode) = Execute(CreateStartInfo(commandPath, arguments));
+                if (exitCode == 0)
                 {
-                    throw NewSudoRequiredException();
+                    return;
                 }
-
-                string[] sudoArguments = new string[arguments.Length + 2];
-                sudoArguments[0] = "-n";
-                sudoArguments[1] = commandPath;
-                arguments.CopyTo(sudoArguments, 2);
-                startInfo = CreateStartInfo(sudoPath, sudoArguments);
-                usedSudo = true;
             }
 
-            (_, string stderr, int exitCode) = Execute(startInfo);
-            if (exitCode != 0)
+            // For root this was the only attempt. A command that can't be elevated has
+            // reported its failure as well.
+            if (isRoot || !canElevate)
             {
-                // Only sudo's own diagnostics mean that elevation was unavailable. The
-                // wrapped manager's stderr is reported as the manager failure it is, even
-                // when it happens to mention a password (for example 'password-store.service').
-                if (usedSudo && HasSudoDiagnostic(stderr))
+                ThrowManagerFailure(exitCode, stderr);
+            }
+
+            // The command failed for a user who isn't root: that may be for lack of
+            // elevation, so it is run again through 'sudo -n', which never prompts for a
+            // password.
+            string? sudoPath = FindCommandOnPath("sudo", GetPathDirectories());
+            if (sudoPath is null)
+            {
+                throw NewSudoRequiredException();
+            }
+
+            string[] sudoArguments = new string[arguments.Length + 2];
+            sudoArguments[0] = "-n";
+            sudoArguments[1] = commandPath;
+            arguments.CopyTo(sudoArguments, 2);
+            ProcessStartInfo startInfo = CreateStartInfo(sudoPath, sudoArguments);
+
+            // sudo's own diagnostics are recognized by their wording, so they must not
+            // depend on the locale of the user.
+            startInfo.Environment["LC_ALL"] = "C";
+            startInfo.Environment["LANG"] = "C";
+
+            (_, string elevatedStderr, int elevatedExitCode) = Execute(startInfo);
+            if (elevatedExitCode != 0)
+            {
+                if (HasSudoAuthorizationFailure(elevatedStderr))
                 {
                     throw NewSudoRequiredException();
                 }
 
-                string detail = stderr.TrimEnd();
-                throw new Win32Exception(
-                    exitCode,
-                    detail.Length > 0 ? detail : FormatMessage(ServiceResources.ExitCodeWithoutStderr, exitCode));
+                ThrowManagerFailure(elevatedExitCode, elevatedStderr);
             }
         }
 
+        private void ThrowManagerFailure(int exitCode, string stderr)
+        {
+            string detail = stderr.TrimEnd();
+            throw new Win32Exception(
+                exitCode,
+                detail.Length > 0 ? detail : FormatMessage(ServiceResources.ExitCodeWithoutStderr, exitCode));
+        }
         private InvalidOperationException NewSudoRequiredException()
         {
             var exception = new InvalidOperationException(
@@ -1108,9 +1226,10 @@ namespace Microsoft.PowerShell.Commands
 
             // Query the direct dependency properties instead of 'list-dependencies', which
             // recursively expands target units and would pull in transitive dependencies.
+            // '--' ends the options, so that a unit name can't be taken for one.
             string[] arguments = reverse
-                ? new[] { "show", UnitName(), "--property=WantedBy,RequiredBy", "--value", "--no-pager" }
-                : new[] { "show", UnitName(), "--property=Wants,Requires", "--value", "--no-pager" };
+                ? new[] { "show", "--property=WantedBy,RequiredBy", "--value", "--no-pager", "--", UnitName() }
+                : new[] { "show", "--property=Wants,Requires", "--value", "--no-pager", "--", UnitName() };
             string output = RunQueryCommand("systemctl", arguments);
             List<string> dependencyNames = UnixServiceParser.ParseSystemdDependencyUnits(output);
             if (dependencyNames.Count == 0)
@@ -1123,7 +1242,7 @@ namespace Microsoft.PowerShell.Commands
             // came from, so that reading the properties of many services doesn't enumerate
             // once per service. The invocation token is carried along so that an
             // enumeration that is still needed stays cancellable.
-            UnixServiceController[] services = _catalog ?? GetServices(OwnerToken);
+            UnixServiceController[] services = _catalog?.Services ?? GetServices(OwnerToken);
             List<UnixServiceController> result = new();
             foreach (string dependencyName in dependencyNames)
             {
@@ -1153,8 +1272,9 @@ namespace Microsoft.PowerShell.Commands
                     continue;
                 }
 
-                var dependent = new UnixServiceController();
+                var dependent = new UnixServiceController { OwnerToken = OwnerToken };
                 dependent.CopyFrom(match);
+                dependent.OwnerToken = OwnerToken;
                 dependent.AttachDisplaySettings();
                 result.Add(dependent);
             }
@@ -1206,8 +1326,10 @@ namespace Microsoft.PowerShell.Commands
             bool isSystemd = managerKind == ServiceManagerKind.Systemd;
 
             // The unit suffix is a systemd naming detail and is only dropped for the
-            // manager that answered: other managers use the name exactly as it is.
-            string bareName = isSystemd ? UnixServiceParser.RemoveServiceSuffix(name) : name;
+            // manager that answered, and only from a name typed by a user. The name of a
+            // service the manager reported is already its name without the suffix: a unit
+            // can itself end in '.service', which is then part of its name.
+            string bareName = isSystemd && typedByUser ? UnixServiceParser.RemoveServiceSuffix(name) : name;
 
             UnixServiceController? match = MatchExact(catalog, name);
             if (match is null && typedByUser && !string.Equals(bareName, name, StringComparison.Ordinal))
@@ -1219,7 +1341,7 @@ namespace Microsoft.PowerShell.Commands
             {
                 // Not listed under this name. The exact unit is asked about before a
                 // differently cased name is considered.
-                UnixServiceController? queried = QueryUnit(name, ownerToken);
+                UnixServiceController? queried = QueryUnit(UnitForTypedName(name), ownerToken);
                 if (queried is not null)
                 {
                     // Prefer the catalog entry so that the service looks the same as in
@@ -1262,11 +1384,14 @@ namespace Microsoft.PowerShell.Commands
         private void CopyStateFrom(UnixServiceController source)
         {
             Name = source.Name;
-            DisplayName = source.DisplayName;
+
+            // The fields are copied directly: reading the properties could look up a
+            // description that isn't there, which isn't this copy's business.
+            _displayName = source._displayName;
+            _description = source._description;
             _status = source._status;
             StatusKnown = source.StatusKnown;
             StartType = source.StartType;
-            Description = source.Description;
             SubState = source.SubState;
             UnitFileState = source.UnitFileState;
             ManagerKind = source.ManagerKind;
@@ -1280,6 +1405,9 @@ namespace Microsoft.PowerShell.Commands
             // service that was actually resolved, even when the lookup only matched
             // case-insensitively.
             CopyStateFrom(match);
+
+            // From now on the name is the one the manager reported, not one typed by a user.
+            _nameFromUser = false;
             _resolved = true;
             _dependentServices = null;
             _servicesDependedOn = null;
