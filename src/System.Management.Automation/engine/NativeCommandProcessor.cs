@@ -1969,6 +1969,8 @@ namespace System.Management.Automation
         #endregion Minishell Interop
 
         internal static bool IsServerSide { get; set; }
+
+        internal static bool PreserveStandardErrorStream { get; set; }
     }
 
     internal class ProcessOutputHandler

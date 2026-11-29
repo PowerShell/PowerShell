@@ -1,0 +1,9 @@
+[package]
+name = "pwshc"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Command-line client for PowerShell runspace pipes"
+
+[dependencies]
+tokio = { version = "1", features = ["io-std", "io-util", "macros", "net", "rt", "signal", "time"] }

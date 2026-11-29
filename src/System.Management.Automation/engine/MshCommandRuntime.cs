@@ -2939,8 +2939,10 @@ namespace System.Management.Automation
             // It's possible we've already added the member (this method is recursive sometimes
             // when tracing), so don't add the member again.
 
-            // We don't add a note property on messages that comes from stderr stream.
-            if (!isFromNativeStdError)
+            // Pipe hosts need native stderr on its own stream, unless the command
+            // explicitly merges it into success output.
+            if (!isFromNativeStdError
+                || (NativeCommandProcessor.PreserveStandardErrorStream && ErrorMergeTo == MergeDataStream.None))
             {
                 errorWrap.WriteStream = WriteStreamType.Error;
             }

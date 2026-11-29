@@ -12,7 +12,7 @@ pwsh(1) -- PowerShell command-line shell and .NET REPL
 [`-ExecutionPolicy` <ExecutionPolicy>] [`-Help`] [`-InputFormat` {Text | XML}]
 [`-Interactive`] [`-MTA`] [`-NoExit`] [`-NoLogo`] [`-NonInteractive`]
 [`-NoProfile`] [`-NoProfileLoadTime`] [`-OutputFormat` {Text | XML}]
-[`-SettingsFile` <filePath>] [`-SSHServerMode`] [`-STA`] [`-Version`]
+[`-RunspacePipe` <name>] [`-SettingsFile` <filePath>] [`-SSHServerMode`] [`-STA`] [`-Version`]
 [`-WindowStyle` <style>] [`-WorkingDirectory` <directoryPath>]
 
 ## DESCRIPTION
@@ -147,6 +147,22 @@ Some parameters have abbreviated forms
   When called within a PowerShell session, you get deserialized objects as
   output rather plain strings. When called from other shells, the output is
   string data formatted as CLIXML text.
+
+* `-RunspacePipe` | `-rp`:
+  Accepts commands from `pwshc -pipe <name> -command <string>` on a
+  current-user-only named pipe. Session state persists across connections.
+  Both programs automatically prepend `ps7_` to the given name, so `test`
+  uses the OS pipe name `ps7_test`.
+  Implies `-NoLogo -NoProfile -NoExit -NonInteractive`; prompting commands fail.
+  The server exits only when a command invokes `exit`. Client Ctrl+C cancels
+  the current command without ending the server.
+
+  Names contain 1-64 ASCII letters, digits, dots, underscores, or hyphens,
+  excluding `anonymous`, and the full pipe path must fit the platform's limit.
+  Startup commands/files, other server modes, interactive mode, and XML
+  input/output formats cannot be combined with this parameter.
+
+  Example: `pwsh -RunspacePipe mysession`
 
 * `-SettingsFile` | `-settings`:
   Overrides the system-wide `powershell.config.json` settings file for the

@@ -1485,7 +1485,7 @@ namespace Microsoft.PowerShell
         {
             get
             {
-                return !IsInteractive && ((OutputFormat != Serialization.DataFormat.Text) || Console.IsInputRedirected);
+                return s_cpp.RunspacePipeName == null && !IsInteractive && ((OutputFormat != Serialization.DataFormat.Text) || Console.IsInputRedirected);
             }
         }
 
@@ -1605,7 +1605,21 @@ namespace Microsoft.PowerShell
 
                 // NTRAID#Windows Out Of Band Releases-915506-2005/09/09
                 // Removed HandleUnexpectedExceptions infrastructure
-                exitCode = DoRunspaceLoop(cpp.InitialCommand, cpp.SkipProfiles, cpp.Args, cpp.StaMode, cpp.ConfigurationName, cpp.ConfigurationFile);
+                try
+                {
+                    exitCode = DoRunspaceLoop(cpp.InitialCommand, cpp.SkipProfiles, cpp.Args, cpp.StaMode, cpp.ConfigurationName, cpp.ConfigurationFile);
+                }
+                catch (ConsoleHostStartupException startupException)
+                {
+                    s_tracer.TraceError("Runspace startup failed: {0}", startupException);
+                    ui.WriteErrorLine(startupException.Message);
+                    if (startupException.InnerException is Exception innerException)
+                    {
+                        ui.WriteErrorLine(innerException.Message);
+                    }
+
+                    exitCode = ExitCodeInitFailure;
+                }
             }
             while (false);
 
@@ -1643,6 +1657,10 @@ namespace Microsoft.PowerShell
                     // Wait for runspace to open, init, and run init script before
                     // setting ShouldEndSession, to allow debugger to work.
                     ShouldEndSession = true;
+                }
+                else if (s_cpp.RunspacePipeName != null)
+                {
+                    RunspacePipeLoop(s_cpp.RunspacePipeName);
                 }
                 else
                 {

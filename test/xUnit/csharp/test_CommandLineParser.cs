@@ -78,6 +78,44 @@ namespace PSTests.Parallel
         }
 
         [Theory]
+        [InlineData("-RunspacePipe")]
+        [InlineData("-rp")]
+        [InlineData("--RP")]
+        public static void TestRunspacePipe(string parameter)
+        {
+            var cpp = new CommandLineParameterParser();
+            cpp.Parse(new[] { parameter, "session-1" });
+            Assert.False(cpp.AbortStartup);
+            Assert.Equal("session-1", cpp.RunspacePipeName);
+            Assert.True(cpp.NoExit);
+            Assert.True(cpp.SkipProfiles);
+            Assert.True(cpp.ThrowOnReadAndPrompt);
+            Assert.False(cpp.ShowBanner);
+        }
+
+        [Theory]
+        [InlineData("-rp")]
+        [InlineData("-rp", "")]
+        [InlineData("-rp", "../session")]
+        [InlineData("-rp", "anonymous")]
+        [InlineData("-rp", "session", "-rp", "again")]
+        [InlineData("-rp", "session", "-command", "1")]
+        [InlineData("-rp", "session", "-commandwithargs", "1")]
+        [InlineData("-rp", "session", "-encodedcommand", "MQA=")]
+        [InlineData("-rp", "session", "-servermode")]
+        [InlineData("-sshservermode", "-rp", "session")]
+        [InlineData("-interactive", "-rp", "session")]
+        [InlineData("-rp", "session", "-interactive")]
+        [InlineData("-rp", "session", "-outputformat", "xml")]
+        public static void TestInvalidRunspacePipe(params string[] arguments)
+        {
+            var cpp = new CommandLineParameterParser();
+            cpp.Parse(arguments);
+            Assert.True(cpp.AbortStartup);
+            Assert.Equal((uint)ConsoleHost.ExitCodeBadCommandLineParameter, cpp.ExitCode);
+        }
+
+        [Theory]
         [InlineData("arg1", null, "arg3")]
         public static void Test_ARGS_With_Null(params string[] commandLine)
         {

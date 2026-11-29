@@ -191,6 +191,7 @@ namespace Microsoft.PowerShell
             "noprofileloadtime",
             "outputformat",
             "removeworkingdirectorytrailingcharacter",
+            "runspacepipe",
             "settingsfile",
             "version",
             "windowstyle",
@@ -234,6 +235,7 @@ namespace Microsoft.PowerShell
             ConfigurationFile   = 0x0000000004000000, // -ConfigurationFile
             NoProfileLoadTime   = 0x0000000008000000, // -NoProfileLoadTime
             CommandWithArgs     = 0x0000000010000000, // -CommandWithArgs | -cwa
+            RunspacePipe        = 0x0000000020000000, // -RunspacePipe | -rp
 
             // Enum values for specified ExecutionPolicy
             EPUnrestricted      = 0x0000000100000000, // ExecutionPolicy unrestricted
@@ -251,6 +253,8 @@ namespace Microsoft.PowerShell
 #pragma warning restore SA1025 // CodeMustNotContainMultipleWhitespaceInARow
 
         internal ParameterBitmap ParametersUsed = 0;
+
+        internal string? RunspacePipeName { get; private set; }
 
         internal double ParametersUsedAsDouble
         {
@@ -1055,6 +1059,23 @@ namespace Microsoft.PowerShell
                     _configurationName = args[i];
                     ParametersUsed |= ParameterBitmap.ConfigurationName;
                 }
+                else if (MatchSwitch(switchKey, "runspacepipe", "runspacepipe") || MatchSwitch(switchKey, "rp", "rp"))
+                {
+                    if (++i >= args.Length)
+                    {
+                        SetCommandLineError(CommandLineParameterParserStrings.MissingRunspacePipeArgument);
+                        break;
+                    }
+
+                    if (RunspacePipeName != null || !RunspacePipeConnection.IsValidName(args[i]))
+                    {
+                        SetCommandLineError(CommandLineParameterParserStrings.InvalidRunspacePipeName);
+                        break;
+                    }
+
+                    RunspacePipeName = args[i];
+                    ParametersUsed |= ParameterBitmap.RunspacePipe;
+                }
                 else if (MatchSwitch(switchKey, "custompipename", "cus"))
                 {
                     ++i;
@@ -1304,6 +1325,33 @@ namespace Microsoft.PowerShell
 
                     // default to filename being the next argument.
                     ParametersUsed |= ParameterBitmap.File;
+                }
+            }
+
+            if (_error is null && RunspacePipeName != null && !_showHelp && !_showVersion)
+            {
+                if (IsFileOnlyEntryEnabled)
+                {
+                    SetCommandLineError(CommandLineParameterParserStrings.FileOnlyEntryServerMode);
+                }
+                else if (_file != null || _commandLineCommand != null || _explicitReadCommandsFromStdin
+                    || _serverMode || _namedPipeServerMode || _socketServerMode || _sshServerMode
+#if !UNIX
+                    || _v2SocketServerMode
+#endif
+                    || _outFormat != Serialization.DataFormat.Text || _inFormat != Serialization.DataFormat.Text
+                    || ParametersUsed.HasFlag(ParameterBitmap.Interactive))
+                {
+                    SetCommandLineError(CommandLineParameterParserStrings.RunspacePipeConflict);
+                }
+                else
+                {
+                    _noExit = true;
+                    _showBanner = false;
+                    _skipUserInit = true;
+                    _noInteractive = true;
+                    _noPrompt = true;
+                    ParametersUsed |= ParameterBitmap.NoExit | ParameterBitmap.NoLogo | ParameterBitmap.NoProfile | ParameterBitmap.NonInteractive;
                 }
             }
 

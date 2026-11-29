@@ -590,6 +590,17 @@ namespace Microsoft.PowerShell
 
         private void WriteToConsole(ReadOnlySpan<char> value, bool transcribeResult, bool newLine)
         {
+            if (_parent.RunspacePipeConnection != null)
+            {
+                _parent.RunspacePipeConnection.Output.Write(value);
+                if (newLine)
+                {
+                    _parent.RunspacePipeConnection.Output.WriteLine();
+                }
+
+                return;
+            }
+
 #if !UNIX
             ConsoleHandle handle = ConsoleControl.GetActiveScreenBufferHandle();
 
@@ -634,6 +645,12 @@ namespace Microsoft.PowerShell
 
         private void WriteToConsole(ConsoleColor foregroundColor, ConsoleColor backgroundColor, string text, bool newLine = false)
         {
+            if (_parent.RunspacePipeConnection != null)
+            {
+                WriteImpl(text, newLine);
+                return;
+            }
+
             // Sync access so that we don't conflict on color settings if called from multiple threads.
             lock (_instanceLock)
             {
@@ -721,6 +738,17 @@ namespace Microsoft.PowerShell
         {
             if (string.IsNullOrEmpty(value) && !newLine)
             {
+                return;
+            }
+
+            if (_parent.RunspacePipeConnection != null)
+            {
+                _parent.RunspacePipeConnection.Output.Write(GetOutputString(value, false));
+                if (newLine)
+                {
+                    _parent.RunspacePipeConnection.Output.WriteLine();
+                }
+
                 return;
             }
 
@@ -814,6 +842,12 @@ namespace Microsoft.PowerShell
 
         private void Write(ConsoleColor foregroundColor, ConsoleColor backgroundColor, string value, bool newLine)
         {
+            if (_parent.RunspacePipeConnection != null)
+            {
+                WriteImpl(value, newLine);
+                return;
+            }
+
             // Sync access so that we don't conflict on color settings if called from multiple threads.
             lock (_instanceLock)
             {
@@ -1340,6 +1374,11 @@ namespace Microsoft.PowerShell
         /// </summary>
         public override void WriteProgress(long sourceId, ProgressRecord record)
         {
+            if (_parent.RunspacePipeConnection != null)
+            {
+                return;
+            }
+
             Dbg.Assert(record != null, "WriteProgress called with null ProgressRecord");
 
             if (_parent.ErrorFormat == Serialization.DataFormat.XML)
@@ -1368,6 +1407,12 @@ namespace Microsoft.PowerShell
         {
             if (string.IsNullOrEmpty(value))
             {
+                return;
+            }
+
+            if (_parent.RunspacePipeConnection != null)
+            {
+                _parent.RunspacePipeConnection.Error.WriteLine(GetOutputString(value, false));
                 return;
             }
 

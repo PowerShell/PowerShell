@@ -192,6 +192,15 @@ Valid formats are:
   <data name="MissingCustomPipeNameArgument" xml:space="preserve">
     <value>Cannot process the command because -CustomPipeName requires an argument that is a name of the pipe you want to use. Specify this argument and try again.</value>
   </data>
+  <data name="MissingRunspacePipeArgument" xml:space="preserve">
+    <value>A pipe name is required after -RunspacePipe (or -rp).</value>
+  </data>
+  <data name="InvalidRunspacePipeName" xml:space="preserve">
+    <value>Specify -RunspacePipe once with a name of 1-64 ASCII letters, digits, dots, underscores, or hyphens (other than 'anonymous'). The pipe path must fit the platform's length limit.</value>
+  </data>
+  <data name="RunspacePipeConflict" xml:space="preserve">
+    <value>-RunspacePipe cannot be combined with -Command, -CommandWithArgs, -EncodedCommand, -File, -Interactive, other server modes, or XML input/output formats.</value>
+  </data>
   <data name="CustomPipeNameTooLong" xml:space="preserve">
     <value>Cannot process the command because -CustomPipeName specified is too long. Pipe names on this platform can be up to {0} characters long. Your pipe name '{1}' is {2} characters.</value>
   </data>

@@ -142,7 +142,7 @@
                   [-ExecutionPolicy &lt;ExecutionPolicy&gt;] [-InputFormat {Text | XML}]
                   [-Interactive] [-MTA] [-NoExit] [-NoLogo] [-NonInteractive] [-NoProfile]
                   [-NoProfileLoadTime] [-OutputFormat {Text | XML}]
-                  [-SettingsFile &lt;filePath&gt;] [-SSHServerMode] [-STA]
+                  [-RunspacePipe &lt;name&gt;] [-SettingsFile &lt;filePath&gt;] [-SSHServerMode] [-STA]
                   [-Version] [-WindowStyle &lt;style&gt;]
                   [-WorkingDirectory &lt;directoryPath&gt;]
 
@@ -203,6 +203,19 @@ All parameters are case-insensitive.</value>
     Similar to -Command, when a script-terminating error occurs, the exit code
     is set to 1. However, unlike with -Command, when the execution is
     interrupted with Ctrl-C the exit code is 0.
+
+-RunspacePipe | -rp
+
+    Accepts commands from pwshc over a current-user-only named pipe, retaining
+    session state between client connections. Both programs automatically
+    prepend ps7_ to the given pipe name. Implies -NoLogo, -NoProfile,
+    -NoExit, and -NonInteractive. Prompting commands fail instead of reading
+    from the server's console. Only an exit command ends the session.
+    Pipe names contain 1-64 ASCII letters, digits, dots, underscores, or
+    hyphens, excluding 'anonymous', and must fit the platform's pipe path limit.
+
+    Example: pwsh -RunspacePipe mysession
+             pwshc -pipe mysession -command '$x = 42; $x'
 
 -Command | -c
 
