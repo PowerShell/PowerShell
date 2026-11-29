@@ -2841,17 +2841,17 @@ namespace Microsoft.PowerShell
 
         private static bool IsEastAsianWideBmp(int v)
         {
-            return (v >= 0x1100 && v <= 0x115F)   // Hangul Jamo
-                || (v >= 0x2E80 && v <= 0x303E)   // CJK radicals, Kangxi
-                || (v >= 0x3041 && v <= 0x33FF)   // Hiragana, Katakana, CJK symbols
-                || (v >= 0x3400 && v <= 0x4DBF)   // CJK Ext A
-                || (v >= 0x4E00 && v <= 0x9FFF)   // CJK Unified
-                || (v >= 0xA000 && v <= 0xA4CF)   // Yi
-                || (v >= 0xAC00 && v <= 0xD7A3)   // Hangul Syllables
-                || (v >= 0xF900 && v <= 0xFAFF)   // CJK Compat Ideographs
-                || (v >= 0xFE30 && v <= 0xFE4F)   // CJK Compat Forms
-                || (v >= 0xFF00 && v <= 0xFF60)   // Fullwidth
-                || (v >= 0xFFE0 && v <= 0xFFE6);  // Fullwidth signs
+            return (v >= 0x1100 && v <= 0x115F)// Hangul Jamo
+                || (v >= 0x2E80 && v <= 0x303E)// CJK radicals, Kangxi
+                || (v >= 0x3041 && v <= 0x33FF)// Hiragana, Katakana, CJK symbols
+                || (v >= 0x3400 && v <= 0x4DBF)// CJK Ext A
+                || (v >= 0x4E00 && v <= 0x9FFF)// CJK Unified
+                || (v >= 0xA000 && v <= 0xA4CF)// Yi
+                || (v >= 0xAC00 && v <= 0xD7A3)// Hangul Syllables
+                || (v >= 0xF900 && v <= 0xFAFF)// CJK Compat Ideographs
+                || (v >= 0xFE30 && v <= 0xFE4F)// CJK Compat Forms
+                || (v >= 0xFF00 && v <= 0xFF60)// Fullwidth
+                || (v >= 0xFFE0 && v <= 0xFFE6);// Fullwidth signs
         }
 
         private static bool IsEmojiBmp(int v)
