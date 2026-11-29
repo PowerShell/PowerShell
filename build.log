@@ -1,0 +1,27 @@
+Using default feeds which are Microsoft, use -UseNuGetOrg to switch to Public feeds
+In Find-DotNet
+Executing:  dotnet --list-sdks 
+Find-DotNet: dotnetCLIInstalledVersion = 11.0.100; chosenDotNetVersion = 11.0.100
+Using configuration 'Debug'
+Using framework 'net11.0'
+Using runtime 'win7-x64'
+Top project directory is C:\Users\kimse\Powershell_Contribution\PowerShell\src\powershell-win-core
+=== BEGIN: Restore NuGet Packages ===
+==== END: Restore NuGet Packages ====
+=== BEGIN: Build PowerShell ===
+Run dotnet publish /property:GenerateFullPaths=true /property:ErrorOnDuplicatePublishOutputFiles=false --self-contained /property:UseRidGraph=true /property:IsWindows=true /property:AppDeployment=SelfContained --configuration Debug --framework net11.0 --runtime win7-x64 /property:SDKToUse=Microsoft.NET.Sdk.WindowsDesktop from C:\Users\kimse\Powershell_Contribution\PowerShell\src\powershell-win-core
+  Determining projects to restore...
+  All projects are up-to-date for restore.
+  Microsoft.WSMan.Runtime -> C:\Users\kimse\Powershell_Contribution\PowerShell\src\Microsoft.WSMan.Runtime\bin\Debug\net11.0\Microsoft.WSMan.Runtime.dll
+  PSVersionInfoGenerator -> C:\Users\kimse\Powershell_Contribution\PowerShell\src\System.Management.Automation\SourceGenerators\PSVersionInfoGenerator\bin\Debug\netstandard2.0\SMA.Generator.dll
+  Microsoft.PowerShell.CoreCLR.Eventing -> C:\Users\kimse\Powershell_Contribution\PowerShell\src\Microsoft.PowerShell.CoreCLR.Eventing\bin\Debug\net11.0\Microsoft.PowerShell.CoreCLR.Eventing.dll
+  System.Management.Automation -> C:\Users\kimse\Powershell_Contribution\PowerShell\src\System.Management.Automation\bin\Debug\net11.0\System.Management.Automation.dll
+  Microsoft.WSMan.Management -> C:\Users\kimse\Powershell_Contribution\PowerShell\src\Microsoft.WSMan.Management\bin\Debug\net11.0\Microsoft.WSMan.Management.dll
+  Microsoft.PowerShell.Commands.Diagnostics -> C:\Users\kimse\Powershell_Contribution\PowerShell\src\Microsoft.PowerShell.Commands.Diagnostics\bin\Debug\net11.0\Microsoft.PowerShell.Commands.Diagnostics.dll
+  Microsoft.Management.Infrastructure.CimCmdlets -> C:\Users\kimse\Powershell_Contribution\PowerShell\src\Microsoft.Management.Infrastructure.CimCmdlets\bin\Debug\net11.0\Microsoft.Management.Infrastructure.CimCmdlets.dll
+  Microsoft.PowerShell.Security -> C:\Users\kimse\Powershell_Contribution\PowerShell\src\Microsoft.PowerShell.Security\bin\Debug\net11.0\Microsoft.PowerShell.Security.dll
+  Microsoft.PowerShell.Commands.Utility -> C:\Users\kimse\Powershell_Contribution\PowerShell\src\Microsoft.PowerShell.Commands.Utility\bin\Debug\net11.0\Microsoft.PowerShell.Commands.Utility.dll
+  Microsoft.PowerShell.Commands.Management -> C:\Users\kimse\Powershell_Contribution\PowerShell\src\Microsoft.PowerShell.Commands.Management\bin\Debug\net11.0\Microsoft.PowerShell.Commands.Management.dll
+  Microsoft.PowerShell.GraphicalHost -> C:\Users\kimse\Powershell_Contribution\PowerShell\src\Microsoft.Management.UI.Internal\bin\Debug\net11.0\Microsoft.PowerShell.GraphicalHost.dll
+C:\Users\kimse\Powershell_Contribution\PowerShell\src\Microsoft.PowerShell.ConsoleHost\host\msh\ConsoleControl.cs(2767,1): error SA1516: Elements should be separated by blank line (https://github.com/DotNetAnalyzers/StyleCopAnalyzers/blob/master/documentation/SA1516.md) [C:\Users\kimse\Powershell_Contribution\PowerShell\src\Microsoft.PowerShell.ConsoleHost\Microsoft.PowerShell.ConsoleHost.csproj]
+C:\Users\kimse\Powershell_Contribution\PowerShell\src\Microsoft.PowerShell.ConsoleHost\host\msh\ConsoleControl.cs(2816,1): error SA1516: Elements should be separated by blank line (https://github.com/DotNetAnalyzers/StyleCopAnalyzers/blob/master/documentation/SA1516.md) [C:\Users\kimse\Powershell_Contribution\PowerShell\src\Microsoft.PowerShell.ConsoleHost\Microsoft.PowerShell.ConsoleHost.csproj]

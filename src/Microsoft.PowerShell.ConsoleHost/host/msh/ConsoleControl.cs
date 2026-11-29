@@ -2769,6 +2769,24 @@ namespace Microsoft.PowerShell
             return 1 + (isWide ? 1 : 0);
         }
 
+#if !UNIX
+
+        /// <summary>
+        /// Check if the output buffer code page is Japanese, Simplified Chinese, Korean, or Traditional Chinese.
+        /// </summary>
+        /// <param name="codePage"></param>
+        /// <returns></returns>
+        internal static bool IsCJKOutputCodePage(out uint codePage)
+        {
+            codePage = NativeMethods.GetConsoleOutputCP();
+            return codePage == 932 || // Japanese
+                codePage == 936 || // Simplified Chinese
+                codePage == 949 || // Korean
+                codePage == 950;  // Traditional Chinese
+        }
+
+#endif
+
         private static int GraphemeWidth(string grapheme)
         {
             int width = 0;
@@ -2798,30 +2816,7 @@ namespace Microsoft.PowerShell
         private static int RuneWidth(Rune rune)
         {
             int v = rune.Value;
-
-            if ((v >= 0x1100 && v <= 0x115F)
-             || (v >= 0x2E80 && v <= 0x303E)
-             || (v >= 0x3041 && v <= 0x33FF)
-             || (v >= 0x3400 && v <= 0x4DBF)
-             || (v >= 0x4E00 && v <= 0x9FFF)
-             || (v >= 0xA000 && v <= 0xA4CF)
-             || (v >= 0xAC00 && v <= 0xD7A3)
-             || (v >= 0xF900 && v <= 0xFAFF)
-             || (v >= 0xFE30 && v <= 0xFE4F)
-             || (v >= 0xFF00 && v <= 0xFF60)
-             || (v >= 0xFFE0 && v <= 0xFFE6))
-            {
-                return 2;
-            }
-
-            if ((v >= 0x2600 && v <= 0x27BF)
-             || (v >= 0x2B00 && v <= 0x2BFF))
-            {
-                return 2;
-            }
-
-            if ((v >= 0x1F000 && v <= 0x1FFFD)
-             || (v >= 0x20000 && v <= 0x3FFFD))
+            if (IsEastAsianWideBmp(v) || IsEmojiBmp(v) || IsSupplementaryWide(v))
             {
                 return 2;
             }
@@ -2831,34 +2826,46 @@ namespace Microsoft.PowerShell
 
         private static bool IsZeroWidth(Rune rune)
         {
-            int v = rune.Value;
-            return v == 0x200D
-                || v == 0x200C
-                || (v >= 0xFE00 && v <= 0xFE0F)
-                || (v >= 0x0300 && v <= 0x036F)
-                || (v >= 0x1AB0 && v <= 0x1AFF)
-                || (v >= 0x1DC0 && v <= 0x1DFF)
-                || (v >= 0x20D0 && v <= 0x20FF)
-                || (v >= 0xFE20 && v <= 0xFE2F);
+            // Combining marks (nonspacing/enclosing) and format characters such as
+            // the zero-width space, ZWNJ, ZWJ, and variation selectors occupy no cells.
+            switch (Rune.GetUnicodeCategory(rune))
+            {
+                case UnicodeCategory.NonSpacingMark:
+                case UnicodeCategory.EnclosingMark:
+                case UnicodeCategory.Format:
+                    return true;
+                default:
+                    return false;
+            }
         }
 
-#if !UNIX
-
-        /// <summary>
-        /// Check if the output buffer code page is Japanese, Simplified Chinese, Korean, or Traditional Chinese.
-        /// </summary>
-        /// <param name="codePage"></param>
-        /// <returns></returns>
-        internal static bool IsCJKOutputCodePage(out uint codePage)
+        private static bool IsEastAsianWideBmp(int v)
         {
-            codePage = NativeMethods.GetConsoleOutputCP();
-            return codePage == 932 || // Japanese
-                codePage == 936 || // Simplified Chinese
-                codePage == 949 || // Korean
-                codePage == 950;  // Traditional Chinese
+            return (v >= 0x1100 && v <= 0x115F)   // Hangul Jamo
+                || (v >= 0x2E80 && v <= 0x303E)   // CJK radicals, Kangxi
+                || (v >= 0x3041 && v <= 0x33FF)   // Hiragana, Katakana, CJK symbols
+                || (v >= 0x3400 && v <= 0x4DBF)   // CJK Ext A
+                || (v >= 0x4E00 && v <= 0x9FFF)   // CJK Unified
+                || (v >= 0xA000 && v <= 0xA4CF)   // Yi
+                || (v >= 0xAC00 && v <= 0xD7A3)   // Hangul Syllables
+                || (v >= 0xF900 && v <= 0xFAFF)   // CJK Compat Ideographs
+                || (v >= 0xFE30 && v <= 0xFE4F)   // CJK Compat Forms
+                || (v >= 0xFF00 && v <= 0xFF60)   // Fullwidth
+                || (v >= 0xFFE0 && v <= 0xFFE6);  // Fullwidth signs
         }
 
-#endif
+        private static bool IsEmojiBmp(int v)
+        {
+            return (v >= 0x2600 && v <= 0x27BF)   // Misc Symbols, Dingbats
+                || (v >= 0x2B00 && v <= 0x2BFF);  // Misc Symbols and Arrows
+        }
+
+        private static bool IsSupplementaryWide(int v)
+        {
+            return (v >= 0x1F000 && v <= 0x1FFFD) // Emoji + symbols
+                || (v >= 0x20000 && v <= 0x3FFFD); // CJK Ext B through G
+        }
+
         #endregion Dealing with CJK
 
 #if !UNIX
