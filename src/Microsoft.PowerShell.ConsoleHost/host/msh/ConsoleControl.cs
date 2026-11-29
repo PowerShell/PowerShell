@@ -3267,6 +3267,5 @@ namespace Microsoft.PowerShell
             return (v >= 0x1F000 && v <= 0x1FFFD) // Emoji + symbols
                 || (v >= 0x20000 && v <= 0x3FFFD); // CJK Ext B through G
         }
-
     }
 }
