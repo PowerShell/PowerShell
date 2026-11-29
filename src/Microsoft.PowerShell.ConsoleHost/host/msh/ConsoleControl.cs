@@ -3189,8 +3189,6 @@ namespace Microsoft.PowerShell
         private static readonly PSTraceSource tracer = PSTraceSource.GetTracer("ConsoleControl", "Console control methods");
 #endif
 
-        #region CJK width helpers
-
         private static int GraphemeWidth(string grapheme)
         {
             int width = 0;
@@ -3270,6 +3268,5 @@ namespace Microsoft.PowerShell
                 || (v >= 0x20000 && v <= 0x3FFFD); // CJK Ext B through G
         }
 
-        #endregion CJK width helpers
     }
 }
