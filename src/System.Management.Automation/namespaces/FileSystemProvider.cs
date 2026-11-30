@@ -2914,10 +2914,6 @@ namespace Microsoft.PowerShell.Commands
                     _removedBytes = 0;
                     _totalDirs = 0;
                     _removedDirs = 0;
-
-                    // Provide a configuration to display directory count during deletion
-                    _removeReportDirectories = Context?.ExecutionContext != null
-                        && LanguagePrimitives.IsTrue(Context.ExecutionContext.SessionState.PSVariable.Get("PSRemoveItemDirectoryProgress")?.Value);
                     _removeStopwatch.Restart();
                 }
 
@@ -2999,7 +2995,7 @@ namespace Microsoft.PowerShell.Commands
                     }
                 }
 
-                if (Stopping || (_removedFiles == _totalFiles && (!_removeReportDirectories || _removedDirs == _totalDirs)))
+                if (Stopping || (_removedFiles == _totalFiles && _removedDirs == _totalDirs))
                 {
                     _removeStopwatch.Stop();
                     var progress = new ProgressRecord(REMOVE_FILE_ACTIVITY_ID, " ", " ")
@@ -3073,18 +3069,9 @@ namespace Microsoft.PowerShell.Commands
         /// </summary>
         private void RemoveDirectoryInfoItemWithProgressQueue(DirectoryInfo root, bool recurse, bool force)
         {
-            // Default queue capacity of ~100 MB
-            int queueCapacity = 500_000;
-
-            // Provide a configuration to set queue capacity
-            object rawCapacity = Context.ExecutionContext.SessionState.PSVariable.Get("PSRemoveItemProgressQueueCapacity")?.Value;
-            if (rawCapacity != null && LanguagePrimitives.TryConvertTo(rawCapacity, typeof(int), out object converted))
-            {
-                int requested = (int)converted;
-                // Cap the queue requested size at max ~400 MB
-                queueCapacity = Math.Max(1, Math.Min(requested, 2_000_000));
-            }
-            using (var queue = new BlockingCollection<RemoveProgressEntry>(new ConcurrentQueue<RemoveProgressEntry>(), queueCapacity))
+            // Cap queue at 100 MB/entry
+            const int QueueCapacity = 500_000;
+            using (var queue = new BlockingCollection<RemoveProgressEntry>(new ConcurrentQueue<RemoveProgressEntry>(), QueueCapacity))
             using (var cancellation = new CancellationTokenSource())
             {
                 Task producer = Task.Run(() =>
@@ -3121,9 +3108,7 @@ namespace Microsoft.PowerShell.Commands
                         REMOVE_FILE_ACTIVITY_ID,
                         StringUtil.Format(FileSystemProviderStrings.RemovingLocalFileActivity, _removedFiles, totalFiles),
                         StringUtil.Format(FileSystemProviderStrings.RemovingLocalBytesStatus, Utils.DisplayHumanReadableFileSize(_removedBytes), Utils.DisplayHumanReadableFileSize(totalBytes), speed)
-                        + (_removeReportDirectories
-                            ? string.Format(CultureInfo.InvariantCulture, ", {0} of {1} directories", _removedDirs, totalDirs)
-                            : string.Empty));
+                        + string.Format(CultureInfo.InvariantCulture, ", {0} of {1} directories", _removedDirs, totalDirs));
                     progress.PercentComplete = totalBytes != 0 ? (int)Math.Min((double)_removedBytes * 100 / totalBytes, 100) : 100;
                     progress.RecordType = ProgressRecordType.Processing;
                     WriteProgress(progress);
@@ -3196,10 +3181,7 @@ namespace Microsoft.PowerShell.Commands
                                     {
                                         RemoveFileSystemItem(frame.Directory, force);
                                         _removedDirs++;
-                                        if (_removeReportDirectories)
-                                        {
-                                            WriteRemoveProgress();
-                                        }
+                                        WriteRemoveProgress();
                                     }
                                 }
                                 break;
@@ -5268,7 +5250,6 @@ namespace Microsoft.PowerShell.Commands
         private long _removedFiles;
         private long _totalDirs;
         private long _removedDirs;
-        private bool _removeReportDirectories;
         private readonly Stopwatch _removeStopwatch = new();
 
         private const double ProgressBarDurationThreshold = 2.0;
