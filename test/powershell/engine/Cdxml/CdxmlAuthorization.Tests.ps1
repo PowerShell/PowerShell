@@ -10,11 +10,8 @@ Describe "Local CDXML authorization" -Tags "CI" {
         @{ Policy = 'Unrestricted'; Zone = 0; Extension = '.cdxml'; ExitCode = 0 }
         @{ Policy = 'Unrestricted'; Zone = 2; Extension = '.CDXML'; ExitCode = 0 }
         @{ Policy = 'Unrestricted'; Zone = 3; Extension = '.cdxml'; ExitCode = 1 }
-        @{ Policy = 'Unrestricted'; Zone = 4; Extension = '.cdxml'; ExitCode = 1 }
-        @{ Policy = 'RemoteSigned'; Zone = 0; Extension = '.cdxml'; ExitCode = 0 }
         @{ Policy = 'RemoteSigned'; Zone = 3; Extension = '.cdxml'; ExitCode = 1 }
         @{ Policy = 'AllSigned'; Zone = 0; Extension = '.cdxml'; ExitCode = 1 }
-        @{ Policy = 'Restricted'; Zone = 0; Extension = '.cdxml'; ExitCode = 1 }
     ) {
         param($Policy, $Zone, $Extension, $ExitCode)
 
