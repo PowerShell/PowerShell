@@ -48,7 +48,8 @@ namespace Microsoft.PowerShell.Commands.Internal.Format
 
         private StringBuilder GetRowBuilder()
         {
-            if (_cachedBuilder.Capacity > 64 * 1024)
+            // Discard oversized builders before Clear() can consolidate their chunks into an LOH-sized array.
+            if (_cachedBuilder.Capacity > 32 * 1024)
             {
                 _cachedBuilder = new StringBuilder(256);
             }
@@ -513,7 +514,12 @@ namespace Microsoft.PowerShell.Commands.Internal.Format
             }
 
             int padding = width - length;
-            int leftPadding = alignment == TextAlignment.Right ? padding : alignment == TextAlignment.Center ? padding / 2 : 0;
+            int leftPadding = alignment == TextAlignment.Right
+                ? padding
+                : alignment == TextAlignment.Center
+                    ? padding / 2
+                    : 0;
+
             builder.Append(' ', leftPadding);
             builder.Append(field);
             if (addPadding)
