@@ -46,7 +46,8 @@ namespace System.Management.Automation.Runspaces
 #if !UNIX
             Task.Run(() =>
             {
-                // Language-mode selection still waits for the cached policy query to finish.
+                // Language-mode selection waits for the policy query to finish.
+                // Amsi initialize can also be a little slow.
                 _ = SystemPolicy.GetSystemLockdownPolicy();
                 AmsiUtils.WinScanContent(content: string.Empty, sourceMetadata: string.Empty, warmUp: true);
             });
