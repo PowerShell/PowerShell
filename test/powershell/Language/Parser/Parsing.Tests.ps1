@@ -789,4 +789,19 @@ Describe 'ScriptPosition and ScriptExtent constructors' -Tag CI {
         $extent.EndOffset | Should -BeExactly $sourceExtent.EndOffset
         $extent.StartOffset | Should -BeGreaterThan 0
     }
+
+    It 'returns text for multiline extents' {
+        $source = '$a =' + "`n  1"
+        $tokens = $null
+        $errors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseInput($source, [ref]$tokens, [ref]$errors)
+        $errors | Should -BeNullOrEmpty
+        $sourceExtent = $ast.EndBlock.Statements[0].Extent
+
+        $extent = [System.Management.Automation.Language.ScriptExtent]::new(
+            $sourceExtent.StartScriptPosition,
+            $sourceExtent.EndScriptPosition)
+
+        $extent.Text | Should -BeExactly ('$a =' + "`n" + '...  1')
+    }
 }

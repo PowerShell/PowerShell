@@ -815,8 +815,8 @@ namespace System.Management.Automation.Language
                                                              _endPosition.ColumnNumber - _startPosition.ColumnNumber);
                     }
 
-                    var start = _startPosition.Line.AsSpan(_startPosition.ColumnNumber);
-                    var end = _endPosition.Line.AsSpan(0, _endPosition.ColumnNumber);
+                    var start = _startPosition.Line.AsSpan(_startPosition.ColumnNumber - 1);
+                    var end = _endPosition.Line.AsSpan(0, _endPosition.ColumnNumber - 1);
                     return string.Create(CultureInfo.InvariantCulture, $"{start}...{end}");
                 }
                 else
