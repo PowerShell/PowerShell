@@ -862,7 +862,7 @@ namespace Microsoft.PowerShell.Commands
                         // If the command name had no wildcards or was module-qualified,
                         // import the module so that we can return the fully structured data.
                         // This uses the same code path as module auto-loading.
-                        if ((!isPattern) || (!string.IsNullOrEmpty(moduleName)))
+                        if (!ListImported && ((!isPattern) || (!string.IsNullOrEmpty(moduleName))))
                         {
                             string tempCommandName = commandName;
                             if ((!isModuleQualified) && (!string.IsNullOrEmpty(moduleName)))
