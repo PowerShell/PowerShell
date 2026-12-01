@@ -70,7 +70,6 @@ variables:
 resources:
   pipelines:
     - pipeline: CoOrdinatedBuildPipeline
-      # Build 709038 succeeded from this migrated 1ES definition.
       source: PowerShell-Build-Official.yml
       trigger:
         branches:
@@ -82,15 +81,6 @@ resources:
       type: git
       name: 1ESPipelineTemplates/1ESPipelineTemplates
       ref: refs/tags/release
-    # Official intentionally exposes no queue-time ref parameter and consumes the
-    # protected Engineering System main branch.
-    # The alias MUST remain `PowerShellEngineeringSystem`: templates in that repo
-    # reference their siblings as `@PowerShellEngineeringSystem`, and Azure DevOps
-    # resolves repository aliases from THIS (the consuming) pipeline's resources block.
-    #
-    # Declaring the resource does not check it out at runtime; it is used for
-    # compile-time template resolution only. Jobs still `checkout: self`, so all
-    # runtime script/asset paths and ESRP signing behaviour are unchanged.
     - repository: PowerShellEngineeringSystem
       type: git
       name: PowerShellCore/PowerShell-Engineering-System
@@ -100,8 +90,6 @@ extends:
   template: v1/1ES.Official.PipelineTemplate.yml@1ESPipelineTemplates
   parameters:
     featureFlags:
-      # Match the successful 1ES coordinated build. The new ruleset currently
-      # promotes existing style findings to build errors.
       autoEnableRoslynWithNewRuleset: false
     pool:
       name: PowerShell1ES

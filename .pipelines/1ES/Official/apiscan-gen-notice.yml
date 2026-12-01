@@ -1,8 +1,5 @@
 # Copyright (c) Microsoft Corporation.
 # Licensed under the MIT License.
-#
-# Official 1ES API scan and generated-notice entry point. This is the production-trust
-# sibling of the NonOfficial pipeline; both use the same centralized jobs and SDL policy.
 
 name: apiscan-genNotice-1ES-official-$(BUILD.SOURCEBRANCHNAME)-$(Build.BuildId)
 trigger: none

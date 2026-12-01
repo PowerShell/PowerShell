@@ -51,8 +51,6 @@ parameters:
     displayName: SDK version of early access build
     type: string
     default: ' '
-  # NonOfficial callers may override this compile-time ref for pre-merge canary
-  # previews. Normal runs consume the merged Engineering System templates.
   - name: PowerShellEngineeringSystemRef
     displayName: PowerShell Engineering System ref
     type: string
@@ -89,8 +87,6 @@ resources:
     - repository: PowerShellEngineeringSystem
       type: git
       name: PowerShellCore/PowerShell-Engineering-System
-      # Azure Pipelines snapshots this compile-time ref before external template
-      # expansion and records the resolved commit. A runtime REST lookup is too late.
       ref: ${{ parameters.PowerShellEngineeringSystemRef }}
 
 extends:
