@@ -1,0 +1,132 @@
+# Copyright (c) Microsoft Corporation.
+# Licensed under the MIT License.
+#
+# Official 1ES release validation and staging entry point.
+#
+# This temporary WinGet publication-infrastructure POC consumes explicitly
+# selected runs of the established Official OneBranch package and coordinated
+# binary producers.
+#
+# Azure resolves every declared pipeline resource before evaluating template
+# conditions. Keep this entry point OneBranch-only so the unavailable 1ES Official
+# package producer cannot prevent the POC pipeline from being queued.
+#
+# This pipeline deliberately has no automatic CI, PR, or pipeline-resource
+# trigger. A caller must choose a package run explicitly in Azure DevOps. It has
+# WinGet publication is available only through the manually enabled ESRP release stage.
+
+trigger: none
+pr: none
+
+parameters:
+  - name: UseEarlyAccessModules
+    displayName: Use early-access modules
+    type: boolean
+    default: false
+  - name: IsEarlyAccess
+    type: boolean
+    default: false
+  - name: EarlyAccessFeed
+    displayName: Early Access Feed
+    type: string
+    default: net10
+    values:
+      - net8
+      - net9
+      - net10
+      - net11
+  - name: DOTNET_RUNTIME_VERSION
+    displayName: Runtime version of early access build
+    type: string
+    default: ' '
+  - name: DOTNET_SDK_VERSION
+    displayName: SDK version of early access build
+    type: string
+    default: ' '
+  - name: SubmitWingetPackage
+    displayName: Publish the selected package to WinGet through ESRP
+    type: boolean
+    default: false
+  - name: WingetReleaseOwner
+    displayName: ESRP WinGet release owner (individual Microsoft email)
+    type: string
+    default: ''
+  - name: WingetReleaseApprover
+    displayName: ESRP WinGet release approver (different individual Microsoft email)
+    type: string
+    default: ''
+
+name: release-$(BUILD.SOURCEBRANCHNAME)-1ES-official-$(Build.BuildId)
+
+variables:
+  - name: UseEarlyAccessModules
+    value: ${{ parameters.UseEarlyAccessModules }}
+
+resources:
+  pipelines:
+    - pipeline: PSPackagesOneBranch
+      project: PowerShellCore
+      source: PowerShell-Packages-Official
+      trigger: none
+    - pipeline: CoOrdinatedBuildPipeline
+      project: PowerShellCore
+      source: PowerShell-Coordinated Binaries-Official
+      trigger: none
+  repositories:
+    - repository: 1ESPipelineTemplates
+      type: git
+      name: 1ESPipelineTemplates/1ESPipelineTemplates
+      ref: refs/tags/release
+    - repository: PowerShellEngineeringSystem
+      type: git
+      name: PowerShellCore/PowerShell-Engineering-System
+      # Official intentionally exposes no queue-time ref parameter and consumes the
+      # protected Engineering System main branch.
+      ref: refs/heads/main
+
+extends:
+  template: v1/1ES.Official.PipelineTemplate.yml@1ESPipelineTemplates
+  parameters:
+    featureFlags:
+      autoEnableRoslynWithNewRuleset: false
+    pool:
+      name: PowerShell1ES
+      image: MMS2022
+      os: windows
+    sdl:
+      sourceRepositoriesToScan:
+        include:
+          - repository: PowerShellEngineeringSystem
+      codeql:
+        compiled:
+          enabled: false
+      sbom:
+        enabled: true
+      cg:
+        enabled: true
+        ignoreDirectories: '.devcontainer,demos,docker,docs,src,test,tools/packaging'
+      tsa:
+        enabled: true
+        configFile: $(Build.SourcesDirectory)\.config\tsaoptions.json
+      credscan:
+        enabled: true
+        scanFolder: $(Build.SourcesDirectory)
+        suppressionsFile: $(Build.SourcesDirectory)\.config\suppress.json
+      binskim:
+        enabled: false
+        exactToolVersion: 4.4.2
+      apiscan:
+        enabled: false
+    stages:
+      - template: /templates/1ES/stages/PowerShell-Release-Staging-Stages.yml@PowerShellEngineeringSystem
+        parameters:
+          OfficialBuild: true
+          officialPackageSource: OneBranch
+          packagePipelineAlias: PSPackagesOneBranch
+          IsEarlyAccess: ${{ parameters.IsEarlyAccess }}
+          EarlyAccessFeed: ${{ parameters.EarlyAccessFeed }}
+          DOTNET_RUNTIME_VERSION: ${{ parameters.DOTNET_RUNTIME_VERSION }}
+          DOTNET_SDK_VERSION: ${{ parameters.DOTNET_SDK_VERSION }}
+          SubmitWingetPackage: ${{ parameters.SubmitWingetPackage }}
+          WingetReleaseOwner: ${{ parameters.WingetReleaseOwner }}
+          WingetReleaseApprover: ${{ parameters.WingetReleaseApprover }}
