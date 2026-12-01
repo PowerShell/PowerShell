@@ -2519,7 +2519,8 @@ namespace Microsoft.PowerShell.Commands
                     }
                     catch (Exception e)
                     {
-                        this.RemoveTypesAndFormatting(exportedFormatFiles, exportedTypeFiles);
+                        bool formatsRolledBack = iss.TryRollbackFailedFormatAppend(Context);
+                        this.RemoveTypesAndFormatting(formatsRolledBack ? null : exportedFormatFiles, exportedTypeFiles);
                         ErrorRecord er = new ErrorRecord(e, "FormatXmlUpdateException", ErrorCategory.InvalidOperation,
                             null);
                         if (bailOnFirstError)

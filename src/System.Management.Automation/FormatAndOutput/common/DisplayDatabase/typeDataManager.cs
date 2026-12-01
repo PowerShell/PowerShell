@@ -95,7 +95,7 @@ namespace Microsoft.PowerShell.Commands.Internal.Format
             List<XmlLoaderLoggerEntry> logEntries = null;
 
             // load the files
-            LoadFromFile(filesToLoad, expressionFactory, true, authorizationManager, host, false, out logEntries);
+            LoadFromFile(filesToLoad, expressionFactory, true, authorizationManager, host, false, out logEntries, out _);
             this.isShared = isShared;
 
             // check to see if there are any errors loading the format files
@@ -215,7 +215,7 @@ namespace Microsoft.PowerShell.Commands.Internal.Format
             List<XmlLoaderLoggerEntry> logEntries = null;
 
             // load the formatting data
-            LoadFromFile(filesToLoad, expressionFactory, false, null, null, false, out logEntries);
+            LoadFromFile(filesToLoad, expressionFactory, false, null, null, false, out logEntries, out _);
 
             // check to see if there are any errors loading the format files
             if (!errors.IsEmpty)
@@ -276,16 +276,29 @@ namespace Microsoft.PowerShell.Commands.Internal.Format
         /// True if the format data has been pre-validated (build time, manual testing, etc) so that validation can be
         /// skipped at runtime.
         /// </param>
-        /// <param name="append">Whether this is an append-only module-manifest import.</param>
-        /// <returns>Database instance.</returns>
+        internal void UpdateDataBase(
+            Collection<PSSnapInTypeAndFormatErrors> mshsnapins,
+            AuthorizationManager authorizationManager,
+            PSHost host,
+            bool preValidated)
+        {
+            UpdateDataBase(mshsnapins, authorizationManager, host, preValidated, out _);
+        }
+
+        /// <summary>
+        /// Records the retained database only when an eligible append fails without publishing.
+        /// The caller must verify that it is still current before rolling back session-state entries.
+        /// </summary>
         internal void UpdateDataBase(
             Collection<PSSnapInTypeAndFormatErrors> mshsnapins,
             AuthorizationManager authorizationManager,
             PSHost host,
             bool preValidated,
+            out TypeInfoDataBase failedAppendDatabase,
             bool append = false
             )
         {
+            failedAppendDatabase = null;
             if (DisableFormatTableUpdates)
             {
                 return;
@@ -298,7 +311,7 @@ namespace Microsoft.PowerShell.Commands.Internal.Format
 
             PSPropertyExpressionFactory expressionFactory = new PSPropertyExpressionFactory();
             List<XmlLoaderLoggerEntry> logEntries = null;
-            LoadFromFile(mshsnapins, expressionFactory, false, authorizationManager, host, preValidated, out logEntries, append);
+            LoadFromFile(mshsnapins, expressionFactory, false, authorizationManager, host, preValidated, out logEntries, out failedAppendDatabase, append);
         }
 
         /// <summary>
@@ -319,6 +332,7 @@ namespace Microsoft.PowerShell.Commands.Internal.Format
         /// skipped at runtime.
         /// </param>
         /// <param name="logEntries">Trace and error logs from loading the format Xml files.</param>
+        /// <param name="failedAppendDatabase">The unchanged database after an unpublished append failure, otherwise null.</param>
         /// <param name="append">Whether this is an append-only module-manifest import.</param>
         /// <returns>True if we had a successful load.</returns>
         internal bool LoadFromFile(
@@ -329,8 +343,10 @@ namespace Microsoft.PowerShell.Commands.Internal.Format
             PSHost host,
             bool preValidated,
             out List<XmlLoaderLoggerEntry> logEntries,
+            out TypeInfoDataBase failedAppendDatabase,
             bool append = false)
         {
+            failedAppendDatabase = null;
             bool success;
             try
             {
@@ -339,6 +355,7 @@ namespace Microsoft.PowerShell.Commands.Internal.Format
                 {
                     TypeInfoDataBase originalDatabase = Database;
                     int startIndex = append ? GetAppendStartIndex(files, authorizationManager) : 0;
+                    failedAppendDatabase = startIndex > 0 ? originalDatabase : null;
                     newDataBase = LoadFromFileHelper(
                         files, expressionFactory, authorizationManager, host, preValidated, out logEntries, out success,
                         startIndex > 0 ? originalDatabase.CopyForAppend() : null, startIndex);
@@ -369,6 +386,12 @@ namespace Microsoft.PowerShell.Commands.Internal.Format
                 // data base to an empty instance
                 lock (databaseLock)
                 {
+                    if (failedAppendDatabase != null &&
+                        (!ReferenceEquals(Database, failedAppendDatabase) || !CanRetainLoadedFormats(authorizationManager)))
+                    {
+                        failedAppendDatabase = null;
+                    }
+
                     if (Database == null)
                     {
                         TypeInfoDataBase tempDataBase = new TypeInfoDataBase();

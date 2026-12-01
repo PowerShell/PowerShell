@@ -286,27 +286,44 @@ public class FormatAppendAuthorizationManager : AuthorizationManager
         $result | Should -Match '42'
     }
 
-    # A valid view parsed before a later error must not leak into the published database.
-    It "Discards a partially loaded addition and retries it after repair" {
+    # Failure cleanup must neither publish a partial addition nor reload an edited prior input.
+    It "Discards a partially loaded addition and retries it after repair (force=<Force>)" -TestCases @(
+        @{ Force = $false; ExpectedFirst = 'first' }
+        @{ Force = $true; ExpectedFirst = 'changed' }
+    ) {
+        param($Force, $ExpectedFirst)
+        Set-Content $secondModule "@{ ModuleVersion = '1.0'; FormatsToProcess = 'Second.ps1xml'; TypesToProcess = 'Second.types.ps1xml' }"
+        Set-Content (Join-Path $TestDrive 'Second.types.ps1xml') @'
+<Types><Type><Name>FormatAppend.SecondType</Name><Members>
+  <NoteProperty><Name>Marker</Name><Value>second</Value></NoteProperty>
+</Members></Type></Types>
+'@
         $validSecond = Get-Content $secondFormat -Raw
         Set-Content $secondFormat $validSecond.Replace(
             '</ViewDefinitions>', '<View><Name>broken</Name></View></ViewDefinitions>')
         $result = $ps.AddScript({
-            param($FirstModule, $SecondModule, $SecondFormat, $ValidSecond)
+            param($FirstModule, $SecondModule, $FirstFormat, $ChangedFormat, $SecondFormat, $ValidSecond, $Force)
             Import-Module $FirstModule -ErrorAction Stop
+            Set-Content $FirstFormat $ChangedFormat
             $failure = $null
-            try { Import-Module $SecondModule -ErrorAction Stop } catch { $failure = $_.FullyQualifiedErrorId }
+            try { Import-Module $SecondModule -Force:$Force -ErrorAction Stop } catch { $failure = $_.FullyQualifiedErrorId }
             $before = (Get-FormatData FormatAppend.Test).FormatViewDefinition.Name -join ','
+            $typeAfterFailure = Get-TypeData FormatAppend.SecondType
             Set-Content $SecondFormat $ValidSecond
             Import-Module $SecondModule -ErrorAction Stop
             [pscustomobject]@{
-                Failure = $failure; Before = $before
+                Failure = $failure; Before = $before; TypeAfterFailure = $typeAfterFailure
                 After = (Get-FormatData FormatAppend.Test).FormatViewDefinition.Name -join ','
+                TypeAfterRetry = (Get-TypeData FormatAppend.SecondType).Members['Marker'].Value
             }
-        }).AddArgument($firstModule).AddArgument($secondModule).AddArgument($secondFormat).AddArgument($validSecond).Invoke()
+        }).AddArgument($firstModule).AddArgument($secondModule).AddArgument($firstFormat).
+            AddArgument($changedFormat).AddArgument($secondFormat).AddArgument($validSecond).AddArgument($Force).Invoke()
+        $result.Count | Should -Be 1
         $result.Failure | Should -Match 'FormatXmlUpdateException'
-        $result.Before | Should -BeExactly 'first'
-        $result.After | Should -BeExactly 'first,second'
+        $result.Before | Should -BeExactly $ExpectedFirst
+        $result.After | Should -BeExactly "$ExpectedFirst,second"
+        $result.TypeAfterFailure | Should -BeNullOrEmpty
+        $result.TypeAfterRetry | Should -BeExactly 'second'
     }
 
     # Custom managers must reauthorize existing inputs and propagate denials.

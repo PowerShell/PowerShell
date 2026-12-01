@@ -21,6 +21,7 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Microsoft.PowerShell.Commands;
+using Microsoft.PowerShell.Commands.Internal.Format;
 
 using Debug = System.Management.Automation.Diagnostics;
 
@@ -1844,6 +1845,29 @@ namespace System.Management.Automation.Runspaces
         /// </summary>
         internal bool AppendFormatsOnImport { get; set; }
 
+        private TypeInfoDataBase _failedFormatAppendDatabase;
+
+        internal bool TryRollbackFailedFormatAppend(ExecutionContext context)
+        {
+            if (_failedFormatAppendDatabase == null ||
+                !ReferenceEquals(context.FormatDBManager.Database, _failedFormatAppendDatabase))
+            {
+                return false;
+            }
+
+            var formats = context.InitialSessionState.Formats;
+            for (int i = formats.Count - 1; i >= 0; i--)
+            {
+                if (Formats.Any(entry => ReferenceEquals(entry, formats[i])))
+                {
+                    formats.RemoveItem(i);
+                }
+            }
+
+            _failedFormatAppendDatabase = null;
+            return true;
+        }
+
         /// <summary>
         /// Specifies the authorization manager to be used for this session state instance.
         /// If no authorization manager is specified, then the default authorization manager
@@ -2139,6 +2163,7 @@ namespace System.Management.Automation.Runspaces
             Host = context.EngineHostInterface;
             lock (_syncObject)
             {
+                _failedFormatAppendDatabase = null;
                 SessionStateInternal ss = context.EngineSessionState;
 
                 // Clear the application and script collections...
@@ -3656,6 +3681,7 @@ namespace System.Management.Automation.Runspaces
         /// <param name="update">True if we only want to add stuff, false if we want to reinitialize.</param>
         internal void UpdateFormats(ExecutionContext context, bool update)
         {
+            _failedFormatAppendDatabase = null;
             if (DisableFormatUpdates || this.Formats.Count == 0)
             {
                 return;
@@ -3720,6 +3746,7 @@ namespace System.Management.Automation.Runspaces
                     context.AuthorizationManager,
                     context.EngineHostInterface,
                     true,
+                    out _failedFormatAppendDatabase,
                     append: update && AppendFormatsOnImport && !RefreshTypeAndFormatSetting);
 
                 var allErrors = new StringBuilder("\n");
