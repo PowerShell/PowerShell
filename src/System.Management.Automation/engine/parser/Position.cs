@@ -624,10 +624,25 @@ namespace System.Management.Automation.Language
         /// <param name="line">The complete text of the line that this position is included on.</param>
         [SuppressMessage("Microsoft.Naming", "CA1702:CompoundWordsShouldBeCasedCorrectly")]
         public ScriptPosition(string scriptName, int scriptLineNumber, int offsetInLine, string line)
+            : this(scriptName, scriptLineNumber, offsetInLine, 0, line)
+        {
+        }
+
+        /// <summary>
+        /// Creates a new script position, which represents a point in a script.
+        /// </summary>
+        /// <param name="scriptName">The name of the file, or if the script did not come from a file, then null.</param>
+        /// <param name="scriptLineNumber">The line number of the position, with the value 1 being the first line.</param>
+        /// <param name="offsetInLine">The column number of the position, with the value 1 being the first column.</param>
+        /// <param name="offset">The offset from the beginning of the script.</param>
+        /// <param name="line">The complete text of the line that this position is included on.</param>
+        [SuppressMessage("Microsoft.Naming", "CA1702:CompoundWordsShouldBeCasedCorrectly")]
+        public ScriptPosition(string scriptName, int scriptLineNumber, int offsetInLine, int offset, string line)
         {
             File = scriptName;
             LineNumber = scriptLineNumber;
             ColumnNumber = offsetInLine;
+            Offset = offset;
 
             if (string.IsNullOrEmpty(line))
             {
@@ -654,7 +669,28 @@ namespace System.Management.Automation.Language
             int offsetInLine,
             string line,
             string fullScript)
-            : this(scriptName, scriptLineNumber, offsetInLine, line)
+            : this(scriptName, scriptLineNumber, offsetInLine, 0, line, fullScript)
+        {
+        }
+
+        /// <summary>
+        /// Creates a new script position, which represents a point in a script.
+        /// </summary>
+        /// <param name="scriptName">The name of the file, or if the script did not come from a file, then null.</param>
+        /// <param name="scriptLineNumber">The line number of the position, with the value 1 being the first line.</param>
+        /// <param name="offsetInLine">The column number of the position, with the value 1 being the first column.</param>
+        /// <param name="offset">The offset from the beginning of the script.</param>
+        /// <param name="line">The complete text of the line that this position is included on.</param>
+        /// <param name="fullScript">The complete script text. Optional, can be null.</param>
+        [SuppressMessage("Microsoft.Naming", "CA1702:CompoundWordsShouldBeCasedCorrectly")]
+        public ScriptPosition(
+            string scriptName,
+            int scriptLineNumber,
+            int offsetInLine,
+            int offset,
+            string line,
+            string fullScript)
+            : this(scriptName, scriptLineNumber, offsetInLine, offset, line)
         {
             _fullScript = fullScript;
         }
@@ -675,9 +711,9 @@ namespace System.Management.Automation.Language
         public int ColumnNumber { get; }
 
         /// <summary>
-        /// The offset from the beginning of the script, always return 0.
+        /// The offset from the beginning of the script.
         /// </summary>
-        public int Offset { get { return 0; } }
+        public int Offset { get; }
 
         /// <summary>
         /// The complete text of the line that this position is included on.
@@ -695,8 +731,8 @@ namespace System.Management.Automation.Language
     /// </summary>
     public sealed class ScriptExtent : IScriptExtent
     {
-        private ScriptPosition _startPosition;
-        private ScriptPosition _endPosition;
+        private IScriptPosition _startPosition;
+        private IScriptPosition _endPosition;
 
         private ScriptExtent()
         {
@@ -706,6 +742,14 @@ namespace System.Management.Automation.Language
         /// Creates a new ScriptExtent class.
         /// </summary>
         public ScriptExtent(ScriptPosition startPosition, ScriptPosition endPosition)
+            : this((IScriptPosition)startPosition, (IScriptPosition)endPosition)
+        {
+        }
+
+        /// <summary>
+        /// Creates a new ScriptExtent class.
+        /// </summary>
+        public ScriptExtent(IScriptPosition startPosition, IScriptPosition endPosition)
         {
             _startPosition = startPosition;
             _endPosition = endPosition;
@@ -747,14 +791,14 @@ namespace System.Management.Automation.Language
         public int EndColumnNumber { get { return _endPosition.ColumnNumber; } }
 
         /// <summary>
-        /// The start offset (always returns 0)
+        /// The start offset.
         /// </summary>
-        public int StartOffset { get { return 0; } }
+        public int StartOffset { get { return _startPosition.Offset; } }
 
         /// <summary>
-        /// The end offset (always returns 0)
+        /// The end offset.
         /// </summary>
-        public int EndOffset { get { return 0; } }
+        public int EndOffset { get { return _endPosition.Offset; } }
 
         /// <summary>
         /// The script text that the extent includes.

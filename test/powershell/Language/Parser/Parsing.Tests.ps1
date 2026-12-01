@@ -741,3 +741,52 @@ Describe "Additional tests" -Tag CI {
         $ers[0].Extent.Text | Should -BeExactly '0x10000000000000000'
     }
 }
+
+Describe 'ScriptPosition and ScriptExtent constructors' -Tag CI {
+    It 'preserves offsets supplied to ScriptPosition constructors' {
+        $position = [System.Management.Automation.Language.ScriptPosition]::new('test.ps1', 2, 3, 7, 'line')
+        $position.Offset | Should -BeExactly 7
+
+        $positionWithScript = [System.Management.Automation.Language.ScriptPosition]::new(
+            'test.ps1', 2, 3, 7, 'line', "first`nline")
+        $positionWithScript.Offset | Should -BeExactly 7
+        $positionWithScript.GetFullScript() | Should -BeExactly "first`nline"
+
+        $startPosition = [System.Management.Automation.Language.ScriptPosition]::new(
+            'test.ps1', 1, 1, 5, 'line')
+        $endPosition = [System.Management.Automation.Language.ScriptPosition]::new(
+            'test.ps1', 1, 5, 9, 'line')
+        $extent = [System.Management.Automation.Language.ScriptExtent]::new($startPosition, $endPosition)
+        $extent.StartOffset | Should -BeExactly 5
+        $extent.EndOffset | Should -BeExactly 9
+    }
+
+    It 'preserves zero offsets for existing ScriptPosition constructors' {
+        $position = [System.Management.Automation.Language.ScriptPosition]::new('test.ps1', 2, 3, 'line')
+        $position.Offset | Should -BeExactly 0
+
+        $positionWithScript = [System.Management.Automation.Language.ScriptPosition]::new(
+            'test.ps1', 2, 3, 'line', "first`nline")
+        $positionWithScript.Offset | Should -BeExactly 0
+
+        $extent = [System.Management.Automation.Language.ScriptExtent]::new($position, $positionWithScript)
+        $extent.StartOffset | Should -BeExactly 0
+        $extent.EndOffset | Should -BeExactly 0
+    }
+
+    It 'creates a ScriptExtent from interface positions and preserves offsets' {
+        $tokens = $null
+        $errors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseInput('$a = 1; $b = 2', [ref]$tokens, [ref]$errors)
+        $errors | Should -BeNullOrEmpty
+        $sourceExtent = $ast.EndBlock.Statements[1].Extent
+
+        $extent = [System.Management.Automation.Language.ScriptExtent]::new(
+            $sourceExtent.StartScriptPosition,
+            $sourceExtent.EndScriptPosition)
+
+        $extent.StartOffset | Should -BeExactly $sourceExtent.StartOffset
+        $extent.EndOffset | Should -BeExactly $sourceExtent.EndOffset
+        $extent.StartOffset | Should -BeGreaterThan 0
+    }
+}
