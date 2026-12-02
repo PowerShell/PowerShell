@@ -94,6 +94,16 @@ namespace Microsoft.PowerShell.Commands
         // The process the pending stop was asked of, as the manager listed it. launchd
         // starts a job with KeepAlive again as soon as it goes, with another process.
         private int? _stopPendingProcessId;
+
+        // Whether the status is the one assumed after a command of this controller
+        // succeeded, rather than the manager's. A wait right after a start or stop goes by
+        // it, so that a oneshot unit that has completed isn't taken for a failed start.
+        private bool _statusAssumed;
+
+        // Whether the status is what the 'status' action of a sysvinit script said, rather
+        // than what an enumeration made of its exit code.
+        private bool _statusFromAction;
+
         private string _displayName = string.Empty;
         private string? _description;
         private ServiceControllerStatus _status;
@@ -274,14 +284,25 @@ namespace Microsoft.PowerShell.Commands
             // The lookup fills in the services of the catalog, and only does anything the
             // first time. A controller that was copied from one of them, a dependency for
             // example, isn't one of them: it takes the result over, whenever it was copied.
-            LoadMissingDescriptions(_catalog, OwnerToken);
-            foreach (UnixServiceController service in _catalog.Services)
+            // The catalog is shared, and its descriptions are looked up once for all of it:
+            // a reader that comes while the lookup is under way waits for it, instead of
+            // taking the services for ones without a description.
+            lock (_catalog)
             {
-                if (string.Equals(service.Name, Name, StringComparison.Ordinal) && service._description is not null)
+                if (_description is not null)
                 {
-                    _description = service._description;
-                    _displayName = service._displayName;
-                    break;
+                    return;
+                }
+
+                LoadMissingDescriptions(_catalog, OwnerToken);
+                foreach (UnixServiceController service in _catalog.Services)
+                {
+                    if (string.Equals(service.Name, Name, StringComparison.Ordinal) && service._description is not null)
+                    {
+                        _description = service._description;
+                        _displayName = service._displayName;
+                        break;
+                    }
                 }
             }
         }
@@ -570,6 +591,7 @@ namespace Microsoft.PowerShell.Commands
             // again, by now. The state the manager reports is read by Refresh().
             Status = ServiceControllerStatus.Running;
             StatusKnown = true;
+            _statusAssumed = true;
         }
 
         /// <summary>Stops the service.</summary>
@@ -579,6 +601,14 @@ namespace Microsoft.PowerShell.Commands
             // also for a service of unknown status: stopping one that is gone isn't to ask
             // the manager, let alone for elevation.
             _ = Status;
+
+            // A sysvinit service that an enumeration shows as stopped may be one whose
+            // status action is silent or doesn't say: the enumeration can't tell those from
+            // a stopped service. So the action is asked before the stop is skipped.
+            if (ManagerKind == ServiceManagerKind.SysVInit && !_statusFromAction && StatusKnown && Status is ServiceControllerStatus.Stopped)
+            {
+                Refresh();
+            }
 
             // Stopping a service that is known to be inactive is a no-op, like the Windows
             // cmdlets, which ignore ERROR_SERVICE_NOT_ACTIVE. This also avoids launchd's
@@ -605,6 +635,7 @@ namespace Microsoft.PowerShell.Commands
             _stopPendingProcessId = null;
             Status = ServiceControllerStatus.Stopped;
             StatusKnown = true;
+            _statusAssumed = true;
         }
 
         /// <summary>
@@ -619,6 +650,7 @@ namespace Microsoft.PowerShell.Commands
             _stopPendingProcessId = null;
             Status = ServiceControllerStatus.Running;
             StatusKnown = true;
+            _statusAssumed = true;
         }
 
         /// <summary>Pausing a service is not supported on Unix.</summary>
@@ -642,6 +674,15 @@ namespace Microsoft.PowerShell.Commands
         public void WaitForStatus(ServiceControllerStatus desiredStatus, TimeSpan timeout)
         {
             DateTime deadline = DateTime.UtcNow + timeout;
+
+            // The status is only as good as the manager's last answer, so the manager is
+            // asked first. The exception is the status assumed right after a command of
+            // this controller: a wait for the state of a start or stop goes by it.
+            if (!_statusAssumed)
+            {
+                Refresh();
+            }
+
             while (true)
             {
                 if (Status == desiredStatus)
@@ -693,12 +734,18 @@ namespace Microsoft.PowerShell.Commands
                             // The unit doesn't exist as itself any longer: its name now leads
                             // to another one, as an alias does. The service of this controller
                             // is gone, and the other one isn't operated on in its place.
-                            _exists = false;
-                            _resolved = true;
-                            _stopPending = false;
-                            _stopPendingProcessId = null;
+                            MarkGone();
                         }
 
+                        return;
+                    }
+
+                    if (!_nameFromUser)
+                    {
+                        // The manager doesn't know the unit of a name it reported itself:
+                        // the service is gone. The query settled that, so no enumeration is
+                        // needed, which might not even answer.
+                        MarkGone();
                         return;
                     }
 
@@ -723,6 +770,19 @@ namespace Microsoft.PowerShell.Commands
         }
 
         /// <summary>
+        /// Marks the service as gone, as the manager said it is, and the controller as
+        /// settled on that.
+        /// </summary>
+        private void MarkGone()
+        {
+            _exists = false;
+            _resolved = true;
+            _stopPending = false;
+            _stopPendingProcessId = null;
+            _statusAssumed = false;
+        }
+
+        /// <summary>
         /// Queries the status of a SysV init script through its 'status' action, for this
         /// script alone, and reads the answer the way 'service --status-all' does.
         /// </summary>
@@ -739,7 +799,7 @@ namespace Microsoft.PowerShell.Commands
             // Some init scripts write their status to standard error, and the wording of the
             // answer is read, so it must not depend on the locale of the user.
             ProcessStartInfo startInfo = CreateStartInfo(control, new[] { Name, "status" });
-            UseEnglishLocale(startInfo);
+            UseEnglishMessages(startInfo);
             (string stdout, string stderr, int exitCode) = Execute(startInfo);
             string output = stdout + stderr;
 
@@ -766,6 +826,8 @@ namespace Microsoft.PowerShell.Commands
             }
 
             StatusKnown = !answersWithUsage && (exitCode == 3 || (exitCode == 0 && output.Length > 0));
+            _statusFromAction = true;
+            _statusAssumed = false;
             return true;
         }
 
@@ -988,8 +1050,14 @@ namespace Microsoft.PowerShell.Commands
 
             // bob is not allowed to run sudo on host.
             new(@"^\S+ is not allowed to run sudo on \S+\.", RegexOptions.CultureInvariant),
+        };
 
-            // user 'bob' not found
+        // What sudo-rs says when it can't find the user. It always prints with the prefix,
+        // and the words alone aren't sudo's: an init script can report a user of its own
+        // that isn't found.
+        private static readonly Regex[] SudoPrefixedDenials =
+        {
+            // sudo: user 'bob' not found
             new(@"^user '.+' not found$", RegexOptions.CultureInvariant),
         };
 
@@ -1011,6 +1079,14 @@ namespace Microsoft.PowerShell.Commands
                     foreach (string phrase in SudoAuthenticationFailures)
                     {
                         if (message.Contains(phrase, StringComparison.OrdinalIgnoreCase))
+                        {
+                            return true;
+                        }
+                    }
+
+                    foreach (Regex denial in SudoPrefixedDenials)
+                    {
+                        if (denial.IsMatch(message))
                         {
                             return true;
                         }
@@ -1205,7 +1281,7 @@ namespace Microsoft.PowerShell.Commands
             return QueryUnit(UnitName(), OwnerToken);
         }
 
-        private static UnixServiceController? QueryUnit(string unit, Guid? ownerToken)
+        internal static UnixServiceController? QueryUnit(string unit, Guid? ownerToken)
         {
             // The properties are requested in 'key=value' form and read by key: systemctl
             // doesn't preserve the order of the requested properties. '--' ends the options,
@@ -1363,7 +1439,7 @@ namespace Microsoft.PowerShell.Commands
                 {
                     // Whether the command is run again through sudo depends on the wording
                     // of its failure, so that must not depend on the locale of the user.
-                    UseEnglishLocale(startInfo);
+                    UseEnglishMessages(startInfo);
                 }
 
                 (string stdout, string stderr, int exitCode) = Execute(startInfo);
@@ -1393,12 +1469,17 @@ namespace Microsoft.PowerShell.Commands
 
             string[] sudoArguments = new string[arguments.Length + 2];
             sudoArguments[0] = "-n";
-            sudoArguments[1] = commandPath;
+
+            // The manager goes by its name, not by the path found on the PATH of the
+            // caller: sudo looks the command up as its configuration says, with secure_path,
+            // so a sudoers rule that names the manager matches, and the command that runs
+            // as root isn't one planted in a directory of the caller's PATH.
+            sudoArguments[1] = control;
             arguments.CopyTo(sudoArguments, 2);
             ProcessStartInfo elevatedStartInfo = CreateStartInfo(sudoPath, sudoArguments);
 
             // sudo's own diagnostics are recognized by their wording as well.
-            UseEnglishLocale(elevatedStartInfo);
+            UseEnglishMessages(elevatedStartInfo);
 
             (string elevatedStdout, string elevatedStderr, int elevatedExitCode) = Execute(elevatedStartInfo);
             if (elevatedExitCode != 0)
@@ -1432,10 +1513,16 @@ namespace Microsoft.PowerShell.Commands
             return errors + Environment.NewLine + output;
         }
 
-        private static void UseEnglishLocale(ProcessStartInfo startInfo)
+        // The wording of a command's messages is read, so the messages must not depend on
+        // the locale of the user. Only the ones for messages are fixed. An init script
+        // hands its environment on to the daemon it starts, whose encoding and collation
+        // are to stay what the user's are. LC_ALL would override the category, and gettext
+        // goes by LANGUAGE before anything else.
+        private static void UseEnglishMessages(ProcessStartInfo startInfo)
         {
-            startInfo.Environment["LC_ALL"] = "C";
-            startInfo.Environment["LANG"] = "C";
+            startInfo.Environment["LC_MESSAGES"] = "C";
+            startInfo.Environment.Remove("LANGUAGE");
+            startInfo.Environment.Remove("LC_ALL");
         }
 
         // How systemctl ends the line 'Failed to <verb> <unit>: ...' when it refused to run
@@ -1546,6 +1633,8 @@ namespace Microsoft.PowerShell.Commands
                     }
                 }
 
+                bool fromEnumeration = match is not null;
+
                 // Not in the enumeration, but it can be a unit of its own that was never
                 // loaded, like an instance of a template. The manager is asked about it by
                 // its exact name.
@@ -1560,6 +1649,17 @@ namespace Microsoft.PowerShell.Commands
 
                 var dependent = new UnixServiceController { OwnerToken = OwnerToken };
                 dependent.CopyFrom(match);
+                if (fromEnumeration)
+                {
+                    // The enumeration's state can be old by now, and the unit can be gone
+                    // since: the manager is asked, as it is for a piped record.
+                    dependent.Refresh();
+                    if (!dependent._exists)
+                    {
+                        continue;
+                    }
+                }
+
                 dependent.OwnerToken = OwnerToken;
                 dependent.AttachDisplaySettings();
                 result.Add(dependent);
@@ -1602,8 +1702,7 @@ namespace Microsoft.PowerShell.Commands
             else
             {
                 ManagerKind = managerKind;
-                _exists = false;
-                _resolved = true;
+                MarkGone();
             }
 
             AttachDisplaySettings();
@@ -1625,6 +1724,26 @@ namespace Microsoft.PowerShell.Commands
         /// manager reported is only matched exactly.</param>
         /// <returns>The service, or null when the name isn't known.</returns>
         private static UnixServiceController? LookupName(string name, UnixServiceController[] catalog, ServiceManagerKind managerKind, Guid? ownerToken, bool typedByUser)
+        {
+            return LookupName(name, catalog, managerKind, unit => QueryUnit(unit, ownerToken), typedByUser);
+        }
+
+        /// <summary>
+        /// Resolves the name a user gave for a service against the services of one manager,
+        /// in the order described on the other overload,
+        /// asking <paramref name="queryUnit"/> about a unit that isn't listed.
+        /// </summary>
+        /// <param name="name">The name given for the service.</param>
+        /// <param name="catalog">The services of one manager. It can be empty for systemd,
+        /// where the manager is asked about the unit then.</param>
+        /// <param name="managerKind">The manager that reported them.</param>
+        /// <param name="queryUnit">Asks the manager about a unit by its full name, and
+        /// returns what it said, or null when it doesn't know the unit.</param>
+        /// <param name="typedByUser">Whether the name was typed by a user, in which case the
+        /// unit suffix is optional, a unit query is made, and a differently cased name is
+        /// accepted when there's no exact match.</param>
+        /// <returns>The service, or null when the name isn't known.</returns>
+        internal static UnixServiceController? LookupName(string name, UnixServiceController[] catalog, ServiceManagerKind managerKind, Func<string, UnixServiceController?> queryUnit, bool typedByUser)
         {
             bool isSystemd = managerKind == ServiceManagerKind.Systemd;
 
@@ -1649,7 +1768,7 @@ namespace Microsoft.PowerShell.Commands
                 // resolve a controller for a unit that is gone, 'foo.service.service', to
                 // the distinct unit 'foo.service'.
                 string unit = typedByUser ? UnitForTypedName(name) : name + ServiceSuffix;
-                UnixServiceController? queried = QueryUnit(unit, ownerToken);
+                UnixServiceController? queried = queryUnit(unit);
                 if (queried is not null)
                 {
                     // A name the manager reported is to lead to its own unit. When it leads
@@ -1707,6 +1826,8 @@ namespace Microsoft.PowerShell.Commands
             _description = source._description;
             _status = source._status;
             StatusKnown = source.StatusKnown;
+            _statusAssumed = source._statusAssumed;
+            _statusFromAction = source._statusFromAction;
             _stopPending = source._stopPending;
             _stopPendingProcessId = source._stopPendingProcessId;
             ProcessId = source.ProcessId;
@@ -1731,8 +1852,10 @@ namespace Microsoft.PowerShell.Commands
             int? stoppedProcessId = _stopPendingProcessId;
             CopyStateFrom(match);
 
-            // From now on the name is the one the manager reported, not one typed by a user.
+            // From now on the name is the one the manager reported, not one typed by a user,
+            // and the status is the manager's rather than one assumed after a command.
             _nameFromUser = false;
+            _statusAssumed = false;
             _resolved = true;
             _dependentServices = null;
             _servicesDependedOn = null;

@@ -36,7 +36,9 @@ function script:Reset-ServiceShim {
         [switch]$FailList,
         [string]$StatusSilent = "",
         [switch]$Relaunch,
-        [switch]$QueryFails
+        [switch]$QueryFails,
+        [string]$LaterStdout = "",
+        [string]$DescriptionDelay = ""
     )
 
     if (-not $PSCmdlet.ShouldProcess("service manager shim invocation log and environment", "Reset shim state")) {
@@ -64,11 +66,14 @@ function script:Reset-ServiceShim {
     $env:PS_SERVICE_SHIM_STATUS_SILENT = $StatusSilent
     $env:PS_SERVICE_SHIM_RELAUNCH = if ($Relaunch) { "1" } else { "" }
     $env:PS_SERVICE_SHIM_QUERY_FAILS = if ($QueryFails) { "1" } else { "" }
+    $env:PS_SERVICE_SHIM_LATER_STDOUT = $LaterStdout
+    $env:PS_SERVICE_SHIM_DESC_DELAY = $DescriptionDelay
 
     # the launchd domain of the caller as 'launchctl managername' reports it: the system
     # domain for root, the GUI session otherwise
     $env:PS_SERVICE_SHIM_DOMAIN = if ($Domain) { $Domain } elseif ($script:isRoot) { "System" } else { "Aqua" }
-    foreach ($file in $script:logFile, "$script:logFile.sudo", "$script:logFile.locale", "$script:logFile.linger") {
+    foreach ($file in $script:logFile, "$script:logFile.sudo", "$script:logFile.locale", "$script:logFile.linger",
+        "$script:logFile.lists", "$script:logFile.describing") {
         if (Test-Path $file) {
             Remove-Item $file -Force
         }
@@ -134,9 +139,9 @@ fi
 # who is neither root nor elevated, unless a polkit rule allows it
 case "$1" in
     start|stop|restart)
-        # the locale each command that changes a service ran with: the cmdlets fix it where
-        # they read the wording of a failure
-        printf '%s\n' "${LC_ALL:-unset}" >> "$PS_SERVICE_SHIM_LOG.locale"
+        # the locale for messages each command that changes a service ran with: the cmdlets
+        # fix it where they read the wording of a failure
+        printf '%s\n' "${LC_MESSAGES:-unset}" >> "$PS_SERVICE_SHIM_LOG.locale"
         if [ "$EUID" -ne 0 ] && [ -z "$PS_SERVICE_SHIM_ELEVATED" ] && [ -z "$PS_SERVICE_SHIM_POLKIT" ]; then
             # the wording is that of systemd 259
             printf 'Failed to %s %s: %s\n' "$1" "$4" "${PS_SERVICE_SHIM_DENIAL:-Access denied as the requested operation requires interactive authentication. However, interactive authentication has not been enabled by the calling program.}" >&2
@@ -210,10 +215,21 @@ unit_state() {
     done < "$PS_SERVICE_SHIM_LOG"
     printf '%s' "$state"
 }
+# The table of units: the one given, or, when a second one is given for later, that one
+# from the given listing on. So a unit can come into being while a pipeline runs.
+unit_table() {
+    if [ -n "$PS_SERVICE_SHIM_LATER_STDOUT" ] && [ -f "$PS_SERVICE_SHIM_LOG.lists" ] && [ "$(wc -l < "$PS_SERVICE_SHIM_LOG.lists")" -ge "$1" ]; then
+        printf '%s' "$PS_SERVICE_SHIM_LATER_STDOUT"
+    else
+        printf '%s' "$PS_SERVICE_SHIM_STDOUT"
+    fi
+}
 # 'systemctl list-units' reports the units as the manager knows them, so like the real one
 # its table reflects what was started or stopped since
 list_units() {
-    local line unit load active sub rest state
+    local line unit load active sub rest state table
+    table="$(unit_table 1)"
+    [ -n "$PS_SERVICE_SHIM_LATER_STDOUT" ] && echo x >> "$PS_SERVICE_SHIM_LOG.lists"
     set -f
     while IFS= read -r line; do
         [ -z "$line" ] && continue
@@ -222,7 +238,7 @@ list_units() {
         state="$(unit_state "$unit")"
         if [ -n "$state" ]; then active="${state% *}"; sub="${state#* }"; fi
         printf '%s %s %s %s%s\n' "$unit" "$load" "$active" "$sub" "${rest:+ $rest}"
-    done <<< "$PS_SERVICE_SHIM_STDOUT"
+    done <<< "$table"
     set +f
 }
 emit_unit() {
@@ -230,7 +246,7 @@ emit_unit() {
     while IFS= read -r line; do
         set -- $line
         if [ "$1" = "$unit" ]; then load="$2"; active="$3"; sub="$4"; shift 4; description="$*"; fi
-    done <<< "$PS_SERVICE_SHIM_STDOUT"
+    done <<< "$(unit_table 2)"
     while IFS= read -r line; do
         set -- $line
         if [ "$1" = "$unit" ]; then filestate="$2"; fi
@@ -307,8 +323,9 @@ sysv_table() {
     set +f
 }
 if [ "${0##*/}" = "service" ] && [ "$1" != "--status-all" ] && [ "$2" = "status" ]; then
-    # the locale the status query ran with: the cmdlets fix it where they read the wording
-    printf '%s\n' "${LC_ALL:-unset}" >> "$PS_SERVICE_SHIM_LOG.locale"
+    # the locale for messages the status query ran with: the cmdlets fix it where they read
+    # the wording
+    printf '%s\n' "${LC_MESSAGES:-unset}" >> "$PS_SERVICE_SHIM_LOG.locale"
     sysv_status "$1"
 fi
 if [ "$1" = "--status-all" ]; then
@@ -339,7 +356,13 @@ case "$1" in
                     emit_unit "${!#}"
                     exit 0
                 fi ;;
-            *Description*) stdout="$PS_SERVICE_SHIM_DESC_STDOUT" ;;
+            *Description*)
+                if [ -n "$PS_SERVICE_SHIM_DESC_DELAY" ]; then
+                    # a lookup that takes a while, so that another reader can come across it
+                    : > "$PS_SERVICE_SHIM_LOG.describing"
+                    sleep "$PS_SERVICE_SHIM_DESC_DELAY"
+                fi
+                stdout="$PS_SERVICE_SHIM_DESC_STDOUT" ;;
             *) stdout="$PS_SERVICE_SHIM_DEP_STDOUT"; [ -n "$PS_SERVICE_SHIM_QUERY_FAILS" ] && fail=1 ;;
         esac ;;
     managername) printf '%s\n' "${PS_SERVICE_SHIM_DOMAIN:-System}"; exit 0 ;;
@@ -367,10 +390,17 @@ exit "$code"
 
         $sudoShimBody = @'
 #!/bin/bash
-# the locale is recorded: the cmdlets start sudo with an English one
-printf '%s\n' "LC_ALL=$LC_ALL" > "$PS_SERVICE_SHIM_LOG.sudo"
+# The locale is recorded: the cmdlets start sudo with an English one for messages, and
+# leave the rest of the locale to the user.
+{
+    printf 'LC_MESSAGES=%s\n' "${LC_MESSAGES:-unset}"
+    printf 'LANGUAGE=%s\n' "${LANGUAGE:-unset}"
+    printf 'LC_ALL=%s\n' "${LC_ALL:-unset}"
+    printf 'LANG=%s\n' "${LANG:-unset}"
+} > "$PS_SERVICE_SHIM_LOG.sudo"
 printf '%s\n' "$*" >> "$PS_SERVICE_SHIM_LOG"
 export PS_SERVICE_SHIM_ELEVATED=1
+# the command goes by its name, so that it is looked up on PATH the way sudo would
 exec "${@:2}"
 '@
 
@@ -422,7 +452,7 @@ exec "${@:2}"
             "PS_SERVICE_SHIM_DOMAIN", "PS_SERVICE_SHIM_POLKIT", "PS_SERVICE_SHIM_DENIAL", "PS_SERVICE_SHIM_SHOW_FAILS",
             "PS_SERVICE_SHIM_STATUS_EXIT", "PS_SERVICE_SHIM_OP_STDOUT", "PS_SERVICE_SHIM_LINGER",
             "PS_SERVICE_SHIM_LIST_FAILS", "PS_SERVICE_SHIM_STATUS_SILENT", "PS_SERVICE_SHIM_RELAUNCH",
-            "PS_SERVICE_SHIM_QUERY_FAILS") {
+            "PS_SERVICE_SHIM_QUERY_FAILS", "PS_SERVICE_SHIM_LATER_STDOUT", "PS_SERVICE_SHIM_DESC_DELAY") {
             Remove-Item "Env:\$variable" -ErrorAction SilentlyContinue
         }
 
@@ -552,6 +582,17 @@ exec "${@:2}"
             $service.PSObject.Members["PSStandardMembers"] | Should -Not -BeNullOrEmpty
         }
 
+        It "a transient unit has no start type" {
+            Reset-ServiceShim -Stdout "sshd.service loaded active running OpenSSH server daemon" `
+                -ShowStdout "LoadState=loaded`nId=run-1234.service`nActiveState=active`nSubState=running`nDescription=Transient unit`nUnitFileState=transient"
+
+            # A transient unit exists for this run alone. It doesn't start at boot, and the
+            # manager's state for it says so, while it still says what the unit is.
+            $service = Get-Service -Name "run-1234"
+            $service.StartType | Should -Be $null
+            $service.UnitFileState | Should -Be "transient"
+        }
+
         It "a unit whose name ends in the unit suffix keeps its identity" {
             Reset-ServiceShim -Stdout "foo.service.service loaded active running Double`nfoo.service loaded active running Single"
 
@@ -635,6 +676,34 @@ exec "${@:2}"
             $log = Get-InvocationLog
             @($log | Where-Object { $_ -match "stop --no-ask-password -- foo\.service$" }).Count | Should -Be 0
             @($log | Where-Object { $_ -match "stop --no-ask-password -- FOO\.service\.service$" }).Count | Should -BeGreaterThan 0
+        }
+
+        It "-Exclude with an alias name is resolved by the manager of the saved object" {
+            Reset-ServiceShim -Stdout "ssh.service loaded active running OpenSSH server daemon" `
+                -UnitFilesStdout "ssh.service enabled enabled`nsshd.service alias enabled"
+            $saved = Get-Service -Name "ssh"
+
+            # From here on systemd's listings fail and launchd answers, so the cmdlet's
+            # enumeration is launchd's, while systemd's unit queries still answer.
+            Reset-ServiceShim -Stdout "PID`tStatus`tLabel`n123`t0`tcom.example.running" `
+                -ShowStdout "LoadState=loaded`nId=ssh.service`nActiveState=active`nSubState=running`nDescription=OpenSSH server daemon`nUnitFileState=enabled" -FailList
+
+            # The alias is resolved all the same, by the manager of the object.
+            Stop-Service -InputObject $saved -Exclude sshd
+            @((Get-InvocationLog) | Where-Object { $_ -match "stop --no-ask-password -- ssh\.service$" }).Count | Should -Be 0
+        }
+
+        It "a literal filter is resolved again for every record" {
+            # 'b' isn't there while the first record is handled, and is while the second one is.
+            Reset-ServiceShim -Stdout "a.service loaded active running A" -LaterStdout "a.service loaded inactive dead A`nb.service loaded active running B"
+
+            'a', 'b' | Stop-Service -Exclude b -ErrorAction Stop
+
+            # 'b' named nothing at the first record. At the second, the enumeration is taken
+            # again for the name, and the filter sees the service as well.
+            $log = Get-InvocationLog
+            @($log | Where-Object { $_ -match "stop --no-ask-password -- a\.service$" }).Count | Should -BeGreaterThan 0
+            @($log | Where-Object { $_ -match "stop --no-ask-password -- b\.service$" }).Count | Should -Be 0
         }
 
         It "Get-Service supports wildcard patterns in -Name" {
@@ -774,6 +843,21 @@ exec "${@:2}"
             @((Get-InvocationLog) | Where-Object { $_ -match "^(start|restart|stop) --no-ask-password|^-n " }).Count | Should -Be 0
         }
 
+        It "a saved service that is gone doesn't need a listing to say so" {
+            Reset-ServiceShim -Stdout "a.service loaded active running A`nb.service loaded active running B"
+            $saved = Get-Service -Name "a", "b"
+
+            # 'a' is gone, and the listings fail from here on, while unit queries still answer.
+            Reset-ServiceShim -Stdout "b.service loaded active running B" -FailList -ExitCode 1
+            $output = @($saved | Stop-Service -PassThru -ErrorVariable stopErrors -ErrorAction SilentlyContinue)
+
+            # The query said that 'a' is gone. That's one service's failure: the service after it is still stopped.
+            @($stopErrors).Count | Should -Be 1
+            $stopErrors[0].FullyQualifiedErrorId | Should -Be "CouldNotStopService,Microsoft.PowerShell.Commands.StopServiceCommand"
+            $output.Count | Should -Be 1
+            @((Get-InvocationLog) | Where-Object { $_ -match "stop --no-ask-password -- b\.service$" }).Count | Should -BeGreaterThan 0
+        }
+
         It "a dependency lookup stays with the manager of the service" {
             # 'parent' isn't listed, so the service comes from its unit query alone and has
             # no enumeration of its own to resolve dependencies against.
@@ -816,6 +900,28 @@ exec "${@:2}"
             $required = @($services | Get-Service -RequiredServices)
             $required.Count | Should -Be 2
             @((Get-InvocationLog) | Where-Object { $_ -match "^list-units " }).Count | Should -Be 1
+        }
+
+        It "a dependency is reported as it is now, not as the enumeration had it" {
+            Reset-ServiceShim -Stdout "parent.service loaded active running Parent`ndep.service loaded inactive dead Dep" `
+                -DependencyStdout "dep.service"
+            $saved = Get-Service -Name "parent"
+
+            # The dependency is started after the parent was got.
+            Start-Service -Name "dep"
+            $required = @($saved | Get-Service -RequiredServices)
+            $required[0].Name | Should -Be "dep"
+            $required[0].Status.ToString() | Should -Be "Running"
+        }
+
+        It "a dependency that is gone since isn't reported" {
+            Reset-ServiceShim -Stdout "parent.service loaded active running Parent`ndep.service loaded active running Dep" `
+                -DependencyStdout "dep.service"
+            $saved = Get-Service -Name "parent"
+
+            Reset-ServiceShim -Stdout "parent.service loaded active running Parent" -DependencyStdout "dep.service"
+            $required = @(Get-Service -InputObject $saved -RequiredServices)
+            $required.Count | Should -Be 0
         }
 
         It "what a failed command wrote to both streams is reported, both" {
@@ -865,7 +971,8 @@ exec "${@:2}"
             } else {
                 # a user who isn't root is denied first; the command is then repeated
                 # through 'sudo -n', which never prompts for a password
-                $log[-2] | Should -Be "-n $script:shimDir/systemctl $expected"
+                # by its name, so that sudo looks it up as its configuration says
+                $log[-2] | Should -Be "-n systemctl $expected"
                 $log[-3] | Should -Be $expected
             }
         }
@@ -952,6 +1059,16 @@ exec "${@:2}"
             # -WhatIf must not run the stop command, neither directly nor through sudo
             $log = Get-InvocationLog
             @($log | Where-Object { $_ -match "stop --no-ask-password" }).Count | Should -Be 0
+        }
+
+        It "Stop-Service -PassThru reports the state the manager reports" {
+            Reset-ServiceShim -Stdout "sshd.service loaded active running OpenSSH server daemon"
+
+            $service = Stop-Service -Name "sshd" -PassThru
+
+            # The whole state is the manager's, not only the status that the stop assumed.
+            $service.Status.ToString() | Should -Be "Stopped"
+            $service.SubState | Should -Be "dead"
         }
 
         It "a pipeline over many services refreshes each one with a single-unit query" {
@@ -1222,8 +1339,8 @@ exec "${@:2}"
             Stop-Service -Name "sshd"
 
             # Nothing is read from what root's command reported: a refusal to the user
-            # can't be what made it fail, so its output is left in the user's language.
-            $expected = if ($env:LC_ALL) { $env:LC_ALL } else { "unset" }
+            # can't be what made it fail, so its messages are left in the user's language.
+            $expected = if ($env:LC_MESSAGES) { $env:LC_MESSAGES } else { "unset" }
             (Get-Content "$script:logFile.locale") -join "," | Should -Be $expected
         }
 
@@ -1314,6 +1431,15 @@ exec "${@:2}"
                 Should -Throw -ErrorId "CouldNotStopService,Microsoft.PowerShell.Commands.StopServiceCommand"
         }
 
+        It "a user that a script doesn't find isn't a refusal of sudo" {
+            Reset-ServiceShim -Stdout "sshd.service loaded active running OpenSSH server daemon" `
+                -Stderr "user 'postgres' not found" -ExitCode 1
+
+            # The words are sudo-rs's only with its prefix. Without it, they're the command's.
+            { Stop-Service -Name "sshd" -ErrorAction Stop } |
+                Should -Throw -ErrorId "CouldNotStopService,Microsoft.PowerShell.Commands.StopServiceCommand"
+        }
+
         It "a failure of the command that only resembles a denial is reported as the command's" {
             Reset-ServiceShim -Stdout "sshd.service loaded active running OpenSSH server daemon" `
                 -Stderr "Sorry, the user is not allowed to execute this operation.`nuser tester is not in the sudoers list." -ExitCode 1
@@ -1329,10 +1455,23 @@ exec "${@:2}"
 
             Reset-ServiceShim -Stdout "sshd.service loaded active running OpenSSH server daemon"
 
-            Stop-Service -Name "sshd"
-
-            # whether elevation failed is told by the wording of sudo's own messages
-            Get-Content "$script:logFile.sudo" | Should -Be "LC_ALL=C"
+            # Whether elevation failed is told by the wording of sudo's own messages, so
+            # those are English whatever the user's locale. The rest of the locale is the
+            # user's: an init script hands its environment on to the daemon it starts,
+            # whose encoding and collation are to stay what the user's are.
+            $savedLocale = @{ LANG = $env:LANG; LANGUAGE = $env:LANGUAGE; LC_ALL = $env:LC_ALL }
+            $env:LANG = "C.UTF-8"
+            $env:LANGUAGE = "de"
+            $env:LC_ALL = "C.UTF-8"
+            try {
+                Stop-Service -Name "sshd"
+                (Get-Content "$script:logFile.sudo") -join "," | Should -Be "LC_MESSAGES=C,LANGUAGE=unset,LC_ALL=unset,LANG=C.UTF-8"
+            } finally {
+                foreach ($name in "LANG", "LANGUAGE", "LC_ALL") {
+                    Set-Item "Env:$name" $savedLocale[$name] -ErrorAction SilentlyContinue
+                    if (-not $savedLocale[$name]) { Remove-Item "Env:$name" -ErrorAction SilentlyContinue }
+                }
+            }
         }
 
         It "reports SudoRequired when sudo is not available and the user is not root" {
@@ -1436,6 +1575,42 @@ exec "${@:2}"
             @((Get-InvocationLog) | Where-Object { $_ -match "^show --property=Id,Description" }).Count | Should -Be 1
         }
 
+        It "a description that is being looked up is waited for by another reader" {
+            Reset-ServiceShim -Stdout "sshd.service loaded active running OpenSSH server daemon" `
+                -UnitFilesStdout "cron.service enabled enabled" `
+                -DescriptionStdout "Id=sshd.service`nDescription=`n`nId=cron.service`nDescription=Time scheduler" -DescriptionDelay 1
+
+            # The catalog is shared between runspaces. A reader that comes while another is
+            # still looking up the descriptions waits for that, rather than taking the
+            # services for ones without a description.
+            $cron = Get-Service -Name "cron"
+            $ps = $null
+            try {
+                $ps = [PowerShell]::Create()
+                $null = $ps.AddScript('param($service) $service.DisplayName').AddArgument($cron)
+                $async = $ps.BeginInvoke()
+
+                # wait until the lookup of the other reader is under way
+                $marker = "$script:logFile.describing"
+                $deadline = [DateTime]::UtcNow.AddSeconds(10)
+                while (-not (Test-Path $marker) -and [DateTime]::UtcNow -lt $deadline) {
+                    Start-Sleep -Milliseconds 20
+                }
+
+                Test-Path $marker | Should -BeTrue
+                $seen = $cron.DisplayName
+                $async.AsyncWaitHandle.WaitOne(15000) | Should -BeTrue
+                $other = @($ps.EndInvoke($async)) -join ","
+
+                "$seen|$other" | Should -Be "Time scheduler|Time scheduler"
+            } finally {
+                if ($ps) {
+                    $ps.Stop()
+                    $ps.Dispose()
+                }
+            }
+        }
+
         It "dependency names are matched case-sensitively" {
             Reset-ServiceShim -Stdout "sshd.service loaded active running OpenSSH server daemon`nFOO.service loaded active running Upper foo" `
                 -DependencyStdout "foo.service"
@@ -1487,6 +1662,24 @@ exec "${@:2}"
             # System.ServiceProcess.TimeoutException can't even be created on Unix; the
             # shared cmdlet code handles System.TimeoutException there
             while ($thrown.InnerException) { $thrown = $thrown.InnerException }
+            $thrown.GetType().FullName | Should -Be "System.TimeoutException"
+        }
+
+        It "waiting for a status asks the manager first, whatever a saved object says" {
+            Reset-ServiceShim -Stdout "sshd.service loaded active running OpenSSH server daemon"
+            $saved = Get-Service -Name "sshd"
+
+            # the service is stopped outside of PowerShell
+            Reset-ServiceShim -Stdout "sshd.service loaded inactive dead OpenSSH server daemon"
+            $thrown = $null
+            try {
+                $saved.WaitForStatus([System.ServiceProcess.ServiceControllerStatus]::Running, [TimeSpan]::FromMilliseconds(400))
+            } catch {
+                $thrown = $_.Exception
+                while ($thrown.InnerException) { $thrown = $thrown.InnerException }
+            }
+
+            # The saved object still says 'running'. The wait doesn't go by that.
             $thrown.GetType().FullName | Should -Be "System.TimeoutException"
         }
     }
@@ -1612,8 +1805,8 @@ exec "${@:2}"
                 Stop-Service -Name "com.example.running"
 
                 $log = Get-InvocationLog
-                @($log | Where-Object { $_ -match '^-n .+launchctl kickstart system/com\.example\.running$' }).Count | Should -Be 1
-                @($log | Where-Object { $_ -match '^-n .+launchctl kill SIGTERM system/com\.example\.running$' }).Count | Should -Be 1
+                @($log | Where-Object { $_ -eq '-n launchctl kickstart system/com.example.running' }).Count | Should -Be 1
+                @($log | Where-Object { $_ -eq '-n launchctl kill SIGTERM system/com.example.running' }).Count | Should -Be 1
             } finally {
                 Move-Item "$systemctlShim.bak" $systemctlShim
                 $env:PATH = $script:testPath
@@ -1733,7 +1926,7 @@ exec "${@:2}"
 
             $log = Get-InvocationLog
             @($log | Where-Object { $_ -match "stop --no-ask-password -- a\.service$" }).Count | Should -BeGreaterThan 0
-            @($log | Where-Object { $_ -match "^(cron stop|-n .*service cron stop)$" }).Count | Should -Be 0
+            @($log | Where-Object { $_ -match "^(cron stop|-n service cron stop)$" }).Count | Should -Be 0
         }
 
         It "uses rc-service when systemctl, launchctl and service are not available" {
@@ -1780,11 +1973,11 @@ exec "${@:2}"
                     $ops[2] | Should -Be "sshd restart"
                 } else {
                     $ops.Count | Should -Be 6
-                    $ops[0] | Should -Match '^-n .+rc-service sshd stop$'
+                    $ops[0] | Should -Be "-n rc-service sshd stop"
                     $ops[1] | Should -Be "sshd stop"
-                    $ops[2] | Should -Match '^-n .+rc-service netmount start$'
+                    $ops[2] | Should -Be "-n rc-service netmount start"
                     $ops[3] | Should -Be "netmount start"
-                    $ops[4] | Should -Match '^-n .+rc-service sshd restart$'
+                    $ops[4] | Should -Be "-n rc-service sshd restart"
                     $ops[5] | Should -Be "sshd restart"
                 }
             } finally {
@@ -1827,9 +2020,9 @@ exec "${@:2}"
                     $ops[1] | Should -Be "sshd stop"
                 } else {
                     $ops.Count | Should -Be 4
-                    $ops[0] | Should -Match '^-n .+service sshd restart$'
+                    $ops[0] | Should -Be "-n service sshd restart"
                     $ops[1] | Should -Be "sshd restart"
-                    $ops[2] | Should -Match '^-n .+service sshd stop$'
+                    $ops[2] | Should -Be "-n service sshd stop"
                     $ops[3] | Should -Be "sshd stop"
                 }
             } finally {
@@ -2042,6 +2235,31 @@ exec "${@:2}"
                 # The wrapper shows the service as stopped, as it takes a silent status action
                 # for one. The action doesn't say so: LSB has 0 for running. So the service is
                 # of unknown status, and the stop isn't skipped.
+                @((Get-InvocationLog) | Where-Object { $_ -eq "cron stop" }).Count | Should -Be 1
+            } finally {
+                Move-Item "$systemctlShim.bak" $systemctlShim
+                Move-Item "$launchctlShim.bak" $launchctlShim
+                Move-Item "$rcServiceShim.bak" $rcServiceShim
+                $env:PATH = $script:testPath
+            }
+        }
+
+        It "a sysvinit service that an enumeration shows as stopped is asked about before the stop is skipped" {
+            $systemctlShim = Join-Path $script:shimDir "systemctl"
+            $launchctlShim = Join-Path $script:shimDir "launchctl"
+            $rcServiceShim = Join-Path $script:shimDir "rc-service"
+            Move-Item $systemctlShim "$systemctlShim.bak"
+            Move-Item $launchctlShim "$launchctlShim.bak"
+            Move-Item $rcServiceShim "$rcServiceShim.bak"
+            $env:PATH = $script:shimDir
+            try {
+                Reset-ServiceShim -Stderr "[ - ]  cron" -StatusSilent "cron"
+
+                Stop-Service -Name "cron"
+
+                # The wrapper shows the service as stopped, as it takes a silent status action
+                # for one. The action doesn't say so. So the stop isn't skipped, also for a
+                # service that is given by name.
                 @((Get-InvocationLog) | Where-Object { $_ -eq "cron stop" }).Count | Should -Be 1
             } finally {
                 Move-Item "$systemctlShim.bak" $systemctlShim

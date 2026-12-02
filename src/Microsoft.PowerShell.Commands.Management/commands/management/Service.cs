@@ -382,11 +382,15 @@ namespace Microsoft.PowerShell.Commands
 
         // The patterns with wildcards of -Include and -Exclude for names, each prepared
         // once per kind of service manager.
-        private readonly Dictionary<(string Pattern, bool UsesUnitSuffix), NamePattern> _namePatterns = new();
+        private readonly Dictionary<(string Pattern, ServiceManagerKind Manager), NamePattern> _namePatterns = new();
 
-        // The literals of -Include and -Exclude, each resolved once per kind of service
-        // manager to the name of the service it means, or to nothing.
-        private readonly Dictionary<(string Name, bool UsesUnitSuffix), string> _literalNames = new();
+        // The services of the enumeration that come from one kind of service manager.
+        private readonly Dictionary<ServiceManagerKind, UnixServiceController[]> _servicesByManager = new();
+
+        // What the manager said about a unit that -Include or -Exclude names and that
+        // isn't listed: an alias leads to its unit, and nothing else does. Asked once.
+        private readonly Dictionary<string, UnixServiceController> _unitsByName = new();
+        private readonly HashSet<string> _unitsNotFoundByName = new();
 #endif
 
         internal ServiceController GetOneService(string nameOfService)
@@ -756,10 +760,11 @@ namespace Microsoft.PowerShell.Commands
                     continue;
                 }
 
-                if (!_namePatterns.TryGetValue((pattern, UsesUnitSuffix(service)), out NamePattern namePattern))
+                ServiceManagerKind manager = ((UnixServiceController)service).ManagerKind;
+                if (!_namePatterns.TryGetValue((pattern, manager), out NamePattern namePattern))
                 {
                     namePattern = NamePattern.Create(pattern, service);
-                    _namePatterns[(pattern, UsesUnitSuffix(service))] = namePattern;
+                    _namePatterns[(pattern, manager)] = namePattern;
                 }
 
                 if (namePattern.IsMatch(serviceID))
@@ -784,12 +789,6 @@ namespace Microsoft.PowerShell.Commands
         }
 
 #if UNIX
-        /// <summary>Tells whether the manager that reported a service leaves the unit suffix off its names.</summary>
-        private static bool UsesUnitSuffix(ServiceController service)
-        {
-            return ((UnixServiceController)service).ManagerKind == ServiceManagerKind.Systemd;
-        }
-
         /// <summary>
         /// Tells whether a literal of <c>-Include</c> or <c>-Exclude</c> names a service. A
         /// literal names services the way <c>-Name</c> does: by the name of the service, by
@@ -798,25 +797,70 @@ namespace Microsoft.PowerShell.Commands
         /// </summary>
         private bool LiteralNames(string name, ServiceController service)
         {
-            ServiceController[] catalog = AllServices;
-            if (catalog.Length == 0 || UsesUnitSuffix(catalog[0]) != UsesUnitSuffix(service))
+            ServiceManagerKind manager = ((UnixServiceController)service).ManagerKind;
+            UnixServiceController[] catalog = ServicesOfManager(manager);
+            if (manager != ServiceManagerKind.Systemd && catalog.Length == 0)
             {
-                // There's no enumeration of the service's manager to resolve the name
-                // against: it's matched as it is.
+                // There's no service of that manager to resolve the name against, and a
+                // manager without a query for a single unit can't be asked: the name is
+                // matched as it is.
                 return NamePattern.Create(name, service).IsMatch(service.ServiceName);
             }
 
-            if (!_literalNames.TryGetValue((name, UsesUnitSuffix(service)), out string named))
+            // Resolved the way -Name resolves it, against the services of the service's own
+            // manager and with the manager asked about a unit that isn't listed, as an alias
+            // isn't. It's done again for every record: a service can come into being while a
+            // pipeline runs. What the manager said about an unlisted unit is kept.
+            UnixServiceController resolved = UnixServiceController.LookupName(name, catalog, manager, QueryUnitOnce, typedByUser: true);
+            return resolved is not null && string.Equals(service.ServiceName, resolved.Name, StringComparison.Ordinal);
+        }
+
+        /// <summary>The services of the enumeration that come from one kind of manager.</summary>
+        private UnixServiceController[] ServicesOfManager(ServiceManagerKind manager)
+        {
+            if (!_servicesByManager.TryGetValue(manager, out UnixServiceController[] services))
             {
-                // Resolved the way -Name resolves it, which asks the manager about a unit
-                // that isn't listed, as an alias isn't. Nothing is named when there's no
-                // such service, and nothing is asked twice.
-                UnixServiceController resolved = UnixServiceController.FindService(name, catalog, ServiceInvocationToken);
-                named = resolved is null ? string.Empty : resolved.Name;
-                _literalNames[(name, UsesUnitSuffix(service))] = named;
+                var ofManager = new List<UnixServiceController>();
+                foreach (UnixServiceController candidate in AllServices)
+                {
+                    if (candidate.ManagerKind == manager)
+                    {
+                        ofManager.Add(candidate);
+                    }
+                }
+
+                services = ofManager.ToArray();
+                _servicesByManager[manager] = services;
             }
 
-            return named.Length > 0 && string.Equals(service.ServiceName, named, StringComparison.Ordinal);
+            return services;
+        }
+
+        /// <summary>
+        /// Asks the manager about a unit once for the cmdlet: the answer about a unit that
+        /// isn't listed, as an alias, doesn't change while a pipeline runs.
+        /// </summary>
+        private UnixServiceController QueryUnitOnce(string unit)
+        {
+            if (_unitsNotFoundByName.Contains(unit))
+            {
+                return null;
+            }
+
+            if (!_unitsByName.TryGetValue(unit, out UnixServiceController found))
+            {
+                found = UnixServiceController.QueryUnit(unit, ServiceInvocationToken);
+                if (found is null)
+                {
+                    _unitsNotFoundByName.Add(unit);
+                }
+                else
+                {
+                    _unitsByName[unit] = found;
+                }
+            }
+
+            return found;
         }
 #endif
 
@@ -830,6 +874,7 @@ namespace Microsoft.PowerShell.Commands
             if (_enumerationFromEarlierRecord)
             {
                 _allServices = null;
+                _servicesByManager.Clear();
                 _enumerationFromEarlierRecord = false;
             }
         }
@@ -1780,6 +1825,21 @@ namespace Microsoft.PowerShell.Commands
                 {
                     foreach (ServiceController service in stoppedServices)
                     {
+#if UNIX
+                        // Report the state the manager sees rather than the one assumed after
+                        // the command, as the start and restart paths do. A job launchd is
+                        // still to let go of is pending. A unit the manager let go of with
+                        // the stop isn't reported.
+                        service.Refresh();
+                        try
+                        {
+                            _ = service.Status;
+                        }
+                        catch (InvalidOperationException e) when (!e.Data.Contains("NoServiceManagerFound"))
+                        {
+                            continue;
+                        }
+#endif
                         WriteObject(service);
                     }
                 }

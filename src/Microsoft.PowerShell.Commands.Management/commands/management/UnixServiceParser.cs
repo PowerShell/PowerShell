@@ -265,12 +265,15 @@ namespace Microsoft.PowerShell.Commands
         /// </summary>
         /// <param name="unitFileState">The UnitFileState reported by systemctl.</param>
         /// <returns>The mapped start type.</returns>
-        internal static ServiceStartMode MapSystemdUnitFileState(string unitFileState)
+        internal static ServiceStartMode? MapSystemdUnitFileState(string unitFileState)
         {
             return unitFileState switch
             {
-                "enabled" or "enabled-runtime" or "generated" or "generated-runtime" or "transient" => ServiceStartMode.Automatic,
+                "enabled" or "enabled-runtime" or "generated" or "generated-runtime" => ServiceStartMode.Automatic,
                 "masked" or "masked-runtime" => ServiceStartMode.Disabled,
+                // A transient unit was created for this run alone, so nothing starts it but
+                // the command that did.
+                "transient" => null,
                 _ => ServiceStartMode.Manual, // disabled (can still be started manually), static, linked, indirect, alias, ...
             };
         }
