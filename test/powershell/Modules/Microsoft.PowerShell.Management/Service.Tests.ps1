@@ -146,6 +146,7 @@ case "$1" in
         # something to say there
         if [ -n "$PS_SERVICE_SHIM_OP_STDOUT" ]; then
             printf '%s' "$PS_SERVICE_SHIM_OP_STDOUT"
+            if [ -n "$PS_SERVICE_SHIM_STDERR" ]; then printf '%s' "$PS_SERVICE_SHIM_STDERR" >&2; fi
             exit "${PS_SERVICE_SHIM_EXITCODE:-0}"
         fi ;;
 esac
@@ -772,13 +773,15 @@ exec "${@:2}"
         }
 
         It "a dependency lookup stays with the manager of the service" {
-            Reset-ServiceShim -Stdout "parent.service loaded active running Parent"
+            # 'parent' isn't listed, so the service comes from its unit query alone and has
+            # no enumeration of its own to resolve dependencies against.
+            Reset-ServiceShim -ShowStdout "LoadState=loaded`nId=parent.service`nActiveState=active`nSubState=running`nDescription=Parent`nUnitFileState=enabled"
             $saved = Get-Service -Name "parent"
 
             # systemd's listings fail while its unit query still answers, and the sysvinit
             # wrapper knows an init script of the dependency's name.
-            Reset-ServiceShim -Stdout "parent.service loaded active running Parent" -Stderr "[ + ]  cron" `
-                -DependencyStdout "cron.service" -FailList -FailManager "launchctl" -ExitCode 1
+            Reset-ServiceShim -ShowStdout "LoadState=loaded`nId=parent.service`nActiveState=active`nSubState=running`nDescription=Parent`nUnitFileState=enabled" `
+                -Stderr "[ + ]  cron" -DependencyStdout "cron.service" -FailList -FailManager "launchctl" -ExitCode 1
 
             # The failure of systemd is what's reported: the sysvinit 'cron' is no dependency.
             { $saved | Get-Service -RequiredServices -ErrorAction Stop } |
@@ -1716,18 +1719,18 @@ exec "${@:2}"
             Reset-ServiceShim -Stdout "a.service loaded active running A"
             $systemd = Get-Service -Name "a"
 
-            # systemd's listings fail from here on, so launchd answers, while the unit
-            # query of the systemd service still does.
-            Reset-ServiceShim -Stdout "PID`tStatus`tLabel`n123`t0`tcom.example.running" -FailList
-            $launchd = Get-Service -Name "com.example.running"
+            # systemd's listings fail from here on, and launchd doesn't answer, so sysvinit
+            # does. The unit query of the systemd service still answers.
+            Reset-ServiceShim -Stdout "a.service loaded active running A" -Stderr "[ + ]  cron" -FailList -FailManager "launchctl"
+            $sysv = Get-Service -Name "cron"
 
-            # A launchd label doesn't carry the unit suffix, so '*.service' isn't a pattern
+            # A sysvinit name doesn't carry the unit suffix, so '*.service' isn't a pattern
             # for it, whatever it means for a systemd service in the same pipeline.
-            @($systemd, $launchd) | Stop-Service -Include "*.service"
+            @($systemd, $sysv) | Stop-Service -Include "*.service"
 
             $log = Get-InvocationLog
             @($log | Where-Object { $_ -match "stop --no-ask-password -- a\.service$" }).Count | Should -BeGreaterThan 0
-            @($log | Where-Object { $_ -match "^(kill SIGTERM|kickstart) .+/com\.example\.running$" }).Count | Should -Be 0
+            @($log | Where-Object { $_ -match "^(cron stop|-n .*service cron stop)$" }).Count | Should -Be 0
         }
 
         It "uses rc-service when systemctl, launchctl and service are not available" {
