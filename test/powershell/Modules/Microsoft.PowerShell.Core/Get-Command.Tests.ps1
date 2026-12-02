@@ -276,8 +276,100 @@ Describe "Get-Command Tests" -Tags "CI" {
     }
 }
 
-Describe "Test relative path in PATH env var" -Tags "CI" {
+Describe "Get-Command -FullyQualifiedModule" -Tags "CI" {
+    BeforeAll {
+        $moduleName = "GetCommandFullyQualifiedModuleTest"
+        $commandName = "Get-TestCommandVersion"
+        $oldVersion = "1.0"
+        $newVersion = "2.0"
 
+        $originalPSModulePath = $env:PSModulePath
+        $modulesPath = Join-Path $TestDrive "Modules"
+        $env:PSModulePath = $modulesPath + [System.IO.Path]::PathSeparator + $originalPSModulePath
+
+        foreach ($version in $oldVersion, $newVersion) {
+            $versionPath = Join-Path (Join-Path $modulesPath $moduleName) $version
+            $null = New-Item -ItemType Directory -Path $versionPath -Force
+            $psm1Path = Join-Path $versionPath "$moduleName.psm1"
+            $manifestPath = Join-Path $versionPath "$moduleName.psd1"
+
+            Set-Content -Path $psm1Path -Value "function $commandName { '$version' }"
+            New-ModuleManifest -Path $manifestPath -ModuleVersion $version -RootModule "$moduleName.psm1" -FunctionsToExport $commandName
+        }
+
+        function Invoke-GetCommandInCleanSession {
+            param([string] $Script)
+
+            $encodedCommand = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($Script))
+            & "$PSHOME/pwsh" -NoProfile -OutputFormat xml -EncodedCommand $encodedCommand
+        }
+    }
+
+    AfterAll {
+        $env:PSModulePath = $originalPSModulePath
+    }
+
+    It "Loads the requested module version when no version is loaded" {
+        $script = @'
+$ErrorActionPreference = 'Stop'
+$command = Get-Command -Name Get-TestCommandVersion -FullyQualifiedModule @{ ModuleName = 'GetCommandFullyQualifiedModuleTest'; RequiredVersion = '1.0' }
+[pscustomobject]@{
+    CommandVersion = $command.Module.Version.ToString()
+    LoadedVersions = @(Get-Module -Name GetCommandFullyQualifiedModuleTest | ForEach-Object { $_.Version.ToString() })
+}
+'@
+
+        $result = Invoke-GetCommandInCleanSession -Script $script
+
+        $result.CommandVersion | Should -BeExactly "1.0"
+        $result.LoadedVersions | Should -Contain "1.0"
+        $result.LoadedVersions | Should -Not -Contain "2.0"
+    }
+
+    It "Loads the requested module version when a different version is already loaded" {
+        $script = @'
+$ErrorActionPreference = 'Stop'
+Import-Module -Name GetCommandFullyQualifiedModuleTest -RequiredVersion 2.0
+$command = Get-Command -Name Get-TestCommandVersion -FullyQualifiedModule @{ ModuleName = 'GetCommandFullyQualifiedModuleTest'; RequiredVersion = '1.0' }
+[pscustomobject]@{
+    CommandVersion = $command.Module.Version.ToString()
+    LoadedVersions = @(Get-Module -Name GetCommandFullyQualifiedModuleTest | ForEach-Object { $_.Version.ToString() })
+}
+'@
+
+        $result = Invoke-GetCommandInCleanSession -Script $script
+
+        $result.CommandVersion | Should -BeExactly "1.0"
+        $result.LoadedVersions | Should -Contain "1.0"
+        $result.LoadedVersions | Should -Contain "2.0"
+    }
+
+    It "Does not load a different module version when the requested version does not exist" {
+        $script = @'
+$ErrorActionPreference = 'Stop'
+$errorId = 'NoError'
+try {
+    $null = Get-Command -Name Get-TestCommandVersion -FullyQualifiedModule @{ ModuleName = 'GetCommandFullyQualifiedModuleTest'; RequiredVersion = '3.0' }
+}
+catch {
+    $errorId = $_.FullyQualifiedErrorId
+}
+
+[pscustomobject]@{
+    ErrorId = $errorId
+    LoadedVersions = @(Get-Module -Name GetCommandFullyQualifiedModuleTest | ForEach-Object { $_.Version.ToString() })
+}
+'@
+
+        $result = Invoke-GetCommandInCleanSession -Script $script
+
+        $result.ErrorId | Should -BeLike "CommandNotFoundException*"
+        $result.LoadedVersions | Should -Not -Contain "1.0"
+        $result.LoadedVersions | Should -Not -Contain "2.0"
+    }
+}
+
+Describe "Test relative path in PATH env var" -Tags "CI" {
     BeforeAll {
         $originalPath = $env:PATH
         $originalLocation = Get-Location

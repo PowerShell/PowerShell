@@ -861,7 +861,8 @@ namespace Microsoft.PowerShell.Commands
                     {
                         // If the command name had no wildcards or was module-qualified,
                         // import the module so that we can return the fully structured data.
-                        // This uses the same code path as module auto-loading.
+                        // For -FullyQualifiedModule, import the requested module version;
+                        // otherwise use the same code path as module auto-loading.
                         if ((!isPattern) || (!string.IsNullOrEmpty(moduleName)))
                         {
                             string tempCommandName = commandName;
@@ -872,7 +873,45 @@ namespace Microsoft.PowerShell.Commands
 
                             try
                             {
-                                CommandDiscovery.LookupCommandInfo(tempCommandName, this.MyInvocation.CommandOrigin, this.Context);
+                                if ((_isFullyQualifiedModuleSpecified) && (_moduleSpecifications.Length > 0))
+                                {
+                                    // The FullyQualifiedModule parameter restricts the search to a specific
+                                    // module version. Don't fall back to command-name based module auto-loading,
+                                    // which would import whichever module version happens to contain the command.
+                                    PSModuleAutoLoadingPreference moduleAutoLoadingPreference =
+                                        CommandDiscovery.GetCommandDiscoveryPreference(
+                                            Context,
+                                            SpecialVariables.PSModuleAutoLoadingPreferenceVarPath,
+                                            "PSModuleAutoLoadingPreference");
+
+                                    // A fully qualified module specification is explicit, so treat it like a
+                                    // module-qualified command: load it unless auto-loading is disabled entirely.
+                                    bool canAutoLoad = moduleAutoLoadingPreference != PSModuleAutoLoadingPreference.None;
+
+                                    if (canAutoLoad)
+                                    {
+                                        CmdletInfo importModuleCmdlet = Context.SessionState.InvokeCommand.GetCmdlet("Microsoft.PowerShell.Core\\Import-Module");
+                                        if (MyInvocation.CommandOrigin == CommandOrigin.Internal
+                                            || importModuleCmdlet?.Visibility == SessionStateEntryVisibility.Public)
+                                        {
+                                            SessionStateEntryVisibility visibility =
+                                                importModuleCmdlet?.Visibility ?? SessionStateEntryVisibility.Private;
+
+                                            foreach (ModuleSpecification moduleSpecification in _moduleSpecifications)
+                                            {
+                                                if (moduleSpecification is not null
+                                                    && Context.Modules.GetModules(new[] { moduleSpecification }, all: false).Count == 0)
+                                                {
+                                                    CommandDiscovery.AutoloadSpecifiedModule(moduleSpecification, Context, visibility, out _);
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                else
+                                {
+                                    CommandDiscovery.LookupCommandInfo(tempCommandName, this.MyInvocation.CommandOrigin, this.Context);
+                                }
                             }
                             catch (CommandNotFoundException)
                             {
