@@ -104,6 +104,11 @@ namespace Microsoft.PowerShell.Commands
         // than what an enumeration made of its exit code.
         private bool _statusFromAction;
 
+        // Whether the service vanished from the manager while this controller was waiting
+        // for its stop to complete. The stop is over then, and the status is reported as
+        // stopped for as long as the wait goes on, while the service stays gone.
+        private bool _vanishedWhileStopping;
+
         private string _displayName = string.Empty;
         private string? _description;
         private ServiceControllerStatus _status;
@@ -212,7 +217,7 @@ namespace Microsoft.PowerShell.Commands
             get
             {
                 Resolve();
-                if (!_exists)
+                if (!_exists && !_vanishedWhileStopping)
                 {
                     throw new InvalidOperationException(
                         FormatMessage(ServiceResources.NoServiceFoundForGivenName, Name));
@@ -227,6 +232,9 @@ namespace Microsoft.PowerShell.Commands
             }
         }
 
+        /// <summary>Whether the manager knows the service, as far as this controller knows.</summary>
+        internal bool Exists => _exists;
+
         /// <summary>The status as the manager reported it, with a stop that is still pending.</summary>
         private ServiceControllerStatus CurrentStatus
             => _stopPending && _status is ServiceControllerStatus.Running or ServiceControllerStatus.StartPending
@@ -234,10 +242,12 @@ namespace Microsoft.PowerShell.Commands
                 : _status;
 
         /// <summary>
-        /// Gets a value indicating whether the manager positively reported the status. A
-        /// sysvinit script without a 'status' action only reports that the status is unknown.
+        /// Gets a value indicating whether the manager said what the status is. A sysvinit
+        /// script without a 'status' action, or with one that doesn't say, leaves the status
+        /// unknown. <see cref="Status"/> reports Stopped then, as the service wrapper does,
+        /// and the cmdlets act on the service all the same.
         /// </summary>
-        internal bool StatusKnown { get; set; } = true;
+        public bool StatusKnown { get; internal set; } = true;
 
         /// <summary>
         /// The process of a running launchd job as the manager lists it. It tells a job
@@ -403,21 +413,106 @@ namespace Microsoft.PowerShell.Commands
         /// <param name="serviceName">The name given for the service.</param>
         /// <param name="catalog">An enumeration of all services.</param>
         /// <param name="ownerToken">The token of the cmdlet invocation that looks the name up.</param>
-        /// <returns>The service, or null when the catalog doesn't know the name.</returns>
-        internal static UnixServiceController? FindService(string serviceName, UnixServiceController[] catalog, Guid? ownerToken)
+        /// <returns>The service and whether its name only differs in case from the one given,
+        /// or null when the catalog doesn't know the name.</returns>
+        internal static (UnixServiceController? Service, bool ByOtherCase) FindService(string serviceName, UnixServiceController[] catalog, Guid? ownerToken)
         {
             if (catalog.Length == 0)
             {
-                return null;
+                return (null, false);
             }
 
-            UnixServiceController? match = LookupName(serviceName.Trim(), catalog, catalog[0].ManagerKind, ownerToken, typedByUser: true);
+            UnixServiceController? match = LookupName(serviceName.Trim(), catalog, catalog[0].ManagerKind, ownerToken, typedByUser: true, out bool byOtherCase);
             if (match is not null)
             {
                 match.OwnerToken = ownerToken;
             }
 
-            return match;
+            return (match, byOtherCase);
+        }
+
+        /// <summary>
+        /// Tells whether a literal of -Include or -Exclude names a service, the way -Name
+        /// resolves a name a user gave: by the name of the service, by that of its unit,
+        /// through an alias, and only then by a differently cased name. So '-Exclude sshd'
+        /// excludes 'ssh' when 'sshd.service' is an alias of it.
+        /// </summary>
+        /// <remarks>
+        /// The service is one the cmdlet brought up to date for its record, so what the
+        /// literal means for it is mostly told by its own name. The manager is asked only
+        /// where the name can't tell: whether a service of exactly the literal's name goes
+        /// before it, and whether an alias leads to it. Those answers go by the record, as a
+        /// service can come into being and an alias can be pointed elsewhere while a pipeline
+        /// runs.
+        /// </remarks>
+        /// <param name="name">The literal given for a name.</param>
+        /// <param name="service">The service the literal is tested against, as its manager
+        /// reports it for the record.</param>
+        /// <param name="catalog">The services of the service's manager as its listing has
+        /// them. A listed name is that of a service of that name. The listing is asked for
+        /// only where it can settle the literal.</param>
+        /// <param name="queryUnit">Asks systemd about a unit by its full name, and returns
+        /// what it said, or null when it knows no unit of that name.</param>
+        /// <returns>Whether the literal names the service.</returns>
+        internal static bool LiteralNames(string name, UnixServiceController service, Func<UnixServiceController[]> catalog, Func<string, UnixServiceController?> queryUnit)
+        {
+            bool isSystemd = service.ManagerKind == ServiceManagerKind.Systemd;
+            string bareName = isSystemd ? UnixServiceParser.RemoveServiceSuffix(name) : name;
+
+            // The name of the service goes before that of its unit, and before what an alias
+            // leads to and a differently cased name.
+            if (string.Equals(service.Name, name, StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            if (isSystemd)
+            {
+                UnixServiceController[] listed = catalog();
+                if (MatchExact(listed, name) is not null)
+                {
+                    // A service of exactly that name is the one the literal names.
+                    return false;
+                }
+
+                if (!string.Equals(bareName, name, StringComparison.Ordinal))
+                {
+                    // The literal carries the unit suffix, so it can be the name of a service
+                    // itself: a unit can end in '.service', which is then part of its name,
+                    // as with 'foo.service.service'. The listing tells whether there is one,
+                    // and the manager is asked where it can't, as when it isn't available.
+                    if (listed.Length == 0
+                        && queryUnit(name + ServiceSuffix) is UnixServiceController own
+                        && string.Equals(own.Name, name, StringComparison.Ordinal))
+                    {
+                        return false;
+                    }
+
+                    // The service of the unit the literal reads as goes before what an alias
+                    // leads to.
+                    if (string.Equals(service.Name, bareName, StringComparison.Ordinal))
+                    {
+                        return true;
+                    }
+                }
+
+                // The unit the literal reads as: an alias leads to its unit, which can be
+                // this service.
+                if (queryUnit(UnitForTypedName(name)) is UnixServiceController unit)
+                {
+                    return string.Equals(service.Name, unit.Name, StringComparison.Ordinal);
+                }
+
+                // systemd knows no unit of that name, so no differently cased service goes
+                // before this one.
+                return string.Equals(service.Name, bareName, StringComparison.OrdinalIgnoreCase);
+            }
+
+            // The other managers have neither unit suffixes nor aliases, so a differently
+            // cased name is all that a literal can go by. It names the service only when no
+            // service is named exactly like the literal, which the listing tells.
+            return string.Equals(service.Name, name, StringComparison.OrdinalIgnoreCase)
+                && MatchExact(catalog(), name) is null;
         }
 
         /// <summary>
@@ -680,7 +775,7 @@ namespace Microsoft.PowerShell.Commands
             // this controller: a wait for the state of a start or stop goes by it.
             if (!_statusAssumed)
             {
-                Refresh();
+                RefreshCore();
             }
 
             while (true)
@@ -704,12 +799,20 @@ namespace Microsoft.PowerShell.Commands
                 }
 
                 Thread.Sleep(200);
-                Refresh();
+                RefreshCore();
             }
         }
 
         /// <summary>Re-queries the service manager for the current service state.</summary>
         public void Refresh()
+        {
+            // A service that vanished while its stop was waited for is gone for good as far
+            // as this refresh is concerned.
+            _vanishedWhileStopping = false;
+            RefreshCore();
+        }
+
+        private void RefreshCore()
         {
             _dependentServices = null;
             _servicesDependedOn = null;
@@ -771,15 +874,25 @@ namespace Microsoft.PowerShell.Commands
 
         /// <summary>
         /// Marks the service as gone, as the manager said it is, and the controller as
-        /// settled on that.
+        /// settled on that. A stop that was pending is over with it: nothing of the service
+        /// is left to stop.
         /// </summary>
         private void MarkGone()
         {
+            bool wasStopping = _stopPending;
             _exists = false;
             _resolved = true;
             _stopPending = false;
             _stopPendingProcessId = null;
             _statusAssumed = false;
+            if (wasStopping)
+            {
+                // Kept over the refreshes of a wait for the stop: they find the stop no
+                // longer pending, and the service is to count as stopped all the same.
+                _status = ServiceControllerStatus.Stopped;
+                StatusKnown = true;
+                _vanishedWhileStopping = true;
+            }
         }
 
         /// <summary>
@@ -893,9 +1006,11 @@ namespace Microsoft.PowerShell.Commands
         }
 
         /// <summary>
-        /// Releases the state of a finished cmdlet invocation. Called through cmdlet disposal,
-        /// which the engine guarantees even after terminating errors and cancellations. Work
-        /// performed afterwards through controllers that outlived the invocation is transient.
+        /// Releases the state of a finished cmdlet invocation, once its records are
+        /// processed, and once more when it is disposed, which the engine sees to even
+        /// after a terminating error or a cancellation, where the records aren't processed
+        /// to the end. Work performed afterwards through controllers that outlived the
+        /// invocation is transient.
         /// </summary>
         /// <param name="ownerToken">The invocation token to clean up.</param>
         internal static void EndInvocation(Guid ownerToken)
@@ -1514,16 +1629,33 @@ namespace Microsoft.PowerShell.Commands
         }
 
         // The wording of a command's messages is read, so the messages must not depend on
-        // the locale of the user. Only the ones for messages are fixed. An init script
-        // hands its environment on to the daemon it starts, whose encoding and collation
-        // are to stay what the user's are. LC_ALL would override the category, and gettext
-        // goes by LANGUAGE before anything else.
+        // the locale of the user. Only the messages are fixed. An init script hands its
+        // environment on to the daemon it starts, whose encoding and collation are to stay
+        // what the user's are.
         private static void UseEnglishMessages(ProcessStartInfo startInfo)
         {
-            startInfo.Environment["LC_MESSAGES"] = "C";
-            startInfo.Environment.Remove("LANGUAGE");
+            // LC_ALL stands in for every category at once. Leaving it off would change all
+            // the others to what LANG or each LC_* says, so each category gets from it what
+            // it stood in for. Then LC_MESSAGES is the only one that's fixed. gettext goes by
+            // LANGUAGE before anything else, so that one is left off.
+            if (startInfo.Environment.TryGetValue("LC_ALL", out string? all) && !string.IsNullOrEmpty(all))
+            {
+                foreach (string category in NonMessageLocaleCategories)
+                {
+                    startInfo.Environment[category] = all;
+                }
+            }
+
             startInfo.Environment.Remove("LC_ALL");
+            startInfo.Environment.Remove("LANGUAGE");
+            startInfo.Environment["LC_MESSAGES"] = "C";
         }
+
+        private static readonly string[] NonMessageLocaleCategories =
+        {
+            "LC_CTYPE", "LC_COLLATE", "LC_MONETARY", "LC_NUMERIC", "LC_TIME", "LC_ADDRESS",
+            "LC_IDENTIFICATION", "LC_MEASUREMENT", "LC_NAME", "LC_PAPER", "LC_TELEPHONE",
+        };
 
         // How systemctl ends the line 'Failed to <verb> <unit>: ...' when it refused to run
         // the command for the user who asked for it. What it says depends on the version and
@@ -1694,7 +1826,7 @@ namespace Microsoft.PowerShell.Commands
                 catalog = EnumerateServices(OwnerToken, ManagerKind, out managerKind);
             }
 
-            UnixServiceController? match = LookupName(Name, catalog, managerKind, OwnerToken, _nameFromUser);
+            UnixServiceController? match = LookupName(Name, catalog, managerKind, OwnerToken, _nameFromUser, out _);
             if (match is not null)
             {
                 CopyFrom(match);
@@ -1722,10 +1854,12 @@ namespace Microsoft.PowerShell.Commands
         /// <param name="typedByUser">Whether the name was typed by a user, in which case a
         /// differently cased name is accepted when there is no exact match. A name that the
         /// manager reported is only matched exactly.</param>
+        /// <param name="byOtherCase">Whether the service was matched by a name that only
+        /// differs in case.</param>
         /// <returns>The service, or null when the name isn't known.</returns>
-        private static UnixServiceController? LookupName(string name, UnixServiceController[] catalog, ServiceManagerKind managerKind, Guid? ownerToken, bool typedByUser)
+        private static UnixServiceController? LookupName(string name, UnixServiceController[] catalog, ServiceManagerKind managerKind, Guid? ownerToken, bool typedByUser, out bool byOtherCase)
         {
-            return LookupName(name, catalog, managerKind, unit => QueryUnit(unit, ownerToken), typedByUser);
+            return LookupName(name, catalog, managerKind, unit => QueryUnit(unit, ownerToken), typedByUser, out byOtherCase);
         }
 
         /// <summary>
@@ -1742,10 +1876,13 @@ namespace Microsoft.PowerShell.Commands
         /// <param name="typedByUser">Whether the name was typed by a user, in which case the
         /// unit suffix is optional, a unit query is made, and a differently cased name is
         /// accepted when there's no exact match.</param>
+        /// <param name="byOtherCase">Whether the service was matched by a name that only
+        /// differs in case.</param>
         /// <returns>The service, or null when the name isn't known.</returns>
-        internal static UnixServiceController? LookupName(string name, UnixServiceController[] catalog, ServiceManagerKind managerKind, Func<string, UnixServiceController?> queryUnit, bool typedByUser)
+        private static UnixServiceController? LookupName(string name, UnixServiceController[] catalog, ServiceManagerKind managerKind, Func<string, UnixServiceController?> queryUnit, bool typedByUser, out bool byOtherCase)
         {
             bool isSystemd = managerKind == ServiceManagerKind.Systemd;
+            byOtherCase = false;
 
             // The unit suffix is a systemd naming detail and is only dropped for the
             // manager that answered, and only from a name typed by a user. The name of a
@@ -1785,7 +1922,14 @@ namespace Microsoft.PowerShell.Commands
                 }
             }
 
-            return typedByUser ? match ?? MatchIgnoreCase(catalog, bareName) : match;
+            if (match is not null || !typedByUser)
+            {
+                return match;
+            }
+
+            match = MatchIgnoreCase(catalog, bareName);
+            byOtherCase = match is not null;
+            return match;
         }
 
         private static UnixServiceController? MatchExact(UnixServiceController[] services, string name)
@@ -1859,6 +2003,9 @@ namespace Microsoft.PowerShell.Commands
             _resolved = true;
             _dependentServices = null;
             _servicesDependedOn = null;
+
+            // The manager reports the service again, so it isn't one that vanished.
+            _vanishedWhileStopping = false;
 
             // A stop that the manager has reported as finished isn't pending any longer. Nor
             // is one the manager reports another process for: launchd starts a job with

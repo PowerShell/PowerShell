@@ -20,6 +20,7 @@ function script:Reset-ServiceShim {
         [string]$UnitFilesStdout = "",
         [string]$DependencyStdout = "",
         [string]$ShowStdout = "",
+        [string]$ShowTable = "",
         [string]$DescriptionStdout = "",
         [string]$RcListStdout = "",
         [string]$Stderr = "",
@@ -38,7 +39,8 @@ function script:Reset-ServiceShim {
         [switch]$Relaunch,
         [switch]$QueryFails,
         [string]$LaterStdout = "",
-        [string]$DescriptionDelay = ""
+        [string]$DescriptionDelay = "",
+        [switch]$Vanish
     )
 
     if (-not $PSCmdlet.ShouldProcess("service manager shim invocation log and environment", "Reset shim state")) {
@@ -49,6 +51,7 @@ function script:Reset-ServiceShim {
     $env:PS_SERVICE_SHIM_UF_STDOUT = $UnitFilesStdout
     $env:PS_SERVICE_SHIM_DEP_STDOUT = $DependencyStdout
     $env:PS_SERVICE_SHIM_SHOW_STDOUT = $ShowStdout
+    $env:PS_SERVICE_SHIM_SHOW_TABLE = $ShowTable
     $env:PS_SERVICE_SHIM_DESC_STDOUT = $DescriptionStdout
     $env:PS_SERVICE_SHIM_RC_LIST_STDOUT = $RcListStdout
     $env:PS_SERVICE_SHIM_STDERR = $Stderr
@@ -68,12 +71,13 @@ function script:Reset-ServiceShim {
     $env:PS_SERVICE_SHIM_QUERY_FAILS = if ($QueryFails) { "1" } else { "" }
     $env:PS_SERVICE_SHIM_LATER_STDOUT = $LaterStdout
     $env:PS_SERVICE_SHIM_DESC_DELAY = $DescriptionDelay
+    $env:PS_SERVICE_SHIM_VANISH = if ($Vanish) { "1" } else { "" }
 
     # the launchd domain of the caller as 'launchctl managername' reports it: the system
     # domain for root, the GUI session otherwise
     $env:PS_SERVICE_SHIM_DOMAIN = if ($Domain) { $Domain } elseif ($script:isRoot) { "System" } else { "Aqua" }
     foreach ($file in $script:logFile, "$script:logFile.sudo", "$script:logFile.locale", "$script:logFile.linger",
-        "$script:logFile.lists", "$script:logFile.describing") {
+        "$script:logFile.lists", "$script:logFile.describing", "$script:logFile.nonmsg") {
         if (Test-Path $file) {
             Remove-Item $file -Force
         }
@@ -142,6 +146,8 @@ case "$1" in
         # the locale for messages each command that changes a service ran with: the cmdlets
         # fix it where they read the wording of a failure
         printf '%s\n' "${LC_MESSAGES:-unset}" >> "$PS_SERVICE_SHIM_LOG.locale"
+        # and the rest of the locale it ran with: two of the categories LC_ALL stands in for
+        printf 'LC_CTYPE=%s\nLC_COLLATE=%s\n' "${LC_CTYPE:-unset}" "${LC_COLLATE:-unset}" >> "$PS_SERVICE_SHIM_LOG.nonmsg"
         if [ "$EUID" -ne 0 ] && [ -z "$PS_SERVICE_SHIM_ELEVATED" ] && [ -z "$PS_SERVICE_SHIM_POLKIT" ]; then
             # the wording is that of systemd 259
             printf 'Failed to %s %s: %s\n' "$1" "$4" "${PS_SERVICE_SHIM_DENIAL:-Access denied as the requested operation requires interactive authentication. However, interactive authentication has not been enabled by the calling program.}" >&2
@@ -157,9 +163,12 @@ case "$1" in
 esac
 # 'launchctl list' reflects what was started and stopped, like launchd does
 # What a job is once the process it was asked to give up is gone: started again by launchd,
-# with another process, when it has KeepAlive; otherwise not running.
+# with another process, when it has KeepAlive; not running otherwise; not listed at all
+# when it was unloaded with its process.
 emit_without_process() {
-    if [ -n "$PS_SERVICE_SHIM_RELAUNCH" ]; then
+    if [ -n "$PS_SERVICE_SHIM_VANISH" ]; then
+        return
+    elif [ -n "$PS_SERVICE_SHIM_RELAUNCH" ]; then
         printf '456\t0\t%s\n' "$1"
     else
         printf -- '-\t0\t%s\n' "$1"
@@ -249,12 +258,25 @@ list_units() {
     done <<< "$table"
     set +f
 }
+# The units a query answers from are those of the enumeration, or PS_SERVICE_SHIM_SHOW_TABLE
+# when it is given: systemd's listings can be made to fail while its unit queries still
+# answer, and the listing that answers in their place is another manager's. In that table a
+# line '<unit> alias <unit>' makes the first unit an alias of the second, which the query
+# reports in its place: a listing doesn't show aliases, a query for one does.
 emit_unit() {
-    local unit="$1" load="" active="" sub="" description="" filestate="" line state
+    local unit="$1" load="" active="" sub="" description="" filestate="" line state table
+    table="$(unit_table 2)"
+    if [ -n "$PS_SERVICE_SHIM_SHOW_TABLE" ]; then
+        table="$PS_SERVICE_SHIM_SHOW_TABLE"
+        while IFS= read -r line; do
+            set -- $line
+            if [ "$1" = "$unit" ] && [ "$2" = "alias" ]; then unit="$3"; break; fi
+        done <<< "$table"
+    fi
     while IFS= read -r line; do
         set -- $line
         if [ "$1" = "$unit" ]; then load="$2"; active="$3"; sub="$4"; shift 4; description="$*"; fi
-    done <<< "$(unit_table 2)"
+    done <<< "$table"
     while IFS= read -r line; do
         set -- $line
         if [ "$1" = "$unit" ]; then filestate="$2"; fi
@@ -460,7 +482,8 @@ exec "${@:2}"
             "PS_SERVICE_SHIM_DOMAIN", "PS_SERVICE_SHIM_POLKIT", "PS_SERVICE_SHIM_DENIAL", "PS_SERVICE_SHIM_SHOW_FAILS",
             "PS_SERVICE_SHIM_STATUS_EXIT", "PS_SERVICE_SHIM_OP_STDOUT", "PS_SERVICE_SHIM_LINGER",
             "PS_SERVICE_SHIM_LIST_FAILS", "PS_SERVICE_SHIM_STATUS_SILENT", "PS_SERVICE_SHIM_RELAUNCH",
-            "PS_SERVICE_SHIM_QUERY_FAILS", "PS_SERVICE_SHIM_LATER_STDOUT", "PS_SERVICE_SHIM_DESC_DELAY") {
+            "PS_SERVICE_SHIM_QUERY_FAILS", "PS_SERVICE_SHIM_LATER_STDOUT", "PS_SERVICE_SHIM_DESC_DELAY",
+            "PS_SERVICE_SHIM_SHOW_TABLE", "PS_SERVICE_SHIM_VANISH") {
             Remove-Item "Env:\$variable" -ErrorAction SilentlyContinue
         }
 
@@ -712,6 +735,64 @@ exec "${@:2}"
             $log = Get-InvocationLog
             @($log | Where-Object { $_ -match "stop --no-ask-password -- a\.service$" }).Count | Should -BeGreaterThan 0
             @($log | Where-Object { $_ -match "stop --no-ask-password -- b\.service$" }).Count | Should -Be 0
+        }
+
+        It "an alias that is pointed elsewhere while a pipeline runs is asked about again" {
+            $units = "a.service loaded active running A`nb.service loaded active running B"
+            Reset-ServiceShim -Stdout $units -ShowTable "$units`nx.service alias a.service"
+            $saved = Get-Service a, b
+
+            # Between the two records the alias comes to lead to 'b' rather than to 'a'.
+            # What the manager says about an alias goes by the record, so 'b' is kept as
+            # well, as '-Exclude x' means.
+            $saved | ForEach-Object {
+                if ($_.Name -eq "b") { $env:PS_SERVICE_SHIM_SHOW_TABLE = "$units`nx.service alias b.service" }
+                $_
+            } | Stop-Service -Exclude x -ErrorAction Stop
+
+            $log = Get-InvocationLog
+            @($log | Where-Object { $_ -match " -- x\.service$" }).Count | Should -Be 2
+            @($log | Where-Object { $_ -match "^stop --no-ask-password -- [ab]\.service$" }).Count | Should -Be 0
+        }
+
+        It "an alias that comes into being while a pipeline runs is asked about again" {
+            $units = "a.service loaded active running A`nb.service loaded active running B"
+            # systemd authorizes the user, so each stop is one command, whoever runs it.
+            Reset-ServiceShim -Stdout $units -ShowTable $units -PolkitAuthorized
+            $saved = Get-Service a, b
+
+            # 'x' leads nowhere while the first record is handled, and to 'b' while the
+            # second one is: a miss isn't kept for the records that follow.
+            $saved | ForEach-Object {
+                if ($_.Name -eq "b") { $env:PS_SERVICE_SHIM_SHOW_TABLE = "$units`nx.service alias b.service" }
+                $_
+            } | Stop-Service -Exclude x -ErrorAction Stop
+
+            $log = Get-InvocationLog
+            @($log | Where-Object { $_ -match " -- x\.service$" }).Count | Should -Be 2
+            @($log | Where-Object { $_ -eq "stop --no-ask-password -- a.service" }).Count | Should -Be 1
+            @($log | Where-Object { $_ -eq "stop --no-ask-password -- b.service" }).Count | Should -Be 0
+        }
+
+        It "an exact literal names the service of that name before the one of that unit, also without a listing" {
+            $units = "foo.service.service loaded active running Double`nfoo.service loaded active running Single"
+            Reset-ServiceShim -Stdout $units
+            $double = Get-Service -Name "foo.service.service"
+            $single = Get-Service -Name "foo"
+
+            # From here on systemd's listings fail and launchd answers, so the cmdlet's
+            # enumeration has no systemd service, while systemd's unit queries still answer.
+            # systemd authorizes the user, so each stop is one command, whoever runs it.
+            Reset-ServiceShim -Stdout "PID`tStatus`tLabel`n-`t0`tcom.example.job" -ShowTable $units -FailList -PolkitAuthorized
+
+            # One service is named 'foo.service', the other has the unit of that name. An
+            # exact name means the first, as it does with a listing and for -Name, so that
+            # one alone is kept from being stopped.
+            $double, $single | Stop-Service -Exclude foo.service -ErrorAction Stop
+
+            $log = Get-InvocationLog
+            @($log | Where-Object { $_ -eq "stop --no-ask-password -- foo.service.service" }).Count | Should -Be 0
+            @($log | Where-Object { $_ -eq "stop --no-ask-password -- foo.service" }).Count | Should -Be 1
         }
 
         It "Get-Service supports wildcard patterns in -Name" {
@@ -1482,6 +1563,74 @@ exec "${@:2}"
             }
         }
 
+        It "the categories LC_ALL stands in for keep their locale, and only messages are fixed" {
+            # Only the command of a user has its refusal read, so only that one runs with a
+            # fixed locale: root's command keeps the locale of the user.
+            if (Test-SkipAsRoot -Because "only a user's command runs with a fixed locale") { return }
+
+            # systemd authorizes the user, so the command runs without elevation.
+            Reset-ServiceShim -Stdout "sshd.service loaded active running OpenSSH server daemon" -PolkitAuthorized
+
+            # LC_ALL stands in for every category at once. Leaving it off would make them all
+            # go by LANG or by each LC_* of its own, so each one gets from LC_ALL what it
+            # stood in for. Only messages are fixed, as their wording is read: the encoding
+            # and the collation an init script hands on to the daemon it starts stay the user's.
+            $saved = @{}
+            foreach ($name in "LANG", "LC_ALL", "LC_CTYPE", "LC_COLLATE") {
+                $saved[$name] = [Environment]::GetEnvironmentVariable($name)
+            }
+
+            try {
+                $env:LANG = "C"
+                $env:LC_ALL = "C.UTF-8"
+                Remove-Item Env:LC_CTYPE, Env:LC_COLLATE -ErrorAction SilentlyContinue
+                Stop-Service -Name "sshd"
+                (Get-Content "$script:logFile.locale") -join "," | Should -Be "C"
+                (Get-Content "$script:logFile.nonmsg") -join "," | Should -Be "LC_CTYPE=C.UTF-8,LC_COLLATE=C.UTF-8"
+
+                # Without LC_ALL a category the user set stays as it is, and one that LANG
+                # stands in for is left to it.
+                Reset-ServiceShim -Stdout "sshd.service loaded active running OpenSSH server daemon" -PolkitAuthorized
+                Remove-Item Env:LC_ALL -ErrorAction SilentlyContinue
+                $env:LANG = "C.UTF-8"
+                $env:LC_COLLATE = "C"
+                Stop-Service -Name "sshd"
+                (Get-Content "$script:logFile.nonmsg") -join "," | Should -Be "LC_CTYPE=unset,LC_COLLATE=C"
+            } finally {
+                foreach ($name in "LANG", "LC_ALL", "LC_CTYPE", "LC_COLLATE") {
+                    [Environment]::SetEnvironmentVariable($name, $saved[$name])
+                }
+            }
+        }
+
+        It "the command that sudo runs keeps the categories LC_ALL stands in for" {
+            if (Test-SkipAsRoot -Because "elevation isn't involved when running as root") { return }
+
+            Reset-ServiceShim -Stdout "sshd.service loaded active running OpenSSH server daemon"
+
+            $saved = @{}
+            foreach ($name in "LANG", "LC_ALL", "LC_CTYPE", "LC_COLLATE") {
+                $saved[$name] = [Environment]::GetEnvironmentVariable($name)
+            }
+
+            try {
+                $env:LANG = "C"
+                $env:LC_ALL = "C.UTF-8"
+                Remove-Item Env:LC_CTYPE, Env:LC_COLLATE -ErrorAction SilentlyContinue
+                Stop-Service -Name "sshd"
+
+                # The first command is the one systemd let the user run, the last the one
+                # through sudo. Both hand the service's script the locale it is to keep.
+                $recorded = @(Get-Content "$script:logFile.nonmsg")
+                $recorded.Count | Should -BeGreaterOrEqual 2
+                ($recorded | Select-Object -Unique) -join "," | Should -Be "LC_CTYPE=C.UTF-8,LC_COLLATE=C.UTF-8"
+            } finally {
+                foreach ($name in "LANG", "LC_ALL", "LC_CTYPE", "LC_COLLATE") {
+                    [Environment]::SetEnvironmentVariable($name, $saved[$name])
+                }
+            }
+        }
+
         It "reports SudoRequired when sudo is not available and the user is not root" {
             if (Test-SkipAsRoot -Because "sudo is not used when running as root") { return }
 
@@ -1848,6 +1997,51 @@ exec "${@:2}"
             }
         }
 
+        It "a launchd job that is gone from the listing once it was asked to stop counts as stopped" {
+            $systemctlShim = Join-Path $script:shimDir "systemctl"
+            Move-Item $systemctlShim "$systemctlShim.bak"
+            $env:PATH = $script:shimDir
+            try {
+                # 'launchctl kill' only sends the signal. A job that launchd unloads with its
+                # process isn't listed at all any more, not even as one without a process.
+                # Nothing is left to stop, so the stop is over rather than failed, whether the
+                # cmdlet waits for the job or not. The job itself is gone, so it isn't passed
+                # through.
+                foreach ($waiting in @(@{}, @{ NoWait = $true })) {
+                    Reset-ServiceShim -Stdout "PID`tStatus`tLabel`n123`t0`tcom.example.vanishing" -Vanish
+
+                    $output = @(Stop-Service -Name "com.example.vanishing" -PassThru -ErrorVariable stopErrors -ErrorAction Stop @waiting)
+                    $output.Count | Should -Be 0
+                    @($stopErrors).Count | Should -Be 0
+                    @((Get-InvocationLog) | Where-Object { $_ -match "kill SIGTERM .+/com\.example\.vanishing$" }).Count | Should -Be 1
+                }
+            } finally {
+                Move-Item "$systemctlShim.bak" $systemctlShim
+                $env:PATH = $script:testPath
+            }
+        }
+
+        It "a launchd job that goes from the listing while its stop is waited for counts as stopped" {
+            $systemctlShim = Join-Path $script:shimDir "systemctl"
+            Move-Item $systemctlShim "$systemctlShim.bak"
+            $env:PATH = $script:shimDir
+            try {
+                # The job keeps its process for two listings after the signal, as one that is
+                # shutting down does, and is then gone from the listing rather than listed
+                # without its process. The wait ends with that, as it does for a job that is
+                # listed as stopped.
+                Reset-ServiceShim -Stdout "PID`tStatus`tLabel`n123`t0`tcom.example.slow" -Linger 2 -Vanish
+
+                $output = @(Stop-Service -Name "com.example.slow" -PassThru -ErrorVariable stopErrors -ErrorAction Stop)
+                $output.Count | Should -Be 0
+                @($stopErrors).Count | Should -Be 0
+                @((Get-InvocationLog) | Where-Object { $_ -eq "list" }).Count | Should -BeGreaterOrEqual 3
+            } finally {
+                Move-Item "$systemctlShim.bak" $systemctlShim
+                $env:PATH = $script:testPath
+            }
+        }
+
         It "a launchd job that launchd starts again isn't waited for" {
             $systemctlShim = Join-Path $script:shimDir "systemctl"
             Move-Item $systemctlShim "$systemctlShim.bak"
@@ -2074,6 +2268,34 @@ exec "${@:2}"
             }
         }
 
+        It "a service whose status the manager didn't say is told apart from one that is stopped" {
+            $systemctlShim = Join-Path $script:shimDir "systemctl"
+            $launchctlShim = Join-Path $script:shimDir "launchctl"
+            $rcServiceShim = Join-Path $script:shimDir "rc-service"
+            Move-Item $systemctlShim "$systemctlShim.bak"
+            Move-Item $launchctlShim "$launchctlShim.bak"
+            Move-Item $rcServiceShim "$rcServiceShim.bak"
+            $env:PATH = $script:shimDir
+            try {
+                # '[ ? ]' means that the script has no 'status' action. The service may well
+                # be running: its status is unknown, which isn't the same as stopped, even
+                # though Status says Stopped, as the service wrapper does.
+                Reset-ServiceShim -Stderr "[ ? ]  apparmor`n[ - ]  cron"
+
+                $services = Get-Service
+                ($services | Where-Object { $_.Name -eq "apparmor" }).StatusKnown | Should -Be $false
+                ($services | Where-Object { $_.Name -eq "cron" }).StatusKnown | Should -Be $true
+
+                # A script can go by it where the status alone doesn't tell.
+                @(($services | Where-Object { -not $_.StatusKnown }).Name) | Should -Be "apparmor"
+            } finally {
+                Move-Item "$systemctlShim.bak" $systemctlShim
+                Move-Item "$launchctlShim.bak" $launchctlShim
+                Move-Item "$rcServiceShim.bak" $rcServiceShim
+                $env:PATH = $script:testPath
+            }
+        }
+
         It "a sysvinit pipeline refreshes one service at a time" {
             $systemctlShim = Join-Path $script:shimDir "systemctl"
             $launchctlShim = Join-Path $script:shimDir "launchctl"
@@ -2131,6 +2353,75 @@ exec "${@:2}"
                 $log = Get-InvocationLog
                 @($log | Where-Object { $_ -eq "a stop" }).Count | Should -Be 1
                 @($log | Where-Object { $_ -eq "b stop" }).Count | Should -Be 1
+            } finally {
+                Move-Item "$systemctlShim.bak" $systemctlShim
+                Move-Item "$launchctlShim.bak" $launchctlShim
+                Move-Item "$rcServiceShim.bak" $rcServiceShim
+                $env:PATH = $script:testPath
+            }
+        }
+
+        It "a name piped later isn't resolved to a differently cased service of an earlier record" {
+            $systemctlShim = Join-Path $script:shimDir "systemctl"
+            $launchctlShim = Join-Path $script:shimDir "launchctl"
+            $rcServiceShim = Join-Path $script:shimDir "rc-service"
+            Move-Item $systemctlShim "$systemctlShim.bak"
+            Move-Item $launchctlShim "$launchctlShim.bak"
+            Move-Item $rcServiceShim "$rcServiceShim.bak"
+            $env:PATH = $script:shimDir
+            try {
+                $first = "[ + ]  FOO"
+                $both = "[ + ]  FOO`n[ + ]  foo"
+                Reset-ServiceShim -Stderr $first
+
+                # 'foo' is installed while the pipeline runs, before its name arrives. The
+                # listing of the first record only knows 'FOO'.
+                'FOO', 'foo' | ForEach-Object {
+                    if ($_ -ceq "foo") { $env:PS_SERVICE_SHIM_STDERR = $both }
+                    $_
+                } | Stop-Service -ErrorAction Stop
+
+                # The name is looked up again in the listing of its own record, so 'foo' is
+                # stopped, and 'FOO' isn't stopped once more in its place.
+                $log = Get-InvocationLog
+                @($log | Where-Object { $_ -ceq "foo stop" }).Count | Should -Be 1
+                @($log | Where-Object { $_ -ceq "FOO stop" }).Count | Should -Be 1
+            } finally {
+                Move-Item "$systemctlShim.bak" $systemctlShim
+                Move-Item "$launchctlShim.bak" $launchctlShim
+                Move-Item "$rcServiceShim.bak" $rcServiceShim
+                $env:PATH = $script:testPath
+            }
+        }
+
+        It "a literal filter names a service that came into being after the first record" {
+            $systemctlShim = Join-Path $script:shimDir "systemctl"
+            $launchctlShim = Join-Path $script:shimDir "launchctl"
+            $rcServiceShim = Join-Path $script:shimDir "rc-service"
+            Move-Item $systemctlShim "$systemctlShim.bak"
+            Move-Item $launchctlShim "$launchctlShim.bak"
+            Move-Item $rcServiceShim "$rcServiceShim.bak"
+            $env:PATH = $script:shimDir
+            try {
+                $first = "[ + ]  a"
+                $both = "[ + ]  a`n[ + ]  b"
+                Reset-ServiceShim -Stderr $first
+
+                # The producer installs 'b' and yields it after the first record. Each
+                # record is brought up to date by the service manager as it is processed,
+                # which is what the filter goes by: a listing of an earlier record doesn't
+                # know 'b' yet, and none is taken for the filter.
+                'a', 'b' | ForEach-Object {
+                    if ($_ -eq "b") { $env:PS_SERVICE_SHIM_STDERR = $both }
+                    Get-Service -Name $_
+                } | Stop-Service -Exclude b -ErrorAction Stop
+
+                $log = Get-InvocationLog
+                @($log | Where-Object { $_ -eq "a stop" }).Count | Should -Be 1
+                @($log | Where-Object { $_ -eq "b stop" }).Count | Should -Be 0
+
+                # one listing per record of the producer, and that's all
+                @($log | Where-Object { $_ -eq "--status-all" }).Count | Should -Be 2
             } finally {
                 Move-Item "$systemctlShim.bak" $systemctlShim
                 Move-Item "$launchctlShim.bak" $launchctlShim
@@ -2403,6 +2694,24 @@ exec "${@:2}"
     }
 
     Context "cancellation and output draining" {
+        It "a cmdlet instance that is never run registers no invocation" {
+            # The invocations that run are kept in a static table of the controller, which a
+            # pipeline stop goes by. An instance that is constructed and never run isn't
+            # disposed of either, so one that registered as it was constructed would stay
+            # in the table for good.
+            $null = Get-Command Stop-Service
+            $flags = [System.Reflection.BindingFlags]"Static,NonPublic"
+            $live = [Microsoft.PowerShell.Commands.UnixServiceController].GetField("s_liveInvocations", $flags).GetValue($null)
+            $before = $live.Count
+
+            1..3 | ForEach-Object { $null = New-Object Microsoft.PowerShell.Commands.StopServiceCommand }
+            $live.Count | Should -Be $before
+
+            # One that runs is registered while it does, and isn't once it's done.
+            Stop-Service -Name "nosuchservice" -ErrorAction SilentlyContinue
+            $live.Count | Should -Be $before
+        }
+
         It "cancels a blocking service manager command when the pipeline is stopped" {
             $dir = Join-Path $script:shimDir "blocking"
             $entered = Join-Path $dir "entered"

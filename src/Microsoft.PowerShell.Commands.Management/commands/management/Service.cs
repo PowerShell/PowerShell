@@ -37,12 +37,21 @@ namespace Microsoft.PowerShell.Commands
     {
 #if UNIX
         /// <summary>
-        /// Initializes the base command and registers the invocation, so the service manager
-        /// commands it launches can be cancelled until the command is disposed.
+        /// Registers the invocation, so the service manager commands it launches can be
+        /// cancelled until it ends. A cmdlet that is constructed and never runs registers
+        /// nothing: an instance nobody disposes of leaves nothing behind.
         /// </summary>
-        protected ServiceBaseCommand()
+        protected override void BeginProcessing()
         {
             UnixServiceController.BeginInvocation(ServiceInvocationToken);
+        }
+
+        /// <summary>
+        /// Releases the invocation's cancellation state once its records are processed.
+        /// </summary>
+        protected override void EndProcessing()
+        {
+            UnixServiceController.EndInvocation(ServiceInvocationToken);
         }
 #endif
 
@@ -185,9 +194,9 @@ namespace Microsoft.PowerShell.Commands
         }
 
         /// <summary>
-        /// Releases the invocation's cancellation state. Engine disposal is guaranteed
-        /// even after terminating errors and pipeline cancellations, so the static
-        /// cancellation registry can't accumulate state across invocations.
+        /// Releases the invocation's cancellation state when the pipeline ends before the
+        /// records were processed, as after a terminating error or a cancellation: the
+        /// engine disposes of the command in that case, where it doesn't call EndProcessing.
         /// </summary>
         void IDisposable.Dispose()
         {
@@ -388,7 +397,8 @@ namespace Microsoft.PowerShell.Commands
         private readonly Dictionary<ServiceManagerKind, UnixServiceController[]> _servicesByManager = new();
 
         // What the manager said about a unit that -Include or -Exclude names and that
-        // isn't listed: an alias leads to its unit, and nothing else does. Asked once.
+        // isn't listed: an alias leads to its unit, and nothing else does. Asked once
+        // within a record, where one literal filters every service.
         private readonly Dictionary<string, UnixServiceController> _unitsByName = new();
         private readonly HashSet<string> _unitsNotFoundByName = new();
 #endif
@@ -406,7 +416,7 @@ namespace Microsoft.PowerShell.Commands
                 UnixServiceController sc;
                 if (AllServices.Length > 0)
                 {
-                    sc = UnixServiceController.FindService(nameOfService, AllServices, ServiceInvocationToken);
+                    (sc, bool byOtherCase) = UnixServiceController.FindService(nameOfService, AllServices, ServiceInvocationToken);
                     if (sc is null)
                     {
                         // An enumeration that doesn't contain the name is conclusive, unless
@@ -421,10 +431,20 @@ namespace Microsoft.PowerShell.Commands
                         return GetOneService(nameOfService);
                     }
 
-                    // An enumeration of an earlier record says that the service exists, but
-                    // not what state it is in now.
                     if (_enumerationFromEarlierRecord)
                     {
+                        if (byOtherCase)
+                        {
+                            // A name that only differs in case is matched against the
+                            // enumeration of an earlier record. A service of exactly that
+                            // name may have been added since, and goes before it, as it does
+                            // for the first record.
+                            RenewEnumeration();
+                            return GetOneService(nameOfService);
+                        }
+
+                        // An enumeration of an earlier record says that the service exists,
+                        // but not what state it is in now.
                         sc = sc.CreateInvocationLocal(ServiceInvocationToken);
                     }
                 }
@@ -468,6 +488,11 @@ namespace Microsoft.PowerShell.Commands
             // record at a time, and an earlier record, or a cmdlet further up the pipeline,
             // may have changed a service since.
             _enumerationFromEarlierRecord = _allServices is not null;
+
+            // What the manager said about an unlisted unit goes by that record as well: an
+            // alias can be created or pointed elsewhere while a pipeline runs.
+            _unitsByName.Clear();
+            _unitsNotFoundByName.Clear();
 #endif
             try
             {
@@ -794,25 +819,28 @@ namespace Microsoft.PowerShell.Commands
         /// literal names services the way <c>-Name</c> does: by the name of the service, by
         /// that of its unit, through an alias, and only then by a differently cased name. So
         /// '-Exclude sshd' excludes 'ssh' when 'sshd.service' is an alias of it.
+        ///
+        /// What the manager has to say about it is asked for each record, as the record's
+        /// services are brought up to date: a service can come into being, and an alias can
+        /// be pointed elsewhere, while a pipeline runs.
         /// </summary>
         private bool LiteralNames(string name, ServiceController service)
         {
-            ServiceManagerKind manager = ((UnixServiceController)service).ManagerKind;
-            UnixServiceController[] catalog = ServicesOfManager(manager);
-            if (manager != ServiceManagerKind.Systemd && catalog.Length == 0)
+            UnixServiceController unixService = (UnixServiceController)service;
+            UnixServiceController[] Listing()
             {
-                // There's no service of that manager to resolve the name against, and a
-                // manager without a query for a single unit can't be asked: the name is
-                // matched as it is.
-                return NamePattern.Create(name, service).IsMatch(service.ServiceName);
+                // systemd is asked about a unit by its name, so its listing is only a
+                // shortcut. A manager without such a query settles a literal by its listing
+                // alone, which then has to be the one of this record.
+                if (unixService.ManagerKind != ServiceManagerKind.Systemd)
+                {
+                    RenewEnumeration();
+                }
+
+                return ServicesOfManager(unixService.ManagerKind);
             }
 
-            // Resolved the way -Name resolves it, against the services of the service's own
-            // manager and with the manager asked about a unit that isn't listed, as an alias
-            // isn't. It's done again for every record: a service can come into being while a
-            // pipeline runs. What the manager said about an unlisted unit is kept.
-            UnixServiceController resolved = UnixServiceController.LookupName(name, catalog, manager, QueryUnitOnce, typedByUser: true);
-            return resolved is not null && string.Equals(service.ServiceName, resolved.Name, StringComparison.Ordinal);
+            return UnixServiceController.LiteralNames(name, unixService, Listing, QueryUnitOnce);
         }
 
         /// <summary>The services of the enumeration that come from one kind of manager.</summary>
@@ -837,8 +865,9 @@ namespace Microsoft.PowerShell.Commands
         }
 
         /// <summary>
-        /// Asks the manager about a unit once for the cmdlet: the answer about a unit that
-        /// isn't listed, as an alias, doesn't change while a pipeline runs.
+        /// Asks the manager about a unit once per record, as a literal filters each service
+        /// of a record: what it says about a unit that isn't listed, as an alias, can change
+        /// between records, but not while one is processed.
         /// </summary>
         private UnixServiceController QueryUnitOnce(string unit)
         {
@@ -1828,14 +1857,10 @@ namespace Microsoft.PowerShell.Commands
 #if UNIX
                         // Report the state the manager sees rather than the one assumed after
                         // the command, as the start and restart paths do. A job launchd is
-                        // still to let go of is pending. A unit the manager let go of with
-                        // the stop isn't reported.
+                        // still to let go of is pending. A unit or job the manager let go of
+                        // with the stop isn't reported.
                         service.Refresh();
-                        try
-                        {
-                            _ = service.Status;
-                        }
-                        catch (InvalidOperationException e) when (!e.Data.Contains("NoServiceManagerFound"))
+                        if (!service.Exists)
                         {
                             continue;
                         }
