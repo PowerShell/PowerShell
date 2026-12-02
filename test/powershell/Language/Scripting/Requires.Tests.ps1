@@ -41,10 +41,13 @@ Describe "Requires tests" -Tags "CI" {
 
     Context "Version checks" {
         BeforeDiscovery {
+            # -TestCase is read during Discovery, so the data has to be built here. The
+            # version list is repeated in BeforeAll below, which writes the script files,
+            # and the two lists have to stay the same: the last version in the list decides
+            # which versions are expected to fail, so a version added to only one of them
+            # makes Discovery expect a failure that the run phase does not produce.
             $currentVersion = $PSVersionTable.PSVersion
-
-            $currentVersion = $PSVersionTable.PSVersion
-            $powerShellVersions = "1.0", "2.0", "3.0", "4.0", "5.0", "5.1", "6.0", "6.1", "6.2", "7.0", "7.1", "7.2", "7.3", "7.4", "7.5", "7.6", "7.7"
+            $powerShellVersions = "1.0", "2.0", "3.0", "4.0", "5.0", "5.1", "6.0", "6.1", "6.2", "7.0", "7.1", "7.2", "7.3", "7.4", "7.5", "7.6", "7.7", "7.8"
             $latestVersion = [version]($powerShellVersions | Sort-Object -Descending -Top 1)
             $nonExistingMinor = "$($latestVersion.Major).$($latestVersion.Minor + 1)"
             $nonExistingMajor = "$($latestVersion.Major + 1).0"

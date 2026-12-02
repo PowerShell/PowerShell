@@ -4,9 +4,16 @@
 Describe "Localized resource files validation" -Tags "CI" {
 
     BeforeDiscovery {
-        # -TestCases is read during Discovery, so the data has to be built here.
-        # The same lists are repeated in BeforeAll below, because variables set
-        # during discovery are not available during the run phase.
+        # -TestCases and -Skip are read during Discovery, so the data and the skip
+        # condition have to be built here. The same lists are repeated in BeforeAll
+        # below, because variables set during discovery are not available during the
+        # run phase.
+        $skipSatelliteAssemblyTest = !$IsWindows
+        if (!$skipSatelliteAssemblyTest -and $env:PIPELINE_REPOSITORY_NAME -eq 'Release-Automation') {
+            ## Only MSIX packages include the localized satellite assemblies.
+            $skipSatelliteAssemblyTest = -not (Test-Path -Path (Join-Path $PSHOME 'AppxManifest.xml'))
+        }
+
         $langSet = 'cs', 'de', 'es', 'fr', 'it', 'ja', 'ko', 'pl', 'pt-BR', 'ru', 'tr', 'zh-Hans', 'zh-Hant'
         $asmDirs = @(
             'Microsoft.Management.Infrastructure.CimCmdlets'
@@ -31,13 +38,6 @@ Describe "Localized resource files validation" -Tags "CI" {
 
     BeforeAll {
         $repoSrcDir = (Resolve-Path (Join-Path $PSScriptRoot ../../../../src)).Path
-        $skipSatelliteAssemblyTest = !$IsWindows
-        if (!$skipSatelliteAssemblyTest -and $env:PIPELINE_REPOSITORY_NAME -eq 'Release-Automation') {
-            ## Only MSIX packages include the localized satellite assemblies.
-            $isMSIXApp = Test-Path -Path (Join-Path $PSHOME 'AppxManifest.xml')
-            $skipSatelliteAssemblyTest = -not $isMSIXApp
-        }
-
         # Folders that exist in 'resources' folder but are not a localized resource directory.
         $excludeDirs = @('Graphics')
 
