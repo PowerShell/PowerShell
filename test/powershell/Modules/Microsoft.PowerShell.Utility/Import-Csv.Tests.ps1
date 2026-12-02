@@ -144,6 +144,8 @@ Describe "Import-Csv File Format Tests" -Tags "CI" {
     It "Uses the #Fields directive <position> in a space-delimited W3C log" -TestCases @(
         @{ position = 'on the first line'; precedingDirectives = @() }
         @{ position = 'after other directives'; precedingDirectives = @('#Version: 1.0', '#Software: Example server') }
+        @{ position = 'after a marker without a trailing space'; precedingDirectives = @('#Fields:') }
+        @{ position = 'after a directive with extra characters in its name'; precedingDirectives = @('#Fields:extra ignored') }
     ) {
         param($precedingDirectives)
 

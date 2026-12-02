@@ -1463,7 +1463,7 @@ namespace Microsoft.PowerShell.Commands
         /// <returns>True if the initial #Fields: prefix was consumed.</returns>
         private bool ReadInitialDirective()
         {
-            if (TypeName != null || EOF || !PeekNextChar('#'))
+            if (TypeName != null || !PeekNextChar('#'))
             {
                 return false;
             }
@@ -1471,8 +1471,16 @@ namespace Microsoft.PowerShell.Commands
             ReadChar();
             if (Header == null && _delimiter == ' ' && PeekNextChar('F'))
             {
-                // ConvertFrom-Csv can receive the #Fields directive as a separate pipeline input.
-                if (TryReadFieldsPrefix())
+                // Read the complete first field so the marker is followed by a space.
+                StringBuilder directive = new(FieldsDirective.Length - 1);
+                bool endOfRecord = false;
+                ReadTillNextDelimiter(directive, ref endOfRecord, eatTrailingBlanks: false);
+                if (endOfRecord)
+                {
+                    return false;
+                }
+
+                if (directive.Equals(FieldsDirective.AsSpan(1)))
                 {
                     return true;
                 }
@@ -1491,22 +1499,6 @@ namespace Microsoft.PowerShell.Commands
             }
 
             return false;
-        }
-
-        private bool TryReadFieldsPrefix()
-        {
-            // The leading hash was already read.
-            foreach (char expected in FieldsDirectivePrefix.AsSpan(1))
-            {
-                if (!PeekNextChar(expected))
-                {
-                    return false;
-                }
-
-                ReadChar();
-            }
-
-            return true;
         }
 
         /// <summary>
