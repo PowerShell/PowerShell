@@ -1550,9 +1550,10 @@ exec "${@:2}"
                 # launchd starts a job with KeepAlive again as soon as it goes, with another
                 # process. The stop didn't hold, which is to be said, not waited for. The
                 # command runs in a runspace of its own, so that a cmdlet that did wait for
-                # good fails the test instead of hanging it.
+                # good fails the test instead of hanging it. Its error is read from the
+                # stream of the runspace, which only holds errors that weren't silenced.
                 $ps = [PowerShell]::Create()
-                $null = $ps.AddScript('Stop-Service -Name com.example.keepalive -ErrorAction SilentlyContinue')
+                $null = $ps.AddScript('Stop-Service -Name com.example.keepalive')
                 $async = $ps.BeginInvoke()
                 $completed = $async.AsyncWaitHandle.WaitOne(20000)
                 $completed | Should -BeTrue
