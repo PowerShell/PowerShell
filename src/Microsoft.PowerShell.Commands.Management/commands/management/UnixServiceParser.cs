@@ -7,6 +7,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.ServiceProcess;
 
 namespace Microsoft.PowerShell.Commands
@@ -165,7 +166,6 @@ namespace Microsoft.PowerShell.Commands
                         Name = service.Name,
                         DisplayName = service.Name,
                         Status = service.Status,
-                        StartType = ServiceStartMode.Manual,
                     };
                 }
             }
@@ -207,7 +207,6 @@ namespace Microsoft.PowerShell.Commands
                         Name = name,
                         DisplayName = name,
                         Status = ServiceControllerStatus.Stopped,
-                        StartType = ServiceStartMode.Manual,
                     });
                 }
             }
@@ -345,7 +344,6 @@ namespace Microsoft.PowerShell.Commands
                 Description = description.Length > 0 ? description : null,
                 Status = MapSystemdStatus(activeState),
                 SubState = subState,
-                StartType = ServiceStartMode.Manual,
             };
         }
 
@@ -526,7 +524,9 @@ namespace Microsoft.PowerShell.Commands
                 Name = tokens[2],
                 DisplayName = tokens[2],
                 Status = isRunning ? ServiceControllerStatus.Running : ServiceControllerStatus.Stopped,
-                StartType = ServiceStartMode.Manual,
+                ProcessId = isRunning && int.TryParse(tokens[0], NumberStyles.None, CultureInfo.InvariantCulture, out int processId)
+                    ? processId
+                    : null,
             };
         }
 
@@ -584,7 +584,6 @@ namespace Microsoft.PowerShell.Commands
                 Status = state == "+" ? ServiceControllerStatus.Running : ServiceControllerStatus.Stopped,
                 // '?' means the status is unknown, not that the service is stopped.
                 StatusKnown = state != "?",
-                StartType = ServiceStartMode.Manual,
             };
         }
 

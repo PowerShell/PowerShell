@@ -379,6 +379,9 @@ namespace Microsoft.PowerShell.Commands
 #if UNIX
         // Whether the enumeration was taken for a record before the one being processed.
         private bool _enumerationFromEarlierRecord;
+
+        // The patterns of -Include and -Exclude for names, each prepared once.
+        private readonly Dictionary<string, NamePattern> _namePatterns = new();
 #endif
 
         internal ServiceController GetOneService(string nameOfService)
@@ -536,13 +539,26 @@ namespace Microsoft.PowerShell.Commands
                     // A pattern is matched against every service, so the enumeration has to
                     // be the one of this record.
                     RenewEnumeration();
-#endif
-                    foreach (ServiceController service in AllServices)
+                    ServiceController[] allServices = AllServices;
+
+                    // The pattern is adapted to the way the manager reports names, which the
+                    // services of the enumeration all have in common. It is prepared once.
+                    NamePattern namePattern = allServices.Length > 0
+                        ? NamePattern.Create(pattern, allServices[0], null)
+                        : NamePattern.Create(pattern, null, null);
+                    foreach (ServiceController service in allServices)
                     {
-                        if (!NamePatternMatches(pattern, service.ServiceName, service))
+                        if (!namePattern.IsMatch(service.ServiceName))
                         {
                             continue;
                         }
+#else
+                    WildcardPattern wildcard = WildcardPattern.Get(pattern, WildcardOptions.IgnoreCase);
+                    foreach (ServiceController service in AllServices)
+                    {
+                        if (!wildcard.IsMatch(service.ServiceName))
+                            continue;
+#endif
 
                         found = true;
                         IncludeExcludeAdd(matchingServices, service, true);
@@ -709,11 +725,55 @@ namespace Microsoft.PowerShell.Commands
                                 : service.ServiceName;
             // Patterns for names get the same treatment as the names themselves.
             bool byDisplayName = selectionMode == SelectionMode.DisplayName;
+#if UNIX
+            // The patterns are the same for every service of the cmdlet, so each is prepared
+            // once, the first time it is matched.
             foreach (string pattern in matchList)
             {
-                if (byDisplayName
-                    ? WildcardPattern.Get(pattern, WildcardOptions.IgnoreCase).IsMatch(serviceID)
-                    : NamePatternMatches(pattern, serviceID, service))
+                if (byDisplayName)
+                {
+                    if (WildcardPattern.Get(pattern, WildcardOptions.IgnoreCase).IsMatch(serviceID))
+                    {
+                        return true;
+                    }
+
+                    continue;
+                }
+
+                if (!_namePatterns.TryGetValue(pattern, out NamePattern namePattern))
+                {
+                    namePattern = NamePattern.Create(pattern, service, () => HasServiceNamed(pattern));
+                    _namePatterns[pattern] = namePattern;
+                }
+
+                if (namePattern.IsMatch(serviceID))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+#else
+            foreach (string pattern in matchList)
+            {
+                WildcardPattern wildcard = WildcardPattern.Get(
+                    byDisplayName ? pattern : NormalizeServiceNamePattern(pattern, service),
+                    WildcardOptions.IgnoreCase);
+                if (wildcard.IsMatch(serviceID))
+                    return true;
+            }
+
+            return false;
+#endif
+        }
+
+#if UNIX
+        /// <summary>Tells whether the enumeration has a service of exactly that name.</summary>
+        private bool HasServiceNamed(string name)
+        {
+            foreach (ServiceController service in AllServices)
+            {
+                if (string.Equals(service.ServiceName, name, StringComparison.OrdinalIgnoreCase))
                 {
                     return true;
                 }
@@ -721,6 +781,7 @@ namespace Microsoft.PowerShell.Commands
 
             return false;
         }
+#endif
 
 #if UNIX
         /// <summary>
@@ -737,32 +798,65 @@ namespace Microsoft.PowerShell.Commands
         }
 #endif
 
+#if UNIX
         /// <summary>
-        /// Tells whether a pattern given for service names matches the name of a service.
+        /// A pattern given for service names, prepared once. It matches a name as the
+        /// pattern was given, and, for a manager that leaves the unit suffix off its names,
+        /// with the suffix left off the pattern.
         /// </summary>
-        /// <param name="pattern">The pattern given for a name.</param>
-        /// <param name="serviceName">The name reported for the service.</param>
-        /// <param name="service">The service the pattern is matched against.</param>
-        /// <returns>True when the pattern matches the name.</returns>
-        private static bool NamePatternMatches(string pattern, string serviceName, ServiceController service)
+        private sealed class NamePattern
         {
-            if (WildcardPattern.Get(pattern, WildcardOptions.IgnoreCase).IsMatch(serviceName))
+            private readonly WildcardPattern _asGiven;
+            private readonly WildcardPattern _withoutSuffix;
+
+            private NamePattern(WildcardPattern asGiven, WildcardPattern withoutSuffix)
             {
-                return true;
+                _asGiven = asGiven;
+                _withoutSuffix = withoutSuffix;
             }
 
-#if UNIX
-            // A pattern is tried as it was given first, because a name can itself end in the
-            // unit suffix: '-Exclude foo.service' means the service 'foo.service', the unit
-            // 'foo.service.service', and not every 'foo'. Only a pattern that doesn't match
-            // is tried with the suffix left off, for the names that don't carry it.
-            string withoutSuffix = NormalizeServiceNamePattern(pattern, service);
-            return withoutSuffix != pattern
-                && WildcardPattern.Get(withoutSuffix, WildcardOptions.IgnoreCase).IsMatch(serviceName);
-#else
-            return false;
-#endif
+            /// <summary>
+            /// Prepares a pattern for the names of the services of one enumeration.
+            /// </summary>
+            /// <param name="pattern">The pattern given for a name.</param>
+            /// <param name="service">A service of the enumeration, which tells the manager.
+            /// It can be null when there is none.</param>
+            /// <param name="hasServiceNamed">Whether there is a service of the pattern's own
+            /// name, for a pattern that is an exact name. It can be null when that isn't
+            /// known, in which case the pattern matches with the suffix left off as well.</param>
+            /// <returns>The prepared pattern.</returns>
+            internal static NamePattern Create(string pattern, ServiceController service, Func<bool> hasServiceNamed)
+            {
+                WildcardPattern asGiven = WildcardPattern.Get(pattern, WildcardOptions.IgnoreCase);
+                string withoutSuffix = service is null ? pattern : NormalizeServiceNamePattern(pattern, service);
+                if (withoutSuffix == pattern)
+                {
+                    return new NamePattern(asGiven, null);
+                }
+
+                // A pattern with wildcards matches both kinds of name. An exact name is one
+                // service's own when there is a service of that name, as it is for -Name:
+                // '-Include foo.service' means the service 'foo.service', the unit
+                // 'foo.service.service', and only the unit 'foo.service' when no service is
+                // called 'foo.service'.
+                if (!WildcardPattern.ContainsWildcardCharacters(pattern)
+                    && hasServiceNamed is not null
+                    && hasServiceNamed())
+                {
+                    return new NamePattern(asGiven, null);
+                }
+
+                return new NamePattern(asGiven, WildcardPattern.Get(withoutSuffix, WildcardOptions.IgnoreCase));
+            }
+
+            /// <summary>Tells whether the pattern matches a service name.</summary>
+            internal bool IsMatch(string serviceName)
+            {
+                return _asGiven.IsMatch(serviceName)
+                    || (_withoutSuffix is not null && _withoutSuffix.IsMatch(serviceName));
+            }
         }
+#endif
 
         /// <summary>
         /// Adapts a service name pattern to the way the platform reports service names.
