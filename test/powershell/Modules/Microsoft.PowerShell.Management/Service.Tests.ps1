@@ -356,7 +356,9 @@ fi
 if [ -n "$PS_SERVICE_SHIM_STDERR" ]; then printf '%s' "$PS_SERVICE_SHIM_STDERR" >&2; fi
 code="${PS_SERVICE_SHIM_EXITCODE:-0}"
 if [ "${fail:-0}" = "1" ]; then
+    # made to fail: with the exit code given, unless that is none or 0
     code="${PS_SERVICE_SHIM_EXITCODE:-1}"
+    [ "$code" = "0" ] && code=1
 elif [ "$enum" = "1" ] && [ -z "$PS_SERVICE_SHIM_ENUM_FAILS" ]; then
     code=0
 fi
@@ -1723,6 +1725,7 @@ exec "${@:2}"
             # does. The unit query of the systemd service still answers.
             Reset-ServiceShim -Stdout "a.service loaded active running A" -Stderr "[ + ]  cron" -FailList -FailManager "launchctl"
             $sysv = Get-Service -Name "cron"
+            $sysv.Status.ToString() | Should -Be "Running"
 
             # A sysvinit name doesn't carry the unit suffix, so '*.service' isn't a pattern
             # for it, whatever it means for a systemd service in the same pipeline.
