@@ -395,7 +395,7 @@ namespace Microsoft.PowerShell.Commands
     /// A cmdlet to search through strings and files for particular patterns.
     /// </summary>
     [Cmdlet(VerbsCommon.Select, "String", DefaultParameterSetName = ParameterSetFile, HelpUri = "https://go.microsoft.com/fwlink/?LinkID=2097119")]
-    [OutputType(typeof(bool), typeof(MatchInfo), ParameterSetName = new[] { ParameterSetFile, ParameterSetObject, ParameterSetLiteralFile })]
+    [OutputType(typeof(bool), typeof(MatchInfo), typeof(string), ParameterSetName = new[] { ParameterSetFile, ParameterSetObject, ParameterSetLiteralFile })]
     [OutputType(typeof(string), ParameterSetName = new[] { ParameterSetFileRaw, ParameterSetObjectRaw, ParameterSetLiteralFileRaw })]
     public sealed class SelectStringCommand : PSCmdlet
     {
@@ -1333,6 +1333,21 @@ namespace Microsoft.PowerShell.Commands
         public SwitchParameter AllMatches { get; set; }
 
         /// <summary>
+        /// Gets or sets a value indicating whether only the matching parts of the input are returned
+        /// as strings, one output string per match, instead of returning MatchInfo objects.
+        /// This is equivalent to accessing the Matches.Value property of the regular output
+        /// (similar to `grep -o`); combine with -AllMatches to include every match on a line
+        /// rather than only the first match per line.
+        /// Produces no output when -SimpleMatch or -NotMatch is specified,
+        /// because no matches are collected in those cases.
+        /// </summary>
+        [Parameter(ParameterSetName = ParameterSetObject)]
+        [Parameter(ParameterSetName = ParameterSetFile)]
+        [Parameter(ParameterSetName = ParameterSetLiteralFile)]
+        [Alias("m")]
+        public SwitchParameter Matches { get; set; }
+
+        /// <summary>
         /// Gets or sets the text encoding to process each file as.
         /// </summary>
         [Parameter]
@@ -1678,7 +1693,29 @@ namespace Microsoft.PowerShell.Commands
                 return false;
             }
 
-            if (Raw)
+            if (Matches)
+            {
+                // Emit only the matching parts of the input as strings,
+                // equivalent to accessing Matches.Value on the regular
+                // output, instead of emitting MatchInfo objects.
+                foreach (MatchInfo match in contextTracker.EmitQueue)
+                {
+                    Match[] regexMatches = match.Matches;
+                    if (regexMatches is null)
+                    {
+                        continue;
+                    }
+
+                    foreach (Match regexMatch in regexMatches)
+                    {
+                        if (regexMatch is not null)
+                        {
+                            WriteObject(regexMatch.Value);
+                        }
+                    }
+                }
+            }
+            else if (Raw)
             {
                 foreach (MatchInfo match in contextTracker.EmitQueue)
                 {
