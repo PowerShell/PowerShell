@@ -11,6 +11,7 @@ Describe 'switch -regex' -Tags 'CI' {
                     $matches['date'] | Should -BeExactly '2026-09-04'
                     $matches['msg']  | Should -BeExactly 'boom'
                 }
+                default { throw 'Expected the clause to match' }
             }
         }
 
@@ -22,6 +23,7 @@ Describe 'switch -regex' -Tags 'CI' {
                     $matches[2] | Should -BeExactly 'ERROR'
                     $matches[3] | Should -BeExactly 'boom'
                 }
+                default { throw 'Expected the clause to match' }
             }
         }
 
@@ -33,6 +35,7 @@ Describe 'switch -regex' -Tags 'CI' {
                     ($matches.Keys | Sort-Object { "$_" }) -join ',' |
                         Should -BeExactly '0,1,letters'
                 }
+                default { throw 'Expected the clause to match' }
             }
         }
 
