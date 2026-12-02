@@ -380,8 +380,13 @@ namespace Microsoft.PowerShell.Commands
         // Whether the enumeration was taken for a record before the one being processed.
         private bool _enumerationFromEarlierRecord;
 
-        // The patterns of -Include and -Exclude for names, each prepared once.
-        private readonly Dictionary<string, NamePattern> _namePatterns = new();
+        // The patterns with wildcards of -Include and -Exclude for names, each prepared
+        // once per kind of service manager.
+        private readonly Dictionary<(string Pattern, bool UsesUnitSuffix), NamePattern> _namePatterns = new();
+
+        // The literals of -Include and -Exclude, each resolved once per kind of service
+        // manager to the name of the service it means, or to nothing.
+        private readonly Dictionary<(string Name, bool UsesUnitSuffix), string> _literalNames = new();
 #endif
 
         internal ServiceController GetOneService(string nameOfService)
@@ -544,8 +549,8 @@ namespace Microsoft.PowerShell.Commands
                     // The pattern is adapted to the way the manager reports names, which the
                     // services of the enumeration all have in common. It is prepared once.
                     NamePattern namePattern = allServices.Length > 0
-                        ? NamePattern.Create(pattern, allServices[0], null)
-                        : NamePattern.Create(pattern, null, null);
+                        ? NamePattern.Create(pattern, allServices[0])
+                        : NamePattern.Create(pattern, null);
                     foreach (ServiceController service in allServices)
                     {
                         if (!namePattern.IsMatch(service.ServiceName))
@@ -726,8 +731,9 @@ namespace Microsoft.PowerShell.Commands
             // Patterns for names get the same treatment as the names themselves.
             bool byDisplayName = selectionMode == SelectionMode.DisplayName;
 #if UNIX
-            // The patterns are the same for every service of the cmdlet, so each is prepared
-            // once, the first time it is matched.
+            // The patterns of the cmdlet are matched against every service, so each is
+            // prepared once, for each kind of service manager: a pattern means something
+            // else for one that leaves the unit suffix off its names.
             foreach (string pattern in matchList)
             {
                 if (byDisplayName)
@@ -740,10 +746,20 @@ namespace Microsoft.PowerShell.Commands
                     continue;
                 }
 
-                if (!_namePatterns.TryGetValue(pattern, out NamePattern namePattern))
+                if (!WildcardPattern.ContainsWildcardCharacters(pattern))
                 {
-                    namePattern = NamePattern.Create(pattern, service, () => HasServiceNamed(pattern));
-                    _namePatterns[pattern] = namePattern;
+                    if (LiteralNames(pattern, service))
+                    {
+                        return true;
+                    }
+
+                    continue;
+                }
+
+                if (!_namePatterns.TryGetValue((pattern, UsesUnitSuffix(service)), out NamePattern namePattern))
+                {
+                    namePattern = NamePattern.Create(pattern, service);
+                    _namePatterns[(pattern, UsesUnitSuffix(service))] = namePattern;
                 }
 
                 if (namePattern.IsMatch(serviceID))
@@ -768,18 +784,39 @@ namespace Microsoft.PowerShell.Commands
         }
 
 #if UNIX
-        /// <summary>Tells whether the enumeration has a service of exactly that name.</summary>
-        private bool HasServiceNamed(string name)
+        /// <summary>Tells whether the manager that reported a service leaves the unit suffix off its names.</summary>
+        private static bool UsesUnitSuffix(ServiceController service)
         {
-            foreach (ServiceController service in AllServices)
+            return ((UnixServiceController)service).ManagerKind == ServiceManagerKind.Systemd;
+        }
+
+        /// <summary>
+        /// Tells whether a literal of <c>-Include</c> or <c>-Exclude</c> names a service. A
+        /// literal names services the way <c>-Name</c> does: by the name of the service, by
+        /// that of its unit, through an alias, and only then by a differently cased name. So
+        /// '-Exclude sshd' excludes 'ssh' when 'sshd.service' is an alias of it.
+        /// </summary>
+        private bool LiteralNames(string name, ServiceController service)
+        {
+            ServiceController[] catalog = AllServices;
+            if (catalog.Length == 0 || UsesUnitSuffix(catalog[0]) != UsesUnitSuffix(service))
             {
-                if (string.Equals(service.ServiceName, name, StringComparison.OrdinalIgnoreCase))
-                {
-                    return true;
-                }
+                // There's no enumeration of the service's manager to resolve the name
+                // against: it's matched as it is.
+                return NamePattern.Create(name, service).IsMatch(service.ServiceName);
             }
 
-            return false;
+            if (!_literalNames.TryGetValue((name, UsesUnitSuffix(service)), out string named))
+            {
+                // Resolved the way -Name resolves it, which asks the manager about a unit
+                // that isn't listed, as an alias isn't. Nothing is named when there's no
+                // such service, and nothing is asked twice.
+                UnixServiceController resolved = UnixServiceController.FindService(name, catalog, ServiceInvocationToken);
+                named = resolved is null ? string.Empty : resolved.Name;
+                _literalNames[(name, UsesUnitSuffix(service))] = named;
+            }
+
+            return named.Length > 0 && string.Equals(service.ServiceName, named, StringComparison.Ordinal);
         }
 #endif
 
@@ -821,32 +858,14 @@ namespace Microsoft.PowerShell.Commands
             /// <param name="pattern">The pattern given for a name.</param>
             /// <param name="service">A service of the enumeration, which tells the manager.
             /// It can be null when there is none.</param>
-            /// <param name="hasServiceNamed">Whether there is a service of the pattern's own
-            /// name, for a pattern that is an exact name. It can be null when that isn't
-            /// known, in which case the pattern matches with the suffix left off as well.</param>
             /// <returns>The prepared pattern.</returns>
-            internal static NamePattern Create(string pattern, ServiceController service, Func<bool> hasServiceNamed)
+            internal static NamePattern Create(string pattern, ServiceController service)
             {
                 WildcardPattern asGiven = WildcardPattern.Get(pattern, WildcardOptions.IgnoreCase);
                 string withoutSuffix = service is null ? pattern : NormalizeServiceNamePattern(pattern, service);
-                if (withoutSuffix == pattern)
-                {
-                    return new NamePattern(asGiven, null);
-                }
-
-                // A pattern with wildcards matches both kinds of name. An exact name is one
-                // service's own when there is a service of that name, as it is for -Name:
-                // '-Include foo.service' means the service 'foo.service', the unit
-                // 'foo.service.service', and only the unit 'foo.service' when no service is
-                // called 'foo.service'.
-                if (!WildcardPattern.ContainsWildcardCharacters(pattern)
-                    && hasServiceNamed is not null
-                    && hasServiceNamed())
-                {
-                    return new NamePattern(asGiven, null);
-                }
-
-                return new NamePattern(asGiven, WildcardPattern.Get(withoutSuffix, WildcardOptions.IgnoreCase));
+                return withoutSuffix == pattern
+                    ? new NamePattern(asGiven, null)
+                    : new NamePattern(asGiven, WildcardPattern.Get(withoutSuffix, WildcardOptions.IgnoreCase));
             }
 
             /// <summary>Tells whether the pattern matches a service name.</summary>
@@ -1932,6 +1951,12 @@ namespace Microsoft.PowerShell.Commands
                         ErrorCategory.PermissionDenied,
                         serviceController));
                     continue;
+                }
+                catch (InvalidOperationException e) when (!e.Data.Contains("NoServiceManagerFound"))
+                {
+                    // The service is gone, for a saved object. That's this service's
+                    // failure; the services after it are still restarted.
+                    exception = e;
                 }
                 catch (Win32Exception e)
                 {

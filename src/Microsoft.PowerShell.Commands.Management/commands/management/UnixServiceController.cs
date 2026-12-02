@@ -575,6 +575,11 @@ namespace Microsoft.PowerShell.Commands
         /// <summary>Stops the service.</summary>
         public void Stop()
         {
+            // Reading the status throws for a service that doesn't exist. That comes first,
+            // also for a service of unknown status: stopping one that is gone isn't to ask
+            // the manager, let alone for elevation.
+            _ = Status;
+
             // Stopping a service that is known to be inactive is a no-op, like the Windows
             // cmdlets, which ignore ERROR_SERVICE_NOT_ACTIVE. This also avoids launchd's
             // 'kill' failing with 'No such process' for a loaded job with no running process.
@@ -1140,7 +1145,7 @@ namespace Microsoft.PowerShell.Commands
             (string stdout, string stderr, int exitCode) = Execute(CreateStartInfo(commandPath, arguments));
             if (exitCode != 0)
             {
-                throw new Win32Exception(exitCode, stderr.Length > 0 ? stderr.TrimEnd() : FormatMessage(ServiceResources.ExitCodeWithoutStderr, exitCode));
+                ThrowManagerFailure(exitCode, stderr, stdout);
             }
 
             return mergeErrorStream ? stdout + stderr : stdout;
@@ -1222,7 +1227,7 @@ namespace Microsoft.PowerShell.Commands
             UnixServiceController? service = UnixServiceParser.CreateFromSystemdUnitProperties(stdout);
             if (service is null && !stdout.Contains("LoadState=", StringComparison.Ordinal))
             {
-                ThrowManagerFailure(exitCode, FailureDetail(stderr, stdout));
+                ThrowManagerFailure(exitCode, stderr, stdout);
             }
 
             // A unit that isn't listed, like an instance of a template, is known through
@@ -1241,15 +1246,23 @@ namespace Microsoft.PowerShell.Commands
 
         private string QueryLaunchDomain()
         {
-            // 'launchctl managername' reports the bootstrap domain of the caller, which the
-            // jobs of 'launchctl list' belong to. It can't be derived from the UID alone: a
-            // GUI session ('Aqua') runs in 'gui/<uid>', an SSH or background session
-            // ('StandardIO', 'Background') in the per-user domain 'user/<uid>'.
+            // 'launchctl list' is a legacy subcommand, and those pick their domain by
+            // whether they run as root: as root they list the system domain, whatever
+            // session root's shell was started in. 'sudo pwsh' from a desktop session
+            // inherits that session, which 'managername' would report, so it isn't asked.
+            if (UnixServiceNativeMethods.GetEffectiveUserId() == 0)
+            {
+                return SystemLaunchDomain;
+            }
+
+            // For anyone else, 'launchctl managername' reports the bootstrap domain of the
+            // caller, which the jobs of 'launchctl list' belong to. It can't be derived
+            // from the UID alone: a GUI session ('Aqua') runs in 'gui/<uid>', an SSH or
+            // background session ('StandardIO', 'Background') in the per-user domain
+            // 'user/<uid>'.
             // The query runs through this controller so that a pipeline stop can cancel it.
             string uid = UnixServiceNativeMethods.GetUserId().ToString(CultureInfo.InvariantCulture);
-            string fallback = UnixServiceNativeMethods.GetEffectiveUserId() == 0
-                ? SystemLaunchDomain
-                : $"gui/{uid}";
+            string fallback = $"gui/{uid}";
             string managerName;
             try
             {
@@ -1366,7 +1379,7 @@ namespace Microsoft.PowerShell.Commands
                 // and failed has already done what it does, and must not do it twice.
                 if (isRoot || !canElevate || !IsDeniedToUser(stderr))
                 {
-                    ThrowManagerFailure(exitCode, FailureDetail(stderr, stdout));
+                    ThrowManagerFailure(exitCode, stderr, stdout);
                 }
             }
 
@@ -1395,15 +1408,28 @@ namespace Microsoft.PowerShell.Commands
                     throw NewSudoRequiredException();
                 }
 
-                ThrowManagerFailure(elevatedExitCode, FailureDetail(elevatedStderr, elevatedStdout));
+                ThrowManagerFailure(elevatedExitCode, elevatedStderr, elevatedStdout);
             }
         }
 
         // What a failed command reported. Init scripts often write what went wrong to
-        // standard output only.
+        // standard output only, and a warning of sudo can share standard error with the
+        // real failure: what both streams have is kept when both have something.
         private static string FailureDetail(string stderr, string stdout)
         {
-            return stderr.Trim().Length > 0 ? stderr : stdout;
+            string errors = stderr.Trim();
+            string output = stdout.Trim();
+            if (errors.Length == 0)
+            {
+                return stdout;
+            }
+
+            if (output.Length == 0)
+            {
+                return stderr;
+            }
+
+            return errors + Environment.NewLine + output;
         }
 
         private static void UseEnglishLocale(ProcessStartInfo startInfo)
@@ -1454,9 +1480,9 @@ namespace Microsoft.PowerShell.Commands
             return false;
         }
 
-        private static void ThrowManagerFailure(int exitCode, string stderr)
+        private static void ThrowManagerFailure(int exitCode, string stderr, string stdout)
         {
-            string detail = stderr.TrimEnd();
+            string detail = FailureDetail(stderr, stdout).TrimEnd();
             throw new Win32Exception(
                 exitCode,
                 detail.Length > 0 ? detail : FormatMessage(ServiceResources.ExitCodeWithoutStderr, exitCode));
@@ -1688,7 +1714,10 @@ namespace Microsoft.PowerShell.Commands
             SubState = source.SubState;
             UnitFileState = source.UnitFileState;
             ManagerKind = source.ManagerKind;
-            _catalog = source._catalog;
+            // The catalog the service came from is kept when the manager's answer doesn't
+            // come from one, as the answer of a unit query doesn't. It's what dependencies
+            // are resolved against: without it, every refreshed record would enumerate.
+            _catalog = source._catalog ?? _catalog;
             _exists = source._exists;
         }
 
@@ -1710,14 +1739,13 @@ namespace Microsoft.PowerShell.Commands
 
             // A stop that the manager has reported as finished isn't pending any longer. Nor
             // is one the manager reports another process for: launchd starts a job with
-            // KeepAlive again as soon as it goes, so the stop didn't hold.
+            // KeepAlive again as soon as it goes, so the stop didn't hold. The process the
+            // stop was asked of stays known for as long as the stop is pending, so that a
+            // relaunch is told apart whenever it happens.
             _stopPending = stopPending
                 && match._status != ServiceControllerStatus.Stopped
                 && (stoppedProcessId is null || match.ProcessId is null || match.ProcessId == stoppedProcessId);
-            if (!_stopPending)
-            {
-                _stopPendingProcessId = null;
-            }
+            _stopPendingProcessId = _stopPending ? stoppedProcessId : null;
         }
 
         private void AttachDisplaySettings()

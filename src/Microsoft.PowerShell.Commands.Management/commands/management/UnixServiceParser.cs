@@ -251,7 +251,9 @@ namespace Microsoft.PowerShell.Commands
         {
             return activeState switch
             {
-                "active" or "reloading" => ServiceControllerStatus.Running,
+                // 'reloading' and 'refreshing' are active states: the service is up and
+                // doing something to itself.
+                "active" or "reloading" or "refreshing" => ServiceControllerStatus.Running,
                 "activating" => ServiceControllerStatus.StartPending,
                 "deactivating" => ServiceControllerStatus.StopPending,
                 _ => ServiceControllerStatus.Stopped, // inactive, failed, unknown
@@ -416,7 +418,11 @@ namespace Microsoft.PowerShell.Commands
                 Status = MapSystemdStatus(activeState ?? string.Empty),
                 SubState = subState,
                 UnitFileState = string.IsNullOrEmpty(unitFileState) ? null : unitFileState,
-                StartType = MapSystemdUnitFileState(unitFileState ?? string.Empty),
+
+                // The unit file state is where the start type comes from. A unit without
+                // one, like a transient unit or an instance of a template, doesn't have it
+                // reported.
+                StartType = string.IsNullOrEmpty(unitFileState) ? null : MapSystemdUnitFileState(unitFileState),
                 ManagerKind = ServiceManagerKind.Systemd,
             };
         }
