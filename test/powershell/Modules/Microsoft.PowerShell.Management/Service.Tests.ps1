@@ -184,14 +184,16 @@ emit_list() {
         case "$state" in
             running) printf '123\t0\t%s\n' "$label" ;;
             stopped)
-                if [ -f "$PS_SERVICE_SHIM_LOG.linger" ]; then
+                # The count of listings the job lingers through is in a file, which is only
+                # emptied when they're over: bash has no built-in to remove one.
+                if [ -s "$PS_SERVICE_SHIM_LOG.linger" ]; then
                     # the job was asked to terminate, but keeps its process for a few more listings
                     read -r left < "$PS_SERVICE_SHIM_LOG.linger"
                     if [ "${left:-0}" -gt 0 ]; then
                         printf '%s' "$((left - 1))" > "$PS_SERVICE_SHIM_LOG.linger"
                         printf '123\t0\t%s\n' "$label"
                     else
-                        rm -f "$PS_SERVICE_SHIM_LOG.linger"
+                        : > "$PS_SERVICE_SHIM_LOG.linger"
                         emit_without_process "$label"
                     fi
                 else
@@ -215,10 +217,16 @@ unit_state() {
     done < "$PS_SERVICE_SHIM_LOG"
     printf '%s' "$state"
 }
+# How many listings were made. Only built-ins are used: the tests restrict PATH.
+listing_count() {
+    local lines=()
+    [ -f "$PS_SERVICE_SHIM_LOG.lists" ] && mapfile -t lines < "$PS_SERVICE_SHIM_LOG.lists"
+    echo "${#lines[@]}"
+}
 # The table of units: the one given, or, when a second one is given for later, that one
 # from the given listing on. So a unit can come into being while a pipeline runs.
 unit_table() {
-    if [ -n "$PS_SERVICE_SHIM_LATER_STDOUT" ] && [ -f "$PS_SERVICE_SHIM_LOG.lists" ] && [ "$(wc -l < "$PS_SERVICE_SHIM_LOG.lists")" -ge "$1" ]; then
+    if [ -n "$PS_SERVICE_SHIM_LATER_STDOUT" ] && [ "$(listing_count)" -ge "$1" ]; then
         printf '%s' "$PS_SERVICE_SHIM_LATER_STDOUT"
     else
         printf '%s' "$PS_SERVICE_SHIM_STDOUT"
@@ -848,7 +856,7 @@ exec "${@:2}"
             $saved = Get-Service -Name "a", "b"
 
             # 'a' is gone, and the listings fail from here on, while unit queries still answer.
-            Reset-ServiceShim -Stdout "b.service loaded active running B" -FailList -ExitCode 1
+            Reset-ServiceShim -Stdout "b.service loaded active running B" -FailList
             $output = @($saved | Stop-Service -PassThru -ErrorVariable stopErrors -ErrorAction SilentlyContinue)
 
             # The query said that 'a' is gone. That's one service's failure: the service after it is still stopped.
