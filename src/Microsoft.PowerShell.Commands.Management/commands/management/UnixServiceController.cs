@@ -471,7 +471,9 @@ namespace Microsoft.PowerShell.Commands
                 UnixServiceController[] listed = catalog();
                 if (MatchExact(listed, name) is not null)
                 {
-                    // A service of exactly that name is the one the literal names.
+                    // A service of exactly that name is the one the literal names, as it is
+                    // for -Name, which takes a name the enumeration lists from the one it
+                    // has as well.
                     return false;
                 }
 

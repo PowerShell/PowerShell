@@ -830,8 +830,9 @@ namespace Microsoft.PowerShell.Commands
             UnixServiceController[] Listing()
             {
                 // systemd is asked about a unit by its name, so its listing is only a
-                // shortcut. A manager without such a query settles a literal by its listing
-                // alone, which then has to be the one of this record.
+                // shortcut: a name it lists is taken as -Name takes it, from the enumeration
+                // the cmdlet has. A manager without such a query settles a literal by its
+                // listing alone, which then has to be the one of this record.
                 if (unixService.ManagerKind != ServiceManagerKind.Systemd)
                 {
                     RenewEnumeration();
