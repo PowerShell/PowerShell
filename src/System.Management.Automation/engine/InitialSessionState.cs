@@ -5126,8 +5126,11 @@ end {
 
             // See if this assembly has already been scanned...
 
+            // The marker is written after both caches, so a hit means both are complete.
+            bool analyzed = s_analyzedAssemblyCache.Value.ContainsKey(assembly);
+
             Dictionary<string, Tuple<SessionStateCmdletEntry, List<SessionStateAliasEntry>>> cachedCmdlets;
-            if (s_cmdletCache.Value.TryGetValue(assembly, out cachedCmdlets))
+            if (analyzed && s_cmdletCache.Value.TryGetValue(assembly, out cachedCmdlets))
             {
                 cmdlets = new Dictionary<string, SessionStateCmdletEntry>(cachedCmdlets.Count, StringComparer.OrdinalIgnoreCase);
                 aliases = new Dictionary<string, List<SessionStateAliasEntry>>(cachedCmdlets.Count, StringComparer.OrdinalIgnoreCase);
@@ -5174,7 +5177,7 @@ end {
             }
 
             Dictionary<string, SessionStateProviderEntry> cachedProviders;
-            if (s_providerCache.Value.TryGetValue(assembly, out cachedProviders))
+            if (analyzed && s_providerCache.Value.TryGetValue(assembly, out cachedProviders))
             {
                 providers = new Dictionary<string, SessionStateProviderEntry>(s_providerCache.Value.Count, StringComparer.OrdinalIgnoreCase);
                 foreach (var pair in cachedProviders)
@@ -5197,7 +5200,7 @@ end {
             }
 
             string assemblyPath = assembly.Location;
-            if (cmdlets != null || providers != null)
+            if (analyzed)
             {
                 if (!s_assembliesWithModuleInitializerCache.Value.ContainsKey(assembly))
                 {
@@ -5314,6 +5317,8 @@ end {
 
                 s_providerCache.Value[assembly] = clone;
             }
+
+            s_analyzedAssemblyCache.Value[assembly] = true;
         }
 
         private static void AnalyzeModuleAssemblyWithReflection(
@@ -5590,6 +5595,8 @@ end {
             new Lazy<ConcurrentDictionary<Assembly, Dictionary<string, SessionStateProviderEntry>>>();
 
         // Using a ConcurrentDictionary for this so that we can avoid having a private lock variable. We use only the keys for checking.
+        private static readonly Lazy<ConcurrentDictionary<Assembly, bool>> s_analyzedAssemblyCache = new Lazy<ConcurrentDictionary<Assembly, bool>>();
+
         private static readonly Lazy<ConcurrentDictionary<Assembly, bool>> s_assembliesWithModuleInitializerCache = new Lazy<ConcurrentDictionary<Assembly, bool>>();
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
