@@ -59,12 +59,25 @@ namespace Microsoft.PowerShell.Commands.Internal
             return stdout;
         }
 
-        public static string GetText()
+        public static string GetText() => GetText(out _);
+
+        /// <summary>
+        /// Gets the text from the clipboard.
+        /// </summary>
+        /// <param name="systemClipboardUnavailable">
+        /// True when the operating system or desktop environment clipboard cannot be accessed,
+        /// in which case PowerShell's internal clipboard is used instead.
+        /// </param>
+        /// <returns>The clipboard text.</returns>
+        public static string GetText(out bool systemClipboardUnavailable)
         {
             if (_clipboardSupported == false)
             {
+                systemClipboardUnavailable = true;
                 return _internalClipboard ?? string.Empty;
             }
+
+            systemClipboardUnavailable = false;
 
             string tool = string.Empty;
             string args = string.Empty;
@@ -86,10 +99,13 @@ namespace Microsoft.PowerShell.Commands.Internal
             else
             {
                 _clipboardSupported = false;
+                systemClipboardUnavailable = true;
                 return string.Empty;
             }
 
-            return StartProcess(tool, args);
+            string text = StartProcess(tool, args);
+            systemClipboardUnavailable = _clipboardSupported == false;
+            return text;
         }
 
         public static void SetText(string text)
