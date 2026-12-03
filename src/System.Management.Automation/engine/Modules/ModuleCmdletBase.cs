@@ -3214,10 +3214,14 @@ namespace Microsoft.PowerShell.Commands
                 // info object, in which case we won't overwrite it.
                 newManifestInfo.PrivateData ??= manifestInfo.PrivateData;
 
-                // Assign the PowerShellGet related properties from the module manifest
+                // Assign the PowerShellGet related properties from the module manifest.
+                // Setting PrivateData above may have already added these tags, so skip the ones already there.
                 foreach (var tag in manifestInfo.Tags)
                 {
-                    newManifestInfo.AddToTags(tag);
+                    if (!newManifestInfo.Tags.Contains(tag))
+                    {
+                        newManifestInfo.AddToTags(tag);
+                    }
                 }
 
                 newManifestInfo.ReleaseNotes = manifestInfo.ReleaseNotes;

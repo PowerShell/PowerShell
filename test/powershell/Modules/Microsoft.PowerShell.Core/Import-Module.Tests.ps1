@@ -407,3 +407,22 @@ Describe "Module with FileList" -Tag "CI" {
         $asmPath | Should -Not -BeIn $asms
     }
 }
+
+Describe "Import-Module with a manifest that has tags" -Tags "CI" {
+    BeforeAll {
+        $moduleDir = Join-Path $TestDrive "TagsModule"
+        New-Item -ItemType Directory -Path $moduleDir > $null
+        New-Item -ItemType File -Path (Join-Path $moduleDir "TagsModule.psm1") > $null
+        New-ModuleManifest -Path (Join-Path $moduleDir "TagsModule.psd1") -RootModule "TagsModule.psm1" -Tags "one", "two"
+    }
+
+    AfterAll {
+        Remove-Module TagsModule -ErrorAction SilentlyContinue
+    }
+
+    It "Lists each tag only once" {
+        # https://github.com/PowerShell/PowerShell/issues/17759
+        $module = Import-Module (Join-Path $moduleDir "TagsModule.psd1") -PassThru -Force
+        $module.Tags | Should -Be @("one", "two")
+    }
+}
