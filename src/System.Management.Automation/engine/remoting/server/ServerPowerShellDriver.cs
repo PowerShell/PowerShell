@@ -318,6 +318,32 @@ namespace System.Management.Automation
         }
 
         /// <summary>
+        /// Drives the command straight to a terminal Failed state without running it, so the
+        /// client observes <paramref name="exception"/> as an ordinary terminating error rather
+        /// than the transport failure an exception thrown from the message handler produces.
+        ///
+        /// Publishes only Failed (no Running first), so a concurrent stop never sees a Running
+        /// instance that has no pipeline worker. Published from the thread pool because, on WSMan,
+        /// sending to the client blocks until the client's first Receive, which cannot arrive until
+        /// this message handler returns and the command context is reported.
+        /// </summary>
+        /// <param name="exception">Terminating error to report to the client.</param>
+        internal void RunTerminatingErrorCommand(Exception exception)
+        {
+            if (LocalPowerShell != null)
+            {
+                System.Threading.ThreadPool.QueueUserWorkItem(
+                    (state) =>
+                        {
+                            // Never invoked, so there is no pipeline worker; CoreStop is worker-free in Failed.
+                            LocalPowerShell.SetStateChanged(
+                                new PSInvocationStateInfo(
+                                    PSInvocationState.Failed, exception));
+                        });
+            }
+        }
+
+        /// <summary>
         /// Invokes the Main PowerShell object synchronously.
         /// </summary>
         internal void InvokeMain()
