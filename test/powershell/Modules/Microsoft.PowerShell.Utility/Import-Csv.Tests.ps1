@@ -182,3 +182,15 @@ Describe "Import-Csv with different newlines" -Tags "CI" {
         $returnObject[1].h3 | Should -Be 23
     }
 }
+
+Describe "Import-Csv -AsHashtable" -Tags "CI" {
+    It "Outputs one ordered hashtable per row" {
+        $path = Join-Path $TestDrive -ChildPath "AsHashtable.csv"
+        Set-Content -Path $path -Value "a,b`n1,2`n3,4"
+        $result = Import-Csv -Path $path -AsHashtable
+        $result.Count | Should -Be 2
+        $result[0] | Should -BeOfType System.Collections.Specialized.OrderedDictionary
+        $result[0].Keys | Should -Be @('a', 'b')
+        $result[1]['b'] | Should -BeExactly '4'
+    }
+}

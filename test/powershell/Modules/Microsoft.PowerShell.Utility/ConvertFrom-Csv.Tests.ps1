@@ -65,7 +65,28 @@ a,b,c
         $actualData.PSObject.TypeNames.Count | Should -Be 2
         $actualData.PSObject.TypeNames[0] | Should -BeExactly "My.Custom.Object"
         $actualData.PSObject.TypeNames[1] | Should -BeExactly "CSV:My.Custom.Object"
+
     }
+    Context "AsHashtable" {
+        It "Outputs ordered hashtables that keep the column order" {
+            $result = $testColumns | ConvertFrom-Csv -AsHashtable
+            $result | Should -BeOfType System.Collections.Specialized.OrderedDictionary
+            $result.Keys | Should -Be @('a', 'b', 'c')
+            $result['b'] | Should -BeExactly '2'
+        }
+
+        It "Looks up keys case-insensitively" {
+            $result = $testColumns | ConvertFrom-Csv -AsHashtable
+            $result['A'] | Should -BeExactly '1'
+        }
+
+        It "Outputs custom objects for -AsHashtable:`$false" {
+            $result = $testColumns | ConvertFrom-Csv -AsHashtable:$false
+            $result | Should -BeOfType PSCustomObject
+        }
+
+    }
+
 }
 
 Describe "ConvertFrom-Csv DRT Unit Tests" -Tags "CI" {
@@ -80,3 +101,4 @@ Describe "ConvertFrom-Csv DRT Unit Tests" -Tags "CI" {
         $result[1].Header2 | Should -BeExactly "2"
     }
 }
+
