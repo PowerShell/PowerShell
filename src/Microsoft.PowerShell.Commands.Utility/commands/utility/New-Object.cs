@@ -225,6 +225,11 @@ namespace Microsoft.PowerShell.Commands
                                     targetObject: null));
                         }
                         break;
+
+                    case PSLanguageMode.FullLanguage:
+                    default:
+                        // No restrictions on which types can be created.
+                        break;
                 }
 
                 // WinRT does not support creating instances of attribute & delegate WinRT types.
