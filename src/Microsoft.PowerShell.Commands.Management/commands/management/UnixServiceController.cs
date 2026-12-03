@@ -122,6 +122,14 @@ namespace Microsoft.PowerShell.Commands
         // isn't, whatever changed the service since, also outside of PowerShell.
         private bool _askedForRecord;
 
+        // Whether Stop() is to ask the manager for the stop without waiting for it, as the
+        // cmdlets want for -NoWait where the manager can queue the stop.
+        internal bool StopWithoutWaiting { get; set; }
+
+        // Whether the last stop was only queued with the manager, so that what it says of
+        // the service isn't the state yet.
+        internal bool StopWasQueued { get; private set; }
+
         // Whether the service vanished from the manager while this controller was waiting
         // for its stop to complete. The stop is over then, and the status is reported as
         // stopped for as long as the wait goes on, while the service stays gone.
@@ -751,8 +759,11 @@ namespace Microsoft.PowerShell.Commands
         /// <summary>Starts the service.</summary>
         public void Start()
         {
-            // Reading the status throws for a service that doesn't exist, as Start does on
-            // Windows.
+            // The manager is asked for the state first: the service may be gone since, as one
+            // is whose unit became an alias of another. Reading the status throws for a
+            // service that doesn't exist, as Start does on Windows.
+            StopWasQueued = false;
+            AskStateBeforeActing();
             _ = Status;
             RunManagerOperation("start");
             _stopPending = false;
@@ -769,22 +780,11 @@ namespace Microsoft.PowerShell.Commands
         /// <summary>Stops the service.</summary>
         public void Stop()
         {
-            // Reading the status throws for a service that doesn't exist. That comes first,
-            // also for a service of unknown status: stopping one that is gone isn't to ask
-            // the manager, let alone for elevation.
+            // The manager is asked for the state first: reading the status then throws for a
+            // service that is gone. That comes first, also for a service of unknown status:
+            // stopping one that is gone isn't to ask the manager, let alone for elevation.
+            AskStateBeforeActing();
             _ = Status;
-
-            // The state may be old by now: another service's stop may have taken this one
-            // with it, as a dependency goes down with what it depends on, or it was started
-            // or stopped outside of PowerShell. So the manager is asked before it's decided
-            // whether to stop, unless it was asked for this very record and nothing was
-            // changed through a controller since: that state is as good as one asked for now.
-            if (!_askedForRecord || _stateAskedAt != Volatile.Read(ref s_mutations))
-            {
-                RefreshCore();
-            }
-
-            _askedForRecord = false;
 
             // A sysvinit service that an enumeration shows as stopped may be one whose
             // status action is silent or doesn't say: the enumeration can't tell those from
@@ -815,6 +815,21 @@ namespace Microsoft.PowerShell.Commands
                 }
             }
 
+            if (StopWithoutWaiting)
+            {
+                StopWithoutWaiting = false;
+                if (ManagerKind == ServiceManagerKind.Systemd)
+                {
+                    // The stop was only queued, by 'systemctl stop --no-block'. It's pending
+                    // until the manager says otherwise, and nothing else is assumed of it.
+                    Status = ServiceControllerStatus.StopPending;
+                    StatusKnown = true;
+                    _statusAssumed = true;
+                    StopWasQueued = true;
+                    return;
+                }
+            }
+
             _stopPending = false;
             _stopPendingProcessId = null;
             Status = ServiceControllerStatus.Stopped;
@@ -828,6 +843,8 @@ namespace Microsoft.PowerShell.Commands
         /// </summary>
         public void Restart()
         {
+            StopWasQueued = false;
+            AskStateBeforeActing();
             _ = Status;
             RunManagerOperation("restart");
             _stopPending = false;
@@ -835,6 +852,24 @@ namespace Microsoft.PowerShell.Commands
             Status = ServiceControllerStatus.Running;
             StatusKnown = true;
             _statusAssumed = true;
+        }
+
+        // Asks the manager for the state of the service before the controller acts on it,
+        // unless it was asked for this controller for a pipeline record of an invocation
+        // that's still going on, and nothing was changed through a controller since: that
+        // state is as good as one asked for now. One asked for at another time isn't: the
+        // service may have been started or stopped outside of PowerShell, or its unit may
+        // have become an alias of another, which is to say that it's gone.
+        private void AskStateBeforeActing()
+        {
+            bool askedForLiveRecord = _askedForRecord
+                && OwnerToken is Guid invocation
+                && s_liveInvocations.ContainsKey(invocation);
+            _askedForRecord = false;
+            if (!askedForLiveRecord || _stateAskedAt != Volatile.Read(ref s_mutations))
+            {
+                RefreshCore();
+            }
         }
 
         /// <summary>Pausing a service is not supported on Unix.</summary>
@@ -945,6 +980,7 @@ namespace Microsoft.PowerShell.Commands
         {
             _dependentServices = null;
             _servicesDependedOn = null;
+            StopWasQueued = false;
 
             // The state isn't known until the manager has answered again. From here on the
             // controller is unresolved, so that a query that fails half-way leaves it that
@@ -1425,6 +1461,7 @@ namespace Microsoft.PowerShell.Commands
             Task? stdoutTask = null;
             Task? stderrTask = null;
             using CancellationTokenSource drain = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
+            using CancellationTokenSource exitWait = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
             using Process process = new() { StartInfo = startInfo };
             s_activeProcesses[executionKey] = process;
             bool cutOff = false;
@@ -1435,6 +1472,8 @@ namespace Microsoft.PowerShell.Commands
 
                 // The timer starts with the process, so that it can't pass before there is
                 // one to kill. What's left of the time is its due time, and no less than none.
+                // The wait for the process to end doesn't depend on the kill succeeding: a
+                // process that can't be killed isn't waited for past the deadline either.
                 if (deadline is DateTime limit)
                 {
                     TimeSpan remaining = limit - DateTime.UtcNow;
@@ -1442,6 +1481,7 @@ namespace Microsoft.PowerShell.Commands
                         _ =>
                         {
                             Volatile.Write(ref cutOff, true);
+                            exitWait.Cancel();
                             TryKillProcess(process);
                         },
                         null,
@@ -1459,7 +1499,7 @@ namespace Microsoft.PowerShell.Commands
                 // on a full pipe.
                 stdoutTask = ReadIntoAsync(process.StandardOutput, stdout, drain.Token);
                 stderrTask = ReadIntoAsync(process.StandardError, stderr, drain.Token);
-                process.WaitForExitAsync(cts.Token).GetAwaiter().GetResult();
+                process.WaitForExitAsync(exitWait.Token).GetAwaiter().GetResult();
                 if (Volatile.Read(ref cutOff))
                 {
                     drain.Cancel();
@@ -1513,6 +1553,13 @@ namespace Microsoft.PowerShell.Commands
             {
                 ObserveRead(stdoutTask);
                 ObserveRead(stderrTask);
+                if (Volatile.Read(ref cutOff))
+                {
+                    // The wait for the process was ended by the deadline, not by a stop of
+                    // the pipeline.
+                    throw new System.TimeoutException(bound.Message);
+                }
+
                 throw;
             }
             finally
@@ -1526,7 +1573,7 @@ namespace Microsoft.PowerShell.Commands
             }
         }
 
-        private string RunQueryCommand(string command, string[] arguments, bool mergeErrorStream = false)
+        private string RunQueryCommand(string command, string[] arguments, bool mergeErrorStream = false, bool englishMessages = false)
         {
             string? commandPath = FindCommandOnPath(command, GetPathDirectories());
             if (commandPath is null)
@@ -1534,13 +1581,91 @@ namespace Microsoft.PowerShell.Commands
                 throw NewServiceManagerNotFoundException();
             }
 
-            (string stdout, string stderr, int exitCode) = Execute(CreateStartInfo(commandPath, arguments));
+            ProcessStartInfo startInfo = CreateStartInfo(commandPath, arguments);
+            if (englishMessages)
+            {
+                UseEnglishMessages(startInfo);
+            }
+
+            (string stdout, string stderr, int exitCode) = Execute(startInfo);
             if (exitCode != 0)
             {
                 ThrowManagerFailure(exitCode, stderr, stdout);
             }
 
             return mergeErrorStream ? stdout + stderr : stdout;
+        }
+
+        // Where the service wrapper finds the scripts of sysvinit, which are its services
+        private static readonly string[] InitScriptDirectories = { "/etc/rc.d/init.d", "/etc/init.d" };
+
+        /// <summary>
+        /// Lists the scripts of sysvinit: the executable files of the directory the service
+        /// wrapper runs them from.
+        /// </summary>
+        /// <returns>The names of the scripts, sorted, or none when there's no such directory.</returns>
+        private static List<string> ListInitScripts()
+        {
+            foreach (string directory in InitScriptDirectories)
+            {
+                List<string> scripts = new();
+                try
+                {
+                    if (!Directory.Exists(directory))
+                    {
+                        continue;
+                    }
+
+                    foreach (string path in Directory.EnumerateFiles(directory))
+                    {
+                        if ((File.GetUnixFileMode(path) & (UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute)) != 0)
+                        {
+                            scripts.Add(Path.GetFileName(path));
+                        }
+                    }
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    // Not to be read: no scripts are known from here.
+                    continue;
+                }
+
+                scripts.Sort(StringComparer.Ordinal);
+                return scripts;
+            }
+
+            return new();
+        }
+
+        /// <summary>
+        /// The services of sysvinit as far as a listing can tell: one for each script, with
+        /// the state the script's status action said, where it said something understood
+        /// about a service of the script's own name. A script that said nothing the wrapper
+        /// lists, or nothing understood, is of unknown status.
+        /// </summary>
+        private static List<UnixServiceController> ListInitScriptServices(List<UnixServiceController> said, List<string> scripts)
+        {
+            var byName = new Dictionary<string, UnixServiceController>(said.Count, StringComparer.Ordinal);
+            foreach (UnixServiceController service in said)
+            {
+                byName.TryAdd(service.Name, service);
+            }
+
+            var services = new List<UnixServiceController>(scripts.Count);
+            foreach (string script in scripts)
+            {
+                services.Add(byName.TryGetValue(script, out UnixServiceController? service)
+                    ? service
+                    : new UnixServiceController
+                    {
+                        Name = script,
+                        DisplayName = script,
+                        Status = ServiceControllerStatus.Stopped,
+                        StatusKnown = false,
+                    });
+            }
+
+            return services;
         }
 
         private List<UnixServiceController> Enumerate(string control, string status, ServiceManagerKind kind)
@@ -1566,15 +1691,28 @@ namespace Microsoft.PowerShell.Commands
 
                 case ServiceManagerKind.SysVInit:
                     {
-                        // Some init scripts write their status to standard error.
-                        string output = RunQueryCommand(status, new[] { "--status-all" }, mergeErrorStream: true);
-                        List<UnixServiceController> services = UnixServiceParser.ParseSysVStatusAll(output);
-                        if (services.Count == 0 && !string.IsNullOrWhiteSpace(output))
+                        // Some init scripts write their status to standard error, and what
+                        // they say is read, so it has to be English.
+                        string output = RunQueryCommand(status, new[] { "--status-all" }, mergeErrorStream: true, englishMessages: true);
+                        List<UnixServiceController> services = UnixServiceParser.ParseSysVStatusAll(output, out bool wrapperListsServices);
+                        if (!wrapperListsServices)
                         {
-                            // The wrapper said something, but in no way that's understood.
-                            // That isn't a listing without services.
-                            throw new Win32Exception(
-                                string.Format(CultureInfo.CurrentCulture, "The listing of the services isn't understood: {0}", output.Trim()));
+                            // Red Hat's wrapper passes on what the status action of each
+                            // script said, and a script calls its service what it likes. The
+                            // scripts are the services, each under the name of its file.
+                            List<string> scripts = ListInitScripts();
+                            if (scripts.Count > 0)
+                            {
+                                services = ListInitScriptServices(services, scripts);
+                            }
+                            else if (services.Count == 0 && !string.IsNullOrWhiteSpace(output))
+                            {
+                                // No scripts to go by, and the wrapper said something, but in
+                                // no way that's understood. That isn't a listing without
+                                // services.
+                                throw new Win32Exception(
+                                    string.Format(CultureInfo.CurrentCulture, "The listing of the services isn't understood: {0}", output.Trim()));
+                            }
                         }
 
                         return services;
@@ -1719,7 +1857,10 @@ namespace Microsoft.PowerShell.Commands
                     // prompt, and '--' ends the options, so that a unit name can't be taken
                     // for one. systemd may authorize a user on its own, for example through
                     // a polkit rule, so the command is tried without elevation first.
-                    arguments = new[] { action, "--no-ask-password", "--", UnitName() };
+                    // '--no-block' has a stop only queued, for a caller that doesn't wait.
+                    arguments = action == "stop" && StopWithoutWaiting
+                        ? new[] { action, "--no-ask-password", "--no-block", "--", UnitName() }
+                        : new[] { action, "--no-ask-password", "--", UnitName() };
                     RunControlCommand(control, arguments, canRunUnelevated: true, canElevate: true);
                     return;
 

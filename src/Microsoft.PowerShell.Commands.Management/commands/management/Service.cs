@@ -1432,16 +1432,9 @@ namespace Microsoft.PowerShell.Commands
                 if (e.NativeErrorCode != NativeMethods.ERROR_SERVICE_ALREADY_RUNNING)
                     exception = e;
             }
-            catch (InvalidOperationException e)
+            catch (InvalidOperationException e) when (!e.Data.Contains("NoServiceManagerFound"))
             {
-#if UNIX
-                if (e.Data.Contains("NoServiceManagerFound"))
-                {
-                    // The manager was there when the service was found, and isn't any more.
-                    ThrowNoServiceManagerFound(e);
-                }
-#endif
-
+                // A manager that's gone is left to the cmdlet, which reports it as such.
                 if (e.InnerException is not Win32Exception eInner
                     || eInner.NativeErrorCode != NativeMethods.ERROR_SERVICE_ALREADY_RUNNING)
                 {
@@ -1553,6 +1546,10 @@ namespace Microsoft.PowerShell.Commands
             // through **DependentServices**.
 #endif
 
+#if UNIX
+            // -NoWait has systemd queue the stop rather than wait for the job to be done.
+            serviceController.StopWithoutWaiting = !waitForServiceToStop;
+#endif
             Exception exception = null;
             try
             {
@@ -1575,16 +1572,9 @@ namespace Microsoft.PowerShell.Commands
                 if (e.NativeErrorCode != NativeMethods.ERROR_SERVICE_NOT_ACTIVE)
                     exception = e;
             }
-            catch (InvalidOperationException e)
+            catch (InvalidOperationException e) when (!e.Data.Contains("NoServiceManagerFound"))
             {
-#if UNIX
-                if (e.Data.Contains("NoServiceManagerFound"))
-                {
-                    // The manager was there when the service was found, and isn't any more.
-                    ThrowNoServiceManagerFound(e);
-                }
-#endif
-
+                // A manager that's gone is left to the cmdlet, which reports it as such.
                 if (e.InnerException is not Win32Exception eInner
                     || eInner.NativeErrorCode != NativeMethods.ERROR_SERVICE_NOT_ACTIVE)
                 {
@@ -1855,6 +1845,25 @@ namespace Microsoft.PowerShell.Commands
         /// </summary>
         protected override void ProcessRecord()
         {
+#if UNIX
+            // What's done for the services can come up against a manager that's gone in the
+            // meantime, in a refresh after a command as in the command itself. It's reported
+            // as the manager not being found, wherever it comes to light.
+            try
+            {
+                StopServices();
+            }
+            catch (InvalidOperationException e) when (e.Data.Contains("NoServiceManagerFound"))
+            {
+                ThrowNoServiceManagerFound(e);
+            }
+#else
+            StopServices();
+#endif
+        }
+
+        private void StopServices()
+        {
             foreach (ServiceController serviceController in MatchingServices())
             {
                 // confirm the operation first
@@ -1874,7 +1883,14 @@ namespace Microsoft.PowerShell.Commands
                         // Report the state the manager sees rather than the one assumed after
                         // the command, as the start and restart paths do. A job launchd is
                         // still to let go of is pending. A unit or job the manager let go of
-                        // with the stop isn't reported.
+                        // with the stop isn't reported. A stop that was only queued is
+                        // pending too, and the manager hasn't a word on it yet.
+                        if (service.StopWasQueued)
+                        {
+                            WriteObject(service);
+                            continue;
+                        }
+
                         service.Refresh();
                         if (!service.Exists)
                         {
@@ -1901,6 +1917,24 @@ namespace Microsoft.PowerShell.Commands
         /// Start the services.
         /// </summary>
         protected override void ProcessRecord()
+        {
+#if UNIX
+            // As in Stop-Service: a manager that's gone while the services are acted on is
+            // reported as not found, wherever it comes to light.
+            try
+            {
+                StartServices();
+            }
+            catch (InvalidOperationException e) when (e.Data.Contains("NoServiceManagerFound"))
+            {
+                ThrowNoServiceManagerFound(e);
+            }
+#else
+            StartServices();
+#endif
+        }
+
+        private void StartServices()
         {
             foreach (ServiceController serviceController in MatchingServices())
             {
@@ -2031,6 +2065,24 @@ namespace Microsoft.PowerShell.Commands
         protected override void ProcessRecord()
         {
 #if UNIX
+            // As in Stop-Service: a manager that's gone while the services are acted on is
+            // reported as not found, wherever it comes to light.
+            try
+            {
+                RestartServices();
+            }
+            catch (InvalidOperationException e) when (e.Data.Contains("NoServiceManagerFound"))
+            {
+                ThrowNoServiceManagerFound(e);
+            }
+#else
+            RestartServices();
+#endif
+        }
+
+        private void RestartServices()
+        {
+#if UNIX
             // On Unix the service manager's native restart operation is used, so that the
             // manager's dependency semantics (for example systemd's PartOf=) are preserved:
             // a stop followed by a start would leave services stopped through such a
@@ -2057,11 +2109,6 @@ namespace Microsoft.PowerShell.Commands
                         ErrorCategory.PermissionDenied,
                         serviceController));
                     continue;
-                }
-                catch (InvalidOperationException e) when (e.Data.Contains("NoServiceManagerFound"))
-                {
-                    // The manager was there when the service was found, and isn't any more.
-                    ThrowNoServiceManagerFound(e);
                 }
                 catch (InvalidOperationException e) when (!e.Data.Contains("NoServiceManagerFound"))
                 {

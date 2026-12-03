@@ -117,10 +117,15 @@ namespace Microsoft.PowerShell.Commands
         /// Parses the output of 'service --status-all'.
         /// </summary>
         /// <param name="output">The combined standard output and standard error of the command.</param>
+        /// <param name="wrapperListsServices">Whether the wrapper itself said which service
+        /// each line is about, as Debian's does with its brackets. Red Hat's passes on what
+        /// the status action of each script said, whose first word is whatever the script
+        /// calls the service.</param>
         /// <returns>The parsed services.</returns>
-        internal static List<UnixServiceController> ParseSysVStatusAll(string output)
+        internal static List<UnixServiceController> ParseSysVStatusAll(string output, out bool wrapperListsServices)
         {
             var services = new List<UnixServiceController>();
+            wrapperListsServices = false;
 
             foreach (string rawLine in output.Split('\n'))
             {
@@ -128,6 +133,7 @@ namespace Microsoft.PowerShell.Commands
                 if (service is not null)
                 {
                     services.Add(service);
+                    wrapperListsServices |= rawLine.TrimStart().StartsWith('[');
                 }
             }
 
@@ -621,9 +627,12 @@ namespace Microsoft.PowerShell.Commands
 
         /// <summary>
         /// Parses what the status action of a sysvinit script said, as Red Hat's wrapper
-        /// passes it on in 'service --status-all': '<name> (pid  <pid>) is running...' or
-        /// '<name> is stopped'. What a script says in other words isn't understood, and
-        /// doesn't describe a service here.
+        /// passes it on in 'service --status-all'. Red Hat's helper has the action say
+        /// '<name> (pid  <pid>) is running...' or '<name> is stopped'; when the service is
+        /// dead with its pid file or lock file left behind, '<name> dead but pid file exists'
+        /// or '<name> dead but subsys locked'; and when it can't tell, for want of the
+        /// rights, '<name> status unknown due to insufficient privileges.'. What a script
+        /// says in other words isn't understood, and doesn't describe a service here.
         /// </summary>
         /// <param name="line">The line to parse, trimmed.</param>
         /// <returns>The parsed service, or null.</returns>
@@ -658,9 +667,10 @@ namespace Microsoft.PowerShell.Commands
                 }
             }
 
+            bool unknown = message.StartsWith("status unknown", StringComparison.Ordinal);
             bool stopped = message.StartsWith("is stopped", StringComparison.Ordinal)
-                || message.StartsWith("is dead", StringComparison.Ordinal);
-            if (!running && !stopped)
+                || message.StartsWith("dead but", StringComparison.Ordinal);
+            if (!running && !stopped && !unknown)
             {
                 return null;
             }
@@ -671,6 +681,10 @@ namespace Microsoft.PowerShell.Commands
                 DisplayName = name,
                 Status = running ? ServiceControllerStatus.Running : ServiceControllerStatus.Stopped,
                 ProcessId = processId,
+
+                // What the status is wasn't said: Status reports Stopped then, as the
+                // wrapper does, and the cmdlets act on the service all the same.
+                StatusKnown = !unknown,
             };
         }
 
