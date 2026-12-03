@@ -316,3 +316,18 @@ namespace DotNetInterop
         }
     }
 }
+
+Describe "P/Invoke into a native library that doesn't exist" -Tags "CI" {
+
+    It "Reports that the library can't be found for a type compiled by Add-Type" {
+        # https://github.com/PowerShell/PowerShell/issues/26941
+        $type = Add-Type -Namespace "MissingNativeLib$(Get-Random)" -Name Native -PassThru -MemberDefinition @'
+[DllImport("ThisNativeLibraryDoesNotExist")]
+public static extern int Foo();
+'@
+
+        $err = { $type::Foo() } | Should -Throw -PassThru
+        $err.Exception.InnerException | Should -BeOfType System.DllNotFoundException
+        $err.Exception.InnerException.Message | Should -BeLike "*ThisNativeLibraryDoesNotExist*"
+    }
+}
