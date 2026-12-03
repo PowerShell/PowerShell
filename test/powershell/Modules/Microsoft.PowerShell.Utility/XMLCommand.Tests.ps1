@@ -281,6 +281,47 @@ Describe "XmlCommand DRT basic functionality Tests" -Tags "CI" {
 		$ps.InvocationStateInfo.State | Should -Be "Stopped"
 	}
 
+
+    It "ImportXmlHelper closes and releases its XML reader on disposal" {
+        'reader cleanup' | Export-Clixml -LiteralPath $testfile
+
+        $cmdlet = [Microsoft.PowerShell.Commands.ImportClixmlCommand]::new()
+        $helperType = $cmdlet.GetType().Assembly.GetType('Microsoft.PowerShell.Commands.ImportXmlHelper', $true)
+        $instanceFlags = [Reflection.BindingFlags]'Instance, NonPublic'
+        $constructor = $helperType.GetConstructor(
+            $instanceFlags, $null, [type[]]@([string], [System.Management.Automation.PSCmdlet], [bool]), $null)
+        $helper = $constructor.Invoke([object[]]@($testfile.PSObject.BaseObject, $cmdlet, $true))
+        $readerFactory = $helperType.GetMethod('CreateXmlReader', [Reflection.BindingFlags]'Static, NonPublic')
+        $readerField = $helperType.GetField('_xr', $instanceFlags)
+        $streamField = $helperType.GetField('_fs', $instanceFlags)
+
+        $reader = $null
+        $stream = [IO.File]::OpenRead($testfile)
+        try {
+            $streamField.SetValue($helper, $stream)
+            $reader = $readerFactory.Invoke($null, [object[]]@($stream))
+            $readerField.SetValue($helper, $reader)
+            $null = $reader.Read()
+
+            $helper.Dispose()
+
+            $stream.CanRead | Should -BeFalse
+            $reader.ReadState | Should -Be ([System.Xml.ReadState]::Closed)
+            ($null -eq $readerField.GetValue($helper)) | Should -BeTrue
+        }
+        finally {
+            try {
+                if ($null -ne $reader) {
+                    $reader.Dispose()
+                }
+            }
+            finally {
+                $stream.Dispose()
+            }
+        }
+    }
+
+
 	It "Export-Clixml using -Depth should work" {
 		$one = [One]::New()
 		$one | Export-Clixml -Depth 2 -Path $testfile
