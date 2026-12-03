@@ -19,6 +19,7 @@ using System.Threading;
 using CommonParamSet = System.Management.Automation.Internal.CommonParameters;
 using Dbg = System.Management.Automation.Diagnostics;
 using NotNullWhen = System.Diagnostics.CodeAnalysis.NotNullWhenAttribute;
+using AutomationNull = System.Management.Automation.AutomationNull;
 
 namespace Microsoft.PowerShell.Commands
 {
