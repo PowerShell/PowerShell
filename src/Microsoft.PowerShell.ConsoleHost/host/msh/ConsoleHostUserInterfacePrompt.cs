@@ -233,7 +233,10 @@ namespace Microsoft.PowerShell
                         if (!cancelInput)
                         {
                             object tryConvertResult = null;
-                            if (LanguagePrimitives.TryConvertTo(inputList, fieldType, out tryConvertResult))
+                            // As in PromptTryConvertTo, preserve remote answers without client-side conversion.
+                            // The remote endpoint controls the element type, and conversion can have side effects.
+                            if (!desc.IsFromRemoteHost &&
+                                LanguagePrimitives.TryConvertTo(inputList, fieldType, out tryConvertResult))
                             {
                                 inputPSObject = PSObject.AsPSObject(tryConvertResult);
                             }
