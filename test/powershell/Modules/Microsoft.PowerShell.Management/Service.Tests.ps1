@@ -42,6 +42,7 @@ function script:Reset-ServiceShim {
         [string]$DescriptionDelay = "",
         [string]$GoneAfter = "",
         [string]$QueryHang = "",
+        [string]$ListHang = "",
         [switch]$TemplateFails,
         [switch]$Vanish
     )
@@ -76,6 +77,7 @@ function script:Reset-ServiceShim {
     $env:PS_SERVICE_SHIM_DESC_DELAY = $DescriptionDelay
     $env:PS_SERVICE_SHIM_GONE_AFTER = $GoneAfter
     $env:PS_SERVICE_SHIM_QUERY_HANG = $QueryHang
+    $env:PS_SERVICE_SHIM_LIST_HANG = $ListHang
     $env:PS_SERVICE_SHIM_TEMPLATE_FAILS = if ($TemplateFails) { "1" } else { "" }
     $env:PS_SERVICE_SHIM_VANISH = if ($Vanish) { "1" } else { "" }
 
@@ -83,7 +85,7 @@ function script:Reset-ServiceShim {
     # domain for root, the GUI session otherwise
     $env:PS_SERVICE_SHIM_DOMAIN = if ($Domain) { $Domain } elseif ($script:isRoot) { "System" } else { "Aqua" }
     foreach ($file in $script:logFile, "$script:logFile.sudo", "$script:logFile.locale", "$script:logFile.linger",
-        "$script:logFile.lists", "$script:logFile.describing", "$script:logFile.nonmsg") {
+        "$script:logFile.lists", "$script:logFile.describing", "$script:logFile.nonmsg", "$script:logFile.colors") {
         if (Test-Path $file) {
             Remove-Item $file -Force
         }
@@ -435,9 +437,23 @@ case "$1" in
     managername) printf '%s\n' "${PS_SERVICE_SHIM_DOMAIN:-System}"; exit 0 ;;
     --list) stdout="$PS_SERVICE_SHIM_RC_LIST_STDOUT"; enum=1 ;;
     list-units) stdout="$(list_units)"; enum=1; [ -n "$PS_SERVICE_SHIM_LIST_FAILS" ] && { stdout=""; fail=1; } ;;
-    list|--all) stdout="$PS_SERVICE_SHIM_STDOUT"; enum=1 ;;
+    list|--all) stdout="$PS_SERVICE_SHIM_STDOUT"; enum=1; [ "$1" = "list" ] && [ -n "$PS_SERVICE_SHIM_LIST_HANG" ] && sleep "$PS_SERVICE_SHIM_LIST_HANG" ;;
     *) stdout="$PS_SERVICE_SHIM_STDOUT" ;;
 esac
+# systemctl colors what it prints when SYSTEMD_COLORS=1, also into a pipe, with the color
+# right around the word. What it was given is recorded with every command.
+printf 'SYSTEMD_COLORS=%s\n' "${SYSTEMD_COLORS:-unset}" >> "$PS_SERVICE_SHIM_LOG.colors"
+color_unit_file_states() {
+    local line red=$'\033[1;31m' reset=$'\033[0m'
+    while IFS= read -r line; do
+        set -- $line
+        if [ $# -ge 2 ] && [ "$2" = "masked" ]; then line="$1 ${red}masked${reset} ${*:3}"; fi
+        printf '%s\n' "$line"
+    done
+}
+if [ "${SYSTEMD_COLORS:-0}" = "1" ] && [ "$1" = "list-unit-files" ] && [ -n "$stdout" ]; then
+    stdout="$(color_unit_file_states <<< "$stdout")"
+fi
 if [ "$1" = "list" ] && [ -n "$stdout" ]; then
     emit_list <<< "$stdout"
 else
@@ -521,7 +537,7 @@ exec "${@:2}"
             "PS_SERVICE_SHIM_LIST_FAILS", "PS_SERVICE_SHIM_STATUS_SILENT", "PS_SERVICE_SHIM_RELAUNCH",
             "PS_SERVICE_SHIM_QUERY_FAILS", "PS_SERVICE_SHIM_LATER_STDOUT", "PS_SERVICE_SHIM_DESC_DELAY",
             "PS_SERVICE_SHIM_SHOW_TABLE", "PS_SERVICE_SHIM_VANISH", "PS_SERVICE_SHIM_GONE_AFTER",
-            "PS_SERVICE_SHIM_QUERY_HANG", "PS_SERVICE_SHIM_TEMPLATE_FAILS") {
+            "PS_SERVICE_SHIM_QUERY_HANG", "PS_SERVICE_SHIM_TEMPLATE_FAILS", "PS_SERVICE_SHIM_LIST_HANG") {
             Remove-Item "Env:\$variable" -ErrorAction SilentlyContinue
         }
 
@@ -722,9 +738,11 @@ exec "${@:2}"
         }
 
         It "-Exclude with an alias name excludes the service, as -Name resolves it" {
+            # Each unit's query is answered for that unit: the state of a service is asked for
+            # again before it's stopped.
             Reset-ServiceShim -Stdout "ssh.service loaded active running OpenSSH server daemon`ncron.service loaded active running Cron" `
                 -UnitFilesStdout "ssh.service enabled enabled`nsshd.service alias enabled" `
-                -ShowStdout "LoadState=loaded`nId=ssh.service`nActiveState=active`nSubState=running`nDescription=OpenSSH server daemon`nUnitFileState=enabled"
+                -ShowTable "ssh.service loaded active running OpenSSH server daemon`ncron.service loaded active running Cron`nsshd.service alias ssh.service"
 
             # 'sshd.service' is an alias of 'ssh.service'. A user who keeps the daemon of
             # the session they are in from being stopped by its other name is kept.
@@ -911,6 +929,76 @@ exec "${@:2}"
 
             Stop-Service -Name "worker@one.service" -Exclude "worker@one.service" -ErrorAction Stop
             @((Get-InvocationLog) | Where-Object { $_ -cmatch "^stop --no-ask-password -- worker@one\.service$" }).Count | Should -Be 0
+        }
+
+        It "a literal with the unit suffix names the service listed under exactly that name, before the one of the shorter unit" {
+            # Both are listed: 'worker@one.service.service', an instance of the template
+            # 'worker@.service' that is stopped, and 'worker@one.service', which runs. The
+            # first is the service named 'worker@one.service': -Include with that name means
+            # that one, and not the other.
+            Reset-ServiceShim -Stdout "worker@one.service.service loaded inactive dead Stopped instance`nworker@one.service loaded active running Worker" `
+                -UnitFilesStdout "worker@.service enabled enabled" -PolkitAuthorized
+
+            Start-Service -Name * -Include "worker@one.service" -ErrorAction Stop
+
+            $log = Get-InvocationLog
+            @($log | Where-Object { $_ -cmatch "^start --no-ask-password -- worker@one\.service\.service$" }).Count | Should -Be 1
+            @($log | Where-Object { $_ -cmatch "^start --no-ask-password -- worker@one\.service$" }).Count | Should -Be 0
+        }
+
+        It "the manager's output is read without colors, whatever the environment of the caller says" {
+            # With SYSTEMD_COLORS=1 in the environment, systemctl colors what it prints, also
+            # into a pipe. A state then isn't the word the parser knows.
+            $savedColors = $env:SYSTEMD_COLORS
+            try {
+                $env:SYSTEMD_COLORS = "1"
+                Reset-ServiceShim -UnitFilesStdout "masked.service masked enabled`nplain.service enabled enabled"
+
+                $services = Get-Service
+                ($services | Where-Object { $_.Name -eq "masked" }).StartType.ToString() | Should -Be "Disabled"
+                ($services | Where-Object { $_.Name -eq "plain" }).StartType.ToString() | Should -Be "Automatic"
+
+                # the manager ran with colors turned off
+                @((Get-Content "$script:logFile.colors") | Select-Object -Unique) -join "," | Should -Be "SYSTEMD_COLORS=0"
+            } finally {
+                if ($savedColors) { $env:SYSTEMD_COLORS = $savedColors } else { Remove-Item Env:SYSTEMD_COLORS -ErrorAction SilentlyContinue }
+            }
+        }
+
+        It "the manager is asked before it's decided whether to stop, as the state may be old" {
+            Reset-ServiceShim -Stdout "a.service loaded inactive dead A"
+            $saved = Get-Service -Name "a"
+            $saved.Status.ToString() | Should -Be "Stopped"
+
+            # The service is started outside of PowerShell in the meantime. A stop through the
+            # saved object doesn't go by what it was told before, and stops it.
+            Reset-ServiceShim -Stdout "a.service loaded active running A" -PolkitAuthorized
+            $saved.Stop()
+
+            @((Get-InvocationLog) | Where-Object { $_ -cmatch "^stop --no-ask-password -- a\.service$" }).Count | Should -Be 1
+        }
+
+        It "a wait that times out before it can ask leaves nothing behind for a saved service" {
+            Reset-ServiceShim -Stdout "a.service loaded active running A"
+            $saved = Get-Service -Name "a"
+
+            # The timeout is over before the manager can be asked. The command that would have
+            # been asked for isn't started, and nothing is kept for it: the table of what a
+            # pipeline stop goes by doesn't grow with it.
+            $flags = [System.Reflection.BindingFlags]"Static,NonPublic"
+            $sources = [Microsoft.PowerShell.Commands.UnixServiceController].GetField("s_cancellationSources", $flags).GetValue($null)
+            $before = $sources.Count
+
+            $failure = $null
+            try {
+                $saved.WaitForStatus([System.ServiceProcess.ServiceControllerStatus]::Stopped, [TimeSpan]::Zero)
+            } catch {
+                $failure = $_.Exception
+                while ($failure.InnerException) { $failure = $failure.InnerException }
+            }
+
+            $failure.GetType().FullName | Should -Be "System.TimeoutException"
+            $sources.Count | Should -Be $before
         }
 
         It "a template's name is that of no service, and isn't asked about" {
@@ -2314,6 +2402,37 @@ exec "${@:2}"
             }
         }
 
+        It "Stop-Service fails with the timeout, and doesn't wait for good, when launchd stops answering while it waits for a job" {
+            $systemctlShim = Join-Path $script:shimDir "systemctl"
+            Move-Item $systemctlShim "$systemctlShim.bak"
+            # The shims and their utilities, with systemctl out of the way: launchd answers.
+            $env:PATH = $script:testPath
+            try {
+                # 'launchctl kill' only sends the signal, and the job keeps its process for a
+                # couple of listings. Each listing takes longer than the cmdlet waits for one.
+                Reset-ServiceShim -Stdout "PID`tStatus`tLabel`n123`t0`tcom.example.slow" -Linger 2 -ListHang 3
+
+                $watch = [System.Diagnostics.Stopwatch]::StartNew()
+                $failure = $null
+                try {
+                    Stop-Service -Name "com.example.slow" -ErrorAction Stop
+                } catch {
+                    $failure = $_.Exception
+                    while ($failure.InnerException) { $failure = $failure.InnerException }
+                }
+                $watch.Stop()
+
+                # The wait timed out on a query the manager didn't answer in time. What the
+                # cmdlet asks right after, to tell how far the job got, is given the timeout of
+                # the wait as well, so one that doesn't answer isn't waited for again.
+                $failure | Should -BeOfType [System.TimeoutException]
+                $watch.Elapsed.TotalSeconds | Should -BeLessThan 20
+            } finally {
+                Move-Item "$systemctlShim.bak" $systemctlShim
+                $env:PATH = $script:testPath
+            }
+        }
+
         It "a launchd job that launchd starts again isn't waited for" {
             $systemctlShim = Join-Path $script:shimDir "systemctl"
             Move-Item $systemctlShim "$systemctlShim.bak"
@@ -2482,12 +2601,13 @@ exec "${@:2}"
 
                 (Get-InvocationLog)[0] | Should -Be "--status-all"
 
-                # mutating operations take the service name before the action verb
+                # mutating operations take the service name before the action verb. The state
+                # is asked about before a stop, so those queries aren't counted here.
                 Restart-Service -Name "sshd"
                 Stop-Service -Name "sshd"
 
                 $log = Get-InvocationLog
-                $ops = @($log | Where-Object { $_ -match "sshd" })
+                $ops = @($log | Where-Object { $_ -match "sshd (restart|stop)$" })
                 if ($script:isRoot) {
                     $ops.Count | Should -Be 2
                     $ops[0] | Should -Be "sshd restart"
@@ -2730,6 +2850,39 @@ exec "${@:2}"
                 @($log | Where-Object { $_ -cmatch "^foo stop$" }).Count | Should -Be 0
             } finally {
                 if (Test-Path "$systemctlShim.bak") { Move-Item "$systemctlShim.bak" $systemctlShim }
+                Move-Item "$launchctlShim.bak" $launchctlShim
+                Move-Item "$rcServiceShim.bak" $rcServiceShim
+                $env:PATH = $script:testPath
+            }
+        }
+
+        It "a name the service wrapper would read as an option isn't passed on to it" {
+            $systemctlShim = Join-Path $script:shimDir "systemctl"
+            $launchctlShim = Join-Path $script:shimDir "launchctl"
+            $rcServiceShim = Join-Path $script:shimDir "rc-service"
+            Move-Item $systemctlShim "$systemctlShim.bak"
+            Move-Item $launchctlShim "$launchctlShim.bak"
+            Move-Item $rcServiceShim "$rcServiceShim.bak"
+            $env:PATH = $script:shimDir
+            try {
+                # The wrapper takes the name of the script before the action. One that starts
+                # with a dash it reads as an option of its own: '--status-all stop' lists the
+                # services and reports success, without stopping anything.
+                Reset-ServiceShim -Stderr "[ + ]  --status-all"
+                $controller = [Microsoft.PowerShell.Commands.UnixServiceController]::new("--status-all")
+
+                $failure = $null
+                try {
+                    $controller.Stop()
+                } catch {
+                    $failure = $_.Exception
+                    while ($failure.InnerException) { $failure = $failure.InnerException }
+                }
+
+                $failure | Should -BeOfType [System.InvalidOperationException]
+                @((Get-InvocationLog) | Where-Object { $_ -ceq "--status-all stop" }).Count | Should -Be 0
+            } finally {
+                Move-Item "$systemctlShim.bak" $systemctlShim
                 Move-Item "$launchctlShim.bak" $launchctlShim
                 Move-Item "$rcServiceShim.bak" $rcServiceShim
                 $env:PATH = $script:testPath
@@ -3026,8 +3179,9 @@ exec "${@:2}"
             $blockingBody = @'
 #!/bin/bash
 case "$1" in
-    list-unit-files|show) exit 0 ;;
+    list-unit-files) exit 0 ;;
     list-units) printf 'blocking.service loaded active running Blocking\n'; exit 0 ;;
+    show) printf 'LoadState=loaded\nId=blocking.service\nActiveState=active\nSubState=running\nDescription=Blocking\nUnitFileState=\n'; exit 0 ;;
     stop) : > "__ENTERED__"; sleep 60 ;;
     *) exit 0 ;;
 esac

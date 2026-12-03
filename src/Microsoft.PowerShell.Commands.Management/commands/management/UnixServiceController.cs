@@ -80,6 +80,10 @@ namespace Microsoft.PowerShell.Commands
         private static readonly ConcurrentDictionary<Guid, CancellationTokenSource> s_cancellationSources = new();
         private static readonly ConcurrentDictionary<Guid, byte> s_liveInvocations = new();
 
+        // How many commands have changed a service through a controller. A controller
+        // compares it with the count when the manager last told it its state.
+        private static int s_mutations;
+
         private bool _resolved;
         private bool _exists = true;
 
@@ -104,11 +108,14 @@ namespace Microsoft.PowerShell.Commands
         // than what an enumeration made of its exit code.
         private bool _statusFromAction;
 
-        // When a command asked for while a wait for a status goes on has to have answered,
-        // and what is to be said when it didn't: the timeout of the wait ends it, so that an
-        // unresponsive manager isn't waited for past that.
-        private DateTime? _commandDeadline;
-        private string? _commandDeadlineMessage;
+        // What bounds the commands asked for: those of a wait for a status, and the first
+        // one after a wait that a query didn't answer in time.
+        private CommandBound _commandBound;
+
+        // The count of commands that changed a service through a controller when the manager
+        // last told this controller what state the service is in. A state asked for before
+        // another service was changed may be old: dependencies go down with a stop.
+        private int _stateAskedAt = -1;
 
         // Whether the service vanished from the manager while this controller was waiting
         // for its stop to complete. The stop is over then, and the status is reported as
@@ -498,12 +505,8 @@ namespace Microsoft.PowerShell.Commands
                     // The literal carries the unit suffix, so it can be the name of a service
                     // itself, as a unit can end in '.service' too: the service 'foo.service'
                     // has the unit 'foo.service.service'. The name of a service goes before
-                    // that of the unit the literal reads as. An instance a template can
-                    // provide for that unit isn't a service of its own, and doesn't count:
-                    // -Name doesn't take it for one either.
-                    if (queryUnit(name + ServiceSuffix) is UnixServiceController own
-                        && string.Equals(own.Name, name, StringComparison.Ordinal)
-                        && own.IsUnitOfItsOwn)
+                    // that of the unit the literal reads as, as -Name puts it.
+                    if (NamesServiceExactly(name, listing, queryUnit))
                     {
                         return false;
                     }
@@ -535,6 +538,47 @@ namespace Microsoft.PowerShell.Commands
             UnixServiceController[] listed = listing();
             UnixServiceController? named = MatchExact(listed, name) ?? MatchIgnoreCase(listed, bareName);
             return string.Equals(service.Name, named?.Name, StringComparison.Ordinal);
+        }
+
+        /// <summary>
+        /// Tells whether there is a service named exactly like a literal that carries the unit
+        /// suffix, which goes before the service of the unit the literal reads as.
+        /// </summary>
+        /// <remarks>
+        /// The unit of that name is asked about, and counts when it is a service of its own.
+        /// When it isn't, it may still be one: an instance a template provided and that is
+        /// listed. An instance the template could provide isn't, and isn't listed. So the
+        /// listing decides then; where there's no listing, what was asked is left to stand.
+        /// </remarks>
+        private static bool NamesServiceExactly(string name, Func<UnixServiceController[]> listing, Func<string, UnixServiceController?> queryUnit)
+        {
+            if (queryUnit(name + ServiceSuffix) is not UnixServiceController own
+                || !string.Equals(own.Name, name, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            return own.IsUnitOfItsOwn || IsListed(name, listing);
+        }
+
+        private static bool IsListed(string name, Func<UnixServiceController[]> listing)
+        {
+            UnixServiceController[] listed;
+            try
+            {
+                listed = listing();
+            }
+            catch (Win32Exception)
+            {
+                // The manager didn't answer the listing. What was asked of it stands.
+                return false;
+            }
+            catch (InvalidOperationException e) when (e.Data.Contains("NoServiceManagerFound"))
+            {
+                return false;
+            }
+
+            return MatchExact(listed, name) is not null;
         }
 
         /// <summary>
@@ -628,13 +672,10 @@ namespace Microsoft.PowerShell.Commands
         /// <param name="ownerToken">The invocation token used to correlate the enumeration
         /// commands with the owning cmdlet run for cancellation.</param>
         /// <param name="managerKind">The manager that answered.</param>
-        /// <param name="deadline">When the commands have to have answered, when a wait for a
-        /// status asks for them, or null when they don't have to.</param>
-        /// <param name="deadlineMessage">What to say when a command didn't answer in time.</param>
         /// <returns>All services reported by the service manager, sorted by name.</returns>
-        internal static UnixServiceController[] EnumerateServices(Guid? ownerToken, out ServiceManagerKind managerKind, DateTime? deadline = null, string? deadlineMessage = null)
+        internal static UnixServiceController[] EnumerateServices(Guid? ownerToken, out ServiceManagerKind managerKind)
         {
-            return EnumerateServices(ownerToken, onlyManager: null, out managerKind, deadline, deadlineMessage);
+            return EnumerateServices(ownerToken, onlyManager: null, out managerKind);
         }
 
         /// <summary>
@@ -645,16 +686,15 @@ namespace Microsoft.PowerShell.Commands
         /// <param name="onlyManager">The one manager to ask, or null to ask the managers in
         /// order of preference until one answers.</param>
         /// <param name="managerKind">The manager that answered.</param>
-        /// <param name="deadline">When the commands have to have answered, when a wait for a
-        /// status asks for them, or null when they don't have to.</param>
-        /// <param name="deadlineMessage">What to say when a command didn't answer in time.</param>
+        /// <param name="bound">What bounds the commands, when a wait for a status asks for
+        /// them, or nothing.</param>
         /// <returns>All services reported by the service manager, sorted by name.</returns>
-        private static UnixServiceController[] EnumerateServices(Guid? ownerToken, ServiceManagerKind? onlyManager, out ServiceManagerKind managerKind, DateTime? deadline = null, string? deadlineMessage = null)
+        private static UnixServiceController[] EnumerateServices(Guid? ownerToken, ServiceManagerKind? onlyManager, out ServiceManagerKind managerKind, CommandBound bound = default)
         {
             // Enumeration queries run on a transient instance carrying the caller's
             // invocation token, so cancellation reaches the manager commands, and the
-            // deadline of a wait, when it is one that asks.
-            var query = new UnixServiceController { OwnerToken = ownerToken, _commandDeadline = deadline, _commandDeadlineMessage = deadlineMessage };
+            // bound of a wait, when it is one that asks.
+            var query = new UnixServiceController { OwnerToken = ownerToken, _commandBound = bound };
             Win32Exception? preferredFailure = null;
             foreach ((string control, string status, ServiceManagerKind kind) in FindAvailableManagers())
             {
@@ -725,6 +765,16 @@ namespace Microsoft.PowerShell.Commands
             // also for a service of unknown status: stopping one that is gone isn't to ask
             // the manager, let alone for elevation.
             _ = Status;
+
+            // The state may be old by now: another service's stop may have taken this one
+            // with it, as a dependency goes down with what it depends on, or it was started
+            // or stopped outside of PowerShell. So the manager is asked again before it's
+            // decided whether to stop, unless nothing was changed through a controller since
+            // it last said.
+            if (_stateAskedAt != Volatile.Read(ref s_mutations))
+            {
+                RefreshCore();
+            }
 
             // A sysvinit service that an enumeration shows as stopped may be one whose
             // status action is silent or doesn't say: the enumeration can't tell those from
@@ -812,8 +862,8 @@ namespace Microsoft.PowerShell.Commands
 
             // Every command the wait asks the manager for has to have answered by the
             // deadline, so that an unresponsive one isn't waited for past the timeout.
-            _commandDeadline = deadline;
-            _commandDeadlineMessage = timeoutMessage;
+            _commandBound = new CommandBound(deadline, null, timeoutMessage);
+            bool cutOff = false;
             bool reached;
             try
             {
@@ -821,14 +871,18 @@ namespace Microsoft.PowerShell.Commands
             }
             catch (System.TimeoutException)
             {
-                // A command of the wait didn't answer in time, and was ended. The controller
-                // is left unresolved, as after any query that didn't complete: what is read
-                // of it next asks the manager again.
+                // A command of the wait didn't answer in time, and was ended.
+                cutOff = true;
                 reached = false;
             }
             finally
             {
-                _commandDeadline = null;
+                // The controller is left unresolved then, as after any query that didn't
+                // complete: what is read of it next asks the manager again, as the cmdlets do
+                // to tell how far the service got. That command is given the timeout of the
+                // wait to answer, from its own start: a manager that is slow does answer in
+                // it, and one that doesn't answer isn't waited for again.
+                _commandBound = cutOff ? new CommandBound(null, timeout, timeoutMessage) : default;
             }
 
             if (!reached)
@@ -928,6 +982,7 @@ namespace Microsoft.PowerShell.Commands
                         // gone missing before.
                         _exists = true;
                         _resolved = true;
+                        _stateAskedAt = Volatile.Read(ref s_mutations);
                         return;
                     }
 
@@ -973,6 +1028,8 @@ namespace Microsoft.PowerShell.Commands
             {
                 return false;
             }
+
+            RejectOptionLikeName(control);
 
             // Some init scripts write their status to standard error, and the wording of the
             // answer is read, so it must not depend on the locale of the user.
@@ -1294,6 +1351,11 @@ namespace Microsoft.PowerShell.Commands
                 RedirectStandardError = true,
                 UseShellExecute = false,
             };
+
+            // systemd colors what it prints, and puts links into it, when the environment
+            // says so, also into a pipe. What it prints is read here, not looked at.
+            startInfo.Environment["SYSTEMD_COLORS"] = "0";
+            startInfo.Environment["SYSTEMD_URLIFY"] = "0";
             foreach (string argument in arguments)
             {
                 startInfo.ArgumentList.Add(argument);
@@ -1316,6 +1378,23 @@ namespace Microsoft.PowerShell.Commands
 
         private (string Stdout, string Stderr, int ExitCode) Execute(ProcessStartInfo startInfo)
         {
+            // A command can be bound. One a wait for a status asks for has to have answered
+            // when the wait times out, so that an unresponsive manager isn't waited for past
+            // that: the process is killed when the moment passes. A moment that passed before
+            // the command is spent on it, and the command isn't started. The time a command is
+            // given is for that command alone.
+            CommandBound bound = _commandBound;
+            if (bound.Time is not null)
+            {
+                _commandBound = default;
+            }
+
+            DateTime? deadline = bound.DeadlineAt(DateTime.UtcNow);
+            if (deadline is DateTime passed && passed <= DateTime.UtcNow)
+            {
+                throw new System.TimeoutException(bound.Message);
+            }
+
             // Only a live cmdlet invocation owns persistent cancellation state. Controllers
             // that outlived their invocation (for example saved Get-Service output) run as
             // transient work with an isolated key that is released right after the command.
@@ -1328,17 +1407,6 @@ namespace Microsoft.PowerShell.Commands
                 throw new OperationCanceledException(cts.Token);
             }
 
-            // A command asked for while a wait for a status goes on has to have answered by
-            // the deadline of the wait. A deadline that passed before the command is spent on
-            // it: the command isn't started. One to come has the process killed when it passes.
-            DateTime? deadline = _commandDeadline;
-            string? deadlineMessage = _commandDeadlineMessage;
-            if (deadline is DateTime passed && passed - DateTime.UtcNow <= TimeSpan.Zero)
-            {
-                _commandDeadline = null;
-                throw new System.TimeoutException(deadlineMessage);
-            }
-
             StringBuilder stdout = new();
             StringBuilder stderr = new();
             Task? stdoutTask = null;
@@ -1347,20 +1415,26 @@ namespace Microsoft.PowerShell.Commands
             using Process process = new() { StartInfo = startInfo };
             s_activeProcesses[executionKey] = process;
             bool cutOff = false;
-            Timer? deadlineTimer = deadline is DateTime limit
-                ? new Timer(
-                    _ =>
-                    {
-                        Volatile.Write(ref cutOff, true);
-                        TryKillProcess(process);
-                    },
-                    null,
-                    limit - DateTime.UtcNow,
-                    Timeout.InfiniteTimeSpan)
-                : null;
+            Timer? deadlineTimer = null;
             try
             {
                 process.Start();
+
+                // The timer starts with the process, so that it can't pass before there is
+                // one to kill. What's left of the time is its due time, and no less than none.
+                if (deadline is DateTime limit)
+                {
+                    TimeSpan remaining = limit - DateTime.UtcNow;
+                    deadlineTimer = new Timer(
+                        _ =>
+                        {
+                            Volatile.Write(ref cutOff, true);
+                            TryKillProcess(process);
+                        },
+                        null,
+                        remaining < TimeSpan.Zero ? TimeSpan.Zero : remaining,
+                        Timeout.InfiniteTimeSpan);
+                }
 
                 // Best-effort termination on cancellation. Elevated descendants may survive
                 // the kill, so the waits below are cancelled independently of it.
@@ -1378,7 +1452,7 @@ namespace Microsoft.PowerShell.Commands
                     drain.Cancel();
                     ObserveRead(stdoutTask);
                     ObserveRead(stderrTask);
-                    throw new System.TimeoutException(deadlineMessage);
+                    throw new System.TimeoutException(bound.Message);
                 }
 
                 // The manager exited. A daemon it started can inherit the pipes and keep
@@ -1489,10 +1563,15 @@ namespace Microsoft.PowerShell.Commands
             // suffix, so the unit is always the name with the suffix appended. A unit can
             // itself end in '.service', like 'foo.service.service', whose name is
             // 'foo.service': that must not be taken for the unit 'foo.service'.
-            return QueryUnit(UnitName(), OwnerToken, _commandDeadline, _commandDeadlineMessage);
+            return QueryUnit(UnitName(), OwnerToken, TakeBound());
         }
 
-        internal static UnixServiceController? QueryUnit(string unit, Guid? ownerToken, DateTime? deadline = null, string? deadlineMessage = null)
+        internal static UnixServiceController? QueryUnit(string unit, Guid? ownerToken)
+        {
+            return QueryUnit(unit, ownerToken, bound: default);
+        }
+
+        private static UnixServiceController? QueryUnit(string unit, Guid? ownerToken, CommandBound bound)
         {
             // A template, 'getty@.service', isn't a unit the manager knows: its instances
             // are. Asked about one, systemctl fails rather than reports a load state, so
@@ -1511,7 +1590,7 @@ namespace Microsoft.PowerShell.Commands
                 throw NewServiceManagerNotFoundException();
             }
 
-            var query = new UnixServiceController { OwnerToken = ownerToken, _commandDeadline = deadline, _commandDeadlineMessage = deadlineMessage };
+            var query = new UnixServiceController { OwnerToken = ownerToken, _commandBound = bound };
             (string stdout, string stderr, int exitCode) = query.Execute(
                 CreateStartInfo(control, new[] { "show", "--property=LoadState,Id,ActiveState,SubState,Description,UnitFileState", "--no-pager", "--", unit }));
 
@@ -1629,7 +1708,21 @@ namespace Microsoft.PowerShell.Commands
                     break;
             }
 
+            RejectOptionLikeName(control);
             RunControlCommand(control, new[] { Name, action }, canRunUnelevated: false, canElevate: true);
+        }
+
+        // The service wrapper and rc-service take the name of the script before the action.
+        // One that starts with a dash they read as an option of their own: 'service
+        // --status-all stop' lists the services and reports success. They have no way of
+        // ending their options, so such a name isn't passed on.
+        private void RejectOptionLikeName(string control)
+        {
+            if (Name.StartsWith('-'))
+            {
+                throw new InvalidOperationException(
+                    string.Format(CultureInfo.CurrentCulture, "The service name '{0}' would be read as an option of '{1}'.", Name, control));
+            }
         }
 
         /// <summary>
@@ -1664,6 +1757,7 @@ namespace Microsoft.PowerShell.Commands
                 (string stdout, string stderr, int exitCode) = Execute(startInfo);
                 if (exitCode == 0)
                 {
+                    NoteServiceChanged();
                     return;
                 }
 
@@ -1710,6 +1804,15 @@ namespace Microsoft.PowerShell.Commands
 
                 ThrowManagerFailure(elevatedExitCode, elevatedStderr, elevatedStdout);
             }
+
+            NoteServiceChanged();
+        }
+
+        // Notes that a command changed a service through a controller, so that controllers ask
+        // the manager again before they go by a state they were told before.
+        private static void NoteServiceChanged()
+        {
+            Interlocked.Increment(ref s_mutations);
         }
 
         // What a failed command reported. Init scripts often write what went wrong to
@@ -1904,6 +2007,20 @@ namespace Microsoft.PowerShell.Commands
             return result.ToArray();
         }
 
+        // The bound for a command that is asked for through another controller, as a query
+        // for a single unit or a listing is. The time a command is given is for one command,
+        // so it's handed over; the moment a wait ends at stays for all of its commands.
+        private CommandBound TakeBound()
+        {
+            CommandBound bound = _commandBound;
+            if (bound.Time is not null)
+            {
+                _commandBound = default;
+            }
+
+            return bound;
+        }
+
         private void Resolve()
         {
             if (_resolved)
@@ -1917,20 +2034,21 @@ namespace Microsoft.PowerShell.Commands
             // happened is that the manager didn't answer.
             UnixServiceController[] catalog;
             ServiceManagerKind managerKind;
+            CommandBound bound = TakeBound();
             if (_nameFromUser)
             {
                 // A name typed by a user is looked for across the managers.
-                catalog = EnumerateServices(OwnerToken, out managerKind, _commandDeadline, _commandDeadlineMessage);
+                catalog = EnumerateServices(OwnerToken, onlyManager: null, out managerKind, bound);
             }
             else
             {
                 // A service the manager reported stays with that manager. A failure of it is
                 // reported as it is, instead of being answered by the service of another
                 // manager that happens to have the same name.
-                catalog = EnumerateServices(OwnerToken, ManagerKind, out managerKind, _commandDeadline, _commandDeadlineMessage);
+                catalog = EnumerateServices(OwnerToken, ManagerKind, out managerKind, bound);
             }
 
-            UnixServiceController? match = LookupName(Name, catalog, managerKind, OwnerToken, _nameFromUser, out _, _commandDeadline, _commandDeadlineMessage);
+            UnixServiceController? match = LookupName(Name, catalog, managerKind, OwnerToken, _nameFromUser, out _, bound);
             if (match is not null)
             {
                 CopyFrom(match);
@@ -1960,13 +2078,12 @@ namespace Microsoft.PowerShell.Commands
         /// manager reported is only matched exactly.</param>
         /// <param name="byOtherName">Whether the service was matched under a name other than
         /// the one given: without its unit suffix, or in another case.</param>
-        /// <param name="deadline">When the unit query has to have answered, when a wait for a
-        /// status asks for it, or null when it doesn't have to.</param>
-        /// <param name="deadlineMessage">What to say when the query didn't answer in time.</param>
+        /// <param name="bound">What bounds the unit query, when a wait for a status asks for
+        /// it, or nothing.</param>
         /// <returns>The service, or null when the name isn't known.</returns>
-        private static UnixServiceController? LookupName(string name, UnixServiceController[] catalog, ServiceManagerKind managerKind, Guid? ownerToken, bool typedByUser, out bool byOtherName, DateTime? deadline = null, string? deadlineMessage = null)
+        private static UnixServiceController? LookupName(string name, UnixServiceController[] catalog, ServiceManagerKind managerKind, Guid? ownerToken, bool typedByUser, out bool byOtherName, CommandBound bound = default)
         {
-            return LookupName(name, catalog, managerKind, unit => QueryUnit(unit, ownerToken, deadline, deadlineMessage), typedByUser, out byOtherName);
+            return LookupName(name, catalog, managerKind, unit => QueryUnit(unit, ownerToken, bound), typedByUser, out byOtherName);
         }
 
         /// <summary>
@@ -2094,6 +2211,7 @@ namespace Microsoft.PowerShell.Commands
             // are resolved against: without it, every refreshed record would enumerate.
             _catalog = source._catalog ?? _catalog;
             _exists = source._exists;
+            _stateAskedAt = source._stateAskedAt;
         }
 
         private void CopyFrom(UnixServiceController match)
@@ -2105,6 +2223,7 @@ namespace Microsoft.PowerShell.Commands
             bool stopPending = _stopPending;
             int? stoppedProcessId = _stopPendingProcessId;
             CopyStateFrom(match);
+            _stateAskedAt = Volatile.Read(ref s_mutations);
 
             // From now on the name is the one the manager reported, not one typed by a user,
             // and the status is the manager's rather than one assumed after a command.
@@ -2142,6 +2261,37 @@ namespace Microsoft.PowerShell.Commands
             };
             serviceAsPSObj.Members.Add(new PSMemberSet("PSStandardMembers", defaultPropertySet));
             _displayMemberSet = serviceAsPSObj;
+        }
+
+        /// <summary>
+        /// What bounds a command asked for of the manager: when it has to have answered, as
+        /// one asked for by a wait for a status does, or the time it is given from its start,
+        /// as the first one after such a wait that a query didn't answer in time is. And what
+        /// is said when it didn't answer.
+        /// </summary>
+        private readonly struct CommandBound
+        {
+            public CommandBound(DateTime? deadline, TimeSpan? time, string? message)
+            {
+                Deadline = deadline;
+                Time = time;
+                Message = message;
+            }
+
+            /// <summary>When the command has to have answered, if it has to by a moment.</summary>
+            public DateTime? Deadline { get; }
+
+            /// <summary>The time the command is given from its start, if it is given one.</summary>
+            public TimeSpan? Time { get; }
+
+            /// <summary>What is said when the command didn't answer in time.</summary>
+            public string? Message { get; }
+
+            /// <summary>The moment the command has to have answered by, if it has to.</summary>
+            public DateTime? DeadlineAt(DateTime now)
+            {
+                return Deadline ?? (Time is TimeSpan time ? now + time : null);
+            }
         }
     }
 }
