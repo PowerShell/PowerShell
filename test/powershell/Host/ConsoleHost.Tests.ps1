@@ -51,6 +51,84 @@ Describe 'minishell for native executables' -Tag 'CI' {
     }
 }
 
+Describe "ConsoleHost array prompt conversion" -Tag "CI" {
+    # Remote answers must stay inert after collection, not just during per-item conversion.
+    # int[] safely detects aggregate conversion: remote answers stay strings; local answers become integers.
+    It "Preserves the expected array response types for a remote prompt: <IsRemote>" -TestCases @(
+        @{ IsRemote = $true; ListType = 'System.Collections.ArrayList'; ItemType = 'System.String' }
+        @{ IsRemote = $false; ListType = 'System.Int32[]'; ItemType = 'System.Int32' }
+    ) {
+        param($IsRemote, $ListType, $ItemType)
+
+        $promptScript = {
+            param([bool]$IsRemote)
+
+            $ErrorActionPreference = 'Stop'
+            $field = [System.Management.Automation.Host.FieldDescription]::new('Numbers')
+            $field.SetParameterType([int[]])
+            # Simulate the remote-origin flag normally set by remoting, without requiring a remote session.
+            $remoteProperty = $field.GetType().GetProperty('IsFromRemoteHost', [System.Reflection.BindingFlags]'Instance,NonPublic')
+            $remoteProperty.SetValue($field, $IsRemote)
+            $fields = [System.Collections.ObjectModel.Collection[System.Management.Automation.Host.FieldDescription]]@($field)
+            $response = $Host.UI.Prompt('', '', $fields)
+            $values = $response['Numbers'].PSObject.BaseObject
+            $result = @{
+                ListType = $values.GetType().FullName
+                ItemTypes = @($values | ForEach-Object { $_.GetType().FullName })
+                Values = @($values)
+            }
+            [Console]::WriteLine('PROMPT_RESULT:' + ($result | ConvertTo-Json -Compress))
+        }
+
+        # A child ConsoleHost lets the test supply prompt answers through redirected stdin.
+        $command = "& { $promptScript } -IsRemote `$$IsRemote"
+        $encodedCommand = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
+        $startInfo = [ProcessStartInfo]@{
+            FileName = Join-Path -Path $PSHOME -ChildPath 'pwsh'
+            Arguments = "-NoLogo -NoProfile -OutputFormat Text -EncodedCommand $encodedCommand"
+            RedirectStandardInput = $true
+            RedirectStandardOutput = $true
+            RedirectStandardError = $true
+            UseShellExecute = $false
+        }
+
+        $process = [Process]::Start($startInfo)
+        try {
+            $outputTask = $process.StandardOutput.ReadToEndAsync()
+            $errorTask = $process.StandardError.ReadToEndAsync()
+            $process.StandardInput.WriteLine('42')
+            $process.StandardInput.WriteLine('43')
+            # An empty answer terminates array input.
+            $process.StandardInput.WriteLine('')
+            $process.StandardInput.Close()
+            $process.WaitForExit(15000) | Should -BeTrue -Because 'the array prompt should finish with redirected input'
+            $outputText = $outputTask.GetAwaiter().GetResult()
+            $errorText = $errorTask.GetAwaiter().GetResult()
+            $process.ExitCode | Should -Be 0 -Because $errorText
+            $errorText | Should -BeNullOrEmpty
+            # Ignore echoed input and prompt text; inspect only the structured result.
+            $resultLines = @($outputText -split '\r?\n' | Where-Object { $_.StartsWith('PROMPT_RESULT:') })
+            $resultLines.Count | Should -Be 1
+            $result = $resultLines[0].Substring('PROMPT_RESULT:'.Length) | ConvertFrom-Json
+            $result.ListType | Should -BeExactly $ListType
+            $result.ItemTypes.Count | Should -Be 2
+            $result.ItemTypes[0] | Should -BeExactly $ItemType
+            $result.ItemTypes[1] | Should -BeExactly $ItemType
+            $result.Values.Count | Should -Be 2
+            $result.Values[0].ToString() | Should -BeExactly '42'
+            $result.Values[1].ToString() | Should -BeExactly '43'
+        }
+        finally {
+            if (-not $process.HasExited) {
+                $process.Kill()
+                $process.WaitForExit()
+            }
+
+            $process.Dispose()
+        }
+    }
+}
+
 Describe "ConsoleHost unit tests" -tags "Feature" {
 
     BeforeAll {
