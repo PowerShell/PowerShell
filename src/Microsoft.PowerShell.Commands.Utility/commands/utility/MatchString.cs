@@ -1417,6 +1417,9 @@ namespace Microsoft.PowerShell.Commands
         /// </summary>
         private bool _doneProcessing;
 
+        // In quiet mode, whether $false was already written for input files that had no match.
+        private bool _quietFalseWritten;
+
         private ulong _inputRecordNumber;
 
         /// <summary>
@@ -1510,6 +1513,7 @@ namespace Microsoft.PowerShell.Commands
                     var foundMatch = ProcessFile(filename);
                     if (Quiet && foundMatch)
                     {
+                        _doneProcessing = true;
                         return;
                     }
                 }
@@ -1519,6 +1523,7 @@ namespace Microsoft.PowerShell.Commands
                 {
                     var res = List ? null : Boxed.False;
                     WriteObject(res);
+                    _quietFalseWritten = !List;
                 }
             }
             else
@@ -1715,7 +1720,13 @@ namespace Microsoft.PowerShell.Commands
             _globalContextTracker.TrackEOF();
             if (!_doneProcessing)
             {
-                FlushTrackerQueue(_globalContextTracker);
+                bool emitted = FlushTrackerQueue(_globalContextTracker);
+
+                // In quiet mode, report that none of the input objects matched.
+                if (!emitted && Quiet && !List && _inputRecordNumber > 0 && !_quietFalseWritten)
+                {
+                    WriteObject(false);
+                }
             }
         }
 
