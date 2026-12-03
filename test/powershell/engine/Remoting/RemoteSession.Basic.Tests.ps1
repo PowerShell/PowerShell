@@ -5,6 +5,7 @@
 param()
 
 Import-Module HelpersCommon
+Import-Module HelpersRemoting
 
 function GetRandomString()
 {
@@ -182,6 +183,282 @@ Describe "JEA session Get-Help test" -Tag @("CI", 'RequireAdminOnWindows') {
             Unregister-PSSessionConfiguration -Name $configurationName -Force -ErrorAction SilentlyContinue
             Remove-Item $RoleCapDirectory -Recurse -Force -ErrorAction SilentlyContinue
         }
+    }
+}
+
+Describe "Nested pipeline requests are not honored on a language-constrained endpoint" -Tags 'Feature','RequireAdminOnWindows' {
+    BeforeAll {
+        $skipTest = !$IsWindows -or !(Test-IsElevated) -or !(Test-CanWriteToPsHome)
+        if ($skipTest) {
+            Push-DefaultParameterValueStack @{ 'It:Skip' = $true }
+            return
+        }
+
+        # Outside a debugger stop, restricted endpoints must refuse client-driven nesting even
+        # when a trusted proxy temporarily raises the live language mode to FullLanguage.
+        # FullLanguage endpoints must continue to support nested pipelines.
+        function Invoke-BoundedPipeline {
+            param(
+                [System.Management.Automation.Runspaces.Pipeline] $Pipeline,
+                [int] $TimeoutSec = 30
+            )
+
+            # Nested pipelines require synchronous Invoke(). Run it on a worker so an unanswered
+            # request fails the test instead of blocking the Pester thread indefinitely.
+            $worker = [powershell]::Create()
+            $null = $worker.AddScript({
+                param($Pipeline)
+                try {
+                    @{ Result = $Pipeline.Invoke(); Error = $null }
+                }
+                catch {
+                    @{ Result = $null; Error = $_ }
+                }
+            }).AddArgument($Pipeline)
+            $async = $worker.BeginInvoke()
+
+            if (!$async.AsyncWaitHandle.WaitOne([timespan]::FromSeconds($TimeoutSec))) {
+                # Stop/Dispose can also block on an unanswered remoting request. Leave the worker
+                # and its runspace alone on this failure path.
+                return @{ TimedOut = $true; Result = $null; Error = $null }
+            }
+
+            try {
+                $invocation = @($worker.EndInvoke($async))[0]
+                return @{ TimedOut = $false; Result = $invocation.Result; Error = $invocation.Error }
+            }
+            finally {
+                $async.AsyncWaitHandle.Dispose()
+                $worker.Dispose()
+            }
+        }
+
+        function Invoke-NestedCommandWhileBusy {
+            param(
+                [string] $ConfigurationName,
+                [string] $NestedCommand,
+                [switch] $SkipBusyPipeline,
+                [switch] $NestedAsCommand
+            )
+
+            $runspace = $busy = $nested = $probe = $null
+            $timedOut = $sessionHung = $false
+            $terminalStates = 'Completed', 'Failed', 'Stopped'
+            try {
+                $runspace = New-RemoteRunspace -ConfigurationName $ConfigurationName
+                $busyState = 'NotStarted'
+                if (!$SkipBusyPipeline) {
+                    # NoLanguage endpoints reject script text. Invoke the parameter-restricted
+                    # Start-Sleep proxy as a command so the trusted proxy can actually run.
+                    $busy = $runspace.CreatePipeline()
+                    $busyCommand = [System.Management.Automation.Runspaces.Command]::new('Start-Sleep', $false)
+                    $busyCommand.Parameters.Add('Seconds', 10)
+                    $busy.Commands.Add($busyCommand)
+                    $busy.InvokeAsync()
+                    $null = Wait-UntilTrue -sb {
+                        $busy.PipelineStateInfo.State -eq 'Running' -or
+                            $terminalStates -contains $busy.PipelineStateInfo.State
+                    } -TimeoutInMilliseconds 30000 -IntervalInMilliseconds 500
+                    $busyState = $busy.PipelineStateInfo.State
+                    Start-Sleep -Seconds 2
+                }
+
+                if ($NestedAsCommand) {
+                    $nested = $runspace.CreateNestedPipeline()
+                    $nested.Commands.Add([System.Management.Automation.Runspaces.Command]::new($NestedCommand, $false))
+                }
+                else {
+                    $nested = $runspace.CreateNestedPipeline($NestedCommand, $false)
+                }
+
+                $invocation = Invoke-BoundedPipeline -Pipeline $nested
+                $timedOut = $invocation.TimedOut
+                $sessionUsable = $false
+                $sessionError = $null
+                if (!$timedOut) {
+                    if ($null -ne $busy) {
+                        $busy.StopAsync()
+                        $sessionHung = !(Wait-UntilTrue -sb {
+                            $terminalStates -contains $busy.PipelineStateInfo.State
+                        } -TimeoutInMilliseconds 10000 -IntervalInMilliseconds 250)
+                    }
+
+                    if (!$sessionHung) {
+                        $probe = $runspace.CreatePipeline()
+                        $probeCommand = [System.Management.Automation.Runspaces.Command]::new('Get-Command', $false)
+                        $probeCommand.Parameters.Add('Name', 'Start-Sleep')
+                        $probe.Commands.Add($probeCommand)
+                        $probeResult = Invoke-BoundedPipeline -Pipeline $probe
+                        $sessionHung = $probeResult.TimedOut
+                        $sessionError = $probeResult.Error
+                        $sessionUsable = !$sessionHung -and $null -eq $sessionError -and @($probeResult.Result).Count -gt 0
+                    }
+                }
+
+                return @{
+                    Result        = $invocation.Result
+                    Error         = $invocation.Error
+                    BusyState     = $busyState
+                    TimedOut      = $timedOut
+                    SessionUsable = $sessionUsable
+                    SessionError  = $sessionError
+                }
+            }
+            finally {
+                # As with the worker, do not dispose a runspace whose invocation timed out.
+                if (!$timedOut -and !$sessionHung) {
+                    if ($null -ne $busy) {
+                        $busy.StopAsync()
+                        $sessionHung = !(Wait-UntilTrue -sb {
+                            $terminalStates -contains $busy.PipelineStateInfo.State
+                        } -TimeoutInMilliseconds 10000 -IntervalInMilliseconds 250)
+                    }
+
+                    if (!$sessionHung) {
+                        if ($null -ne $probe) { $probe.Dispose() }
+                        if ($null -ne $nested) { $nested.Dispose() }
+                        if ($null -ne $busy) { $busy.Dispose() }
+                        if ($null -ne $runspace) { $runspace.Dispose() }
+                    }
+                }
+            }
+        }
+
+        function Get-NestedInvocationErrorIdentity {
+            param($Record)
+
+            if ($null -eq $Record) { return '' }
+
+            # PSRP can flatten the refusal to RemoteException. Include the message to distinguish
+            # it from an unrelated NoLanguage parser error.
+            $parts = [System.Collections.Generic.List[string]]::new()
+            $parts.Add([string]$Record.FullyQualifiedErrorId)
+            $exception = $Record.Exception
+            while ($null -ne $exception) {
+                $parts.Add($exception.GetType().FullName)
+                $parts.Add([string]$exception.Message)
+                if ($exception.SerializedRemoteException) {
+                    $parts.Add($exception.SerializedRemoteException.GetType().FullName)
+                    $parts.Add([string]$exception.SerializedRemoteException.Message)
+                }
+
+                $exception = $exception.InnerException
+            }
+
+            return $parts -join ' '
+        }
+
+        $configurationNames = @()
+        $configName = 'NestedInvocationNoLanguage-' + [guid]::NewGuid().ToString('N')
+        $clConfigName = 'NestedInvocationConstrainedLanguage-' + [guid]::NewGuid().ToString('N')
+        $constrained = $constrainedIdle = $constrainedCommand = $null
+        $constrainedLanguage = $constrainedStopArgsWithTrailing = $unconstrained = $null
+        $setupError = $null
+
+        try {
+            Enable-PSRemoting -SkipNetworkProfileCheck -ErrorAction Stop
+            $configPath = Join-Path $TestDrive "$configName.pssc"
+            New-PSSessionConfigurationFile -Path $configPath `
+                -SessionType RestrictedRemoteServer `
+                -LanguageMode NoLanguage `
+                -VisibleCmdlets 'Get-Command', @{ Name = 'Start-Sleep'; Parameters = @{ Name = 'Seconds' } } `
+                -ErrorAction Stop
+            $null = Register-PSSessionConfiguration -Name $configName -Path $configPath -Force -ErrorAction Stop
+            $configurationNames += $configName
+
+            $clConfigPath = Join-Path $TestDrive "$clConfigName.pssc"
+            New-PSSessionConfigurationFile -Path $clConfigPath `
+                -SessionType RestrictedRemoteServer `
+                -LanguageMode ConstrainedLanguage `
+                -VisibleCmdlets 'Get-Command', @{ Name = 'Start-Sleep'; Parameters = @{ Name = 'Seconds' } } `
+                -ErrorAction Stop
+            $null = Register-PSSessionConfiguration -Name $clConfigName -Path $clConfigPath -Force -ErrorAction Stop
+            $configurationNames += $clConfigName
+
+            $constrained = Invoke-NestedCommandWhileBusy -ConfigurationName $configName -NestedCommand '1+1'
+            $constrainedIdle = Invoke-NestedCommandWhileBusy -ConfigurationName $configName -NestedCommand '1+1' -SkipBusyPipeline
+            $constrainedCommand = Invoke-NestedCommandWhileBusy -ConfigurationName $configName -NestedCommand 'Get-Command' -NestedAsCommand
+            $constrainedStopArgsWithTrailing = Invoke-NestedCommandWhileBusy -ConfigurationName $configName -NestedCommand '__Get-PSDebuggerStopArgs; 1+1'
+            $constrainedLanguage = Invoke-NestedCommandWhileBusy -ConfigurationName $clConfigName -NestedCommand '1+1'
+            $unconstrained = Invoke-NestedCommandWhileBusy -NestedCommand '1+1'
+        }
+        catch {
+            # Report setup/probe failures as a named test rather than losing all assertions.
+            $setupError = $_
+        }
+    }
+
+    AfterAll {
+        if ($skipTest) {
+            Pop-DefaultParameterValueStack
+            return
+        }
+
+        foreach ($configurationName in $configurationNames) {
+            Unregister-PSSessionConfiguration -Name $configurationName -Force -ErrorAction Continue
+        }
+    }
+
+    It "registers the test endpoints and runs every probe" {
+        $setupError | Should -BeNullOrEmpty
+    }
+
+    It "runs the trusted proxy while the nested request is sent" {
+        $constrained.BusyState | Should -Be 'Running'
+    }
+
+    It "answers the nested request promptly instead of blocking" {
+        $constrained.TimedOut | Should -BeFalse
+    }
+
+    It "refuses the nested request rather than silently producing nothing" {
+        $constrained.Error | Should -Not -BeNullOrEmpty
+        Get-NestedInvocationErrorIdentity $constrained.Error | Should -Match 'Creation of nested pipelines is not supported'
+    }
+
+    It "does not return the refused expression's result" {
+        @($constrained.Result) | Should -Not -Contain 2
+    }
+
+    It "leaves the session usable after refusing a request" {
+        $constrained.SessionUsable | Should -BeTrue
+    }
+
+    It "refuses a nested request on an idle runspace too" {
+        # The public API can reject this locally. As in the original scenario, only assert that
+        # the request neither blocks nor evaluates the expression, not a particular server error.
+        $constrainedIdle.TimedOut | Should -BeFalse
+        $constrainedIdle.Error | Should -Not -BeNullOrEmpty
+        @($constrainedIdle.Result) | Should -Not -Contain 2
+    }
+
+    It "refuses a nested non-script command on a constrained endpoint" {
+        $constrainedCommand.TimedOut | Should -BeFalse
+        $constrainedCommand.Error | Should -Not -BeNullOrEmpty
+        Get-NestedInvocationErrorIdentity $constrainedCommand.Error | Should -Match 'Creation of nested pipelines is not supported'
+    }
+
+    It "refuses the nested request on a ConstrainedLanguage endpoint" {
+        $constrainedLanguage.TimedOut | Should -BeFalse
+        $constrainedLanguage.Error | Should -Not -BeNullOrEmpty
+        Get-NestedInvocationErrorIdentity $constrainedLanguage.Error | Should -Match 'Creation of nested pipelines is not supported'
+    }
+
+    It "refuses a nested script that only starts with the debugger stop-args command" {
+        $constrainedStopArgsWithTrailing.TimedOut | Should -BeFalse
+        $constrainedStopArgsWithTrailing.Error | Should -Not -BeNullOrEmpty
+        Get-NestedInvocationErrorIdentity $constrainedStopArgsWithTrailing.Error | Should -Match 'Creation of nested pipelines is not supported'
+        @($constrainedStopArgsWithTrailing.Result) | Should -Not -Contain 2
+    }
+
+    It "still honors nested pipelines on an unconstrained endpoint" {
+        $unconstrained.TimedOut | Should -BeFalse
+        $unconstrained.Error | Should -BeNullOrEmpty
+        @($unconstrained.Result) | Should -Contain 2
+    }
+
+    It "leaves an unconstrained session usable afterwards" {
+        $unconstrained.SessionUsable | Should -BeTrue
     }
 }
 

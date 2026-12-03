@@ -612,6 +612,18 @@ namespace System.Management.Automation
 
             // Now that the server side runspace is set up allow the secondary handler to run.
             HandleRunspaceCreatedForTypeTable(sender, args);
+
+            // Capture the effective language mode after lockdown enforcement and startup scripts, before
+            // client commands run. IsClientNestedInvocationAllowed uses this snapshot because the live mode
+            // can be temporarily elevated by a trusted proxy, while the configured InitialSessionState mode
+            // may not reflect restrictions applied by lockdown or startup scripts.
+            //
+            // Capture only the first runspace's mode, assuming the shared endpoint configuration initializes
+            // all pool runspaces with the same language mode.
+            if (!_effectiveEndpointLanguageMode.HasValue)
+            {
+                _effectiveEndpointLanguageMode = args.Runspace.ExecutionContext.LanguageMode;
+            }
         }
 
         private void InvokeStartupScripts(RunspaceCreatedEventArgs args)
@@ -721,6 +733,8 @@ namespace System.Management.Automation
                 isNested = RemotingDecoder.GetIsNested(data.Data);
             }
 
+            bool isDebuggerStopArgsCommand = false;
+
             // Perform pre-processing of command for over the wire debugging commands.
             if (_serverRemoteDebugger != null)
             {
@@ -730,7 +744,12 @@ namespace System.Management.Automation
 
                 try
                 {
-                    var result = PreProcessDebuggerCommand(powershell.Commands, _serverRemoteDebugger, preProcessOutput, out commandArgument);
+                    var result = PreProcessDebuggerCommand(powershell, _serverRemoteDebugger, preProcessOutput, out commandArgument);
+
+                    // "__Get-PSDebuggerStopArgs" is the only recognized debugger protocol command that requires pipeline execution after preprocessing.
+                    // PreProcessDebuggerCommand has rewritten it into a server-generated Invoke-Command (carrying no client-supplied script) that still
+                    // needs to run. Use the preprocessing result to identify this query so the nested-invocation guard below can allow it.
+                    isDebuggerStopArgsCommand = result is PreProcessCommandResult.GetDebuggerStopArgs;
 
                     switch (result)
                     {
@@ -880,6 +899,22 @@ namespace System.Management.Automation
                     ServerPowerShellDataStructureHandler psHandler = DataStructureHandler.GetPowerShellDataStructureHandler();
                     if (psHandler != null)
                     {
+                        // An existing invocation is registered with this single-runspace pool, though it may not
+                        // be executing at this instant. Use the steppable route if endpoint policy allows nesting.
+                        if (!IsClientNestedInvocationAllowed(isDebuggerStopArgsCommand))
+                        {
+                            RunRefusedNestedInvocation(
+                                powershell,
+                                noInput,
+                                data,
+                                apartmentState,
+                                hostInfo,
+                                streamOptions,
+                                addToHistory);
+
+                            return;
+                        }
+
                         // Have steppable invocation request.
                         powershell.SetIsNested(false);
                         // Execute command concurrently
@@ -900,6 +935,20 @@ namespace System.Management.Automation
                         spDriver.Start();
                         return;
                     }
+                }
+
+                if (!IsClientNestedInvocationAllowed(isDebuggerStopArgsCommand))
+                {
+                    RunRefusedNestedInvocation(
+                        powershell,
+                        noInput,
+                        data,
+                        apartmentState,
+                        hostInfo,
+                        streamOptions,
+                        addToHistory);
+
+                    return;
                 }
 
                 // Allow command to run as non-nested and non-stepping.
@@ -927,6 +976,82 @@ namespace System.Management.Automation
             _inputCollection = driver.InputCollection;
             driver.Start();
         }
+
+        /// <summary>
+        /// Determines whether a client-supplied 'IsNested' request may proceed through a non-debugger execution path.
+        /// </summary>
+        /// <remarks>
+        /// On a restricted endpoint, a trusted FullLanguage proxy can temporarily raise the active runspace's 'ExecutionContext.LanguageMode'.
+        /// A client that holds the proxy in a host callback can submit a nested request whose steppable pipeline runs against that elevated context,
+        /// escaping the endpoint's language restrictions.
+        ///
+        /// For requests reaching the local steppable or ordinary pool fallback paths, nesting is refused unless the endpoint's captured effective
+        /// language mode is 'FullLanguage', except for the fixed debugger-stop query described below. An unknown mode is also refused.
+        ///
+        /// This policy applies both to steppable execution and to the fallback that would clear 'IsNested' and invoke through the runspace pool.
+        /// Ordinary pool execution does not borrow the active pipeline's frame, but allowing that fallback would make acceptance depend on pool
+        /// size and handler availability. Uniform refusal gives clients a predictable contract.
+        ///
+        /// Requests serviced through the existing debugger-stop routes bypass this helper and retain their existing behavior, including
+        /// 'UseFullLanguageModeInDebugger'. Remote debugging on a restricted endpoint is treated as a privileged capability.
+        ///
+        /// The effective endpoint mode is captured during runspace setup after lockdown enforcement and startup scripts. Unlike the live mode, this
+        /// snapshot is not affected by a proxy's temporary elevation.
+        ///
+        /// The fixed query for existing debugger-stop information is also permitted; it does not initiate a debugger stop. Preprocessing must have
+        /// recognized the exact '__Get-PSDebuggerStopArgs' protocol command, replaced the primary commands with the server-generated query, and cleared
+        /// 'ExtraCommands' before this exemption is used.
+        ///
+        /// Refused requests are reported as failed invocations without executing the submitted commands, using 'RunTerminatingErrorCommand'.
+        /// </remarks>
+        private bool IsClientNestedInvocationAllowed(bool isDebuggerStopArgsCommand)
+        {
+            if (isDebuggerStopArgsCommand)
+            {
+                return true;
+            }
+
+            // Compare against the effective language mode captured during runspace setup (see '_effectiveEndpointLanguageMode').
+            // Anything other than FullLanguage is refused - including an endpoint constrained only by a startup script,
+            // and a FullLanguage endpoint forced to ConstrainedLanguage by WDAC/Device Guard lock down.
+            // A null snapshot (setup not observed) is not FullLanguage and is likewise refused, so the guard fails closed.
+            return _effectiveEndpointLanguageMode == PSLanguageMode.FullLanguage;
+        }
+
+        /// <summary>
+        /// Refuses a client nested request without running it, reporting a terminating 'PSNotSupportedException' to the client.
+        /// </summary>
+        private void RunRefusedNestedInvocation(
+            PowerShell powershell,
+            bool noInput,
+            RemoteDataObject<PSObject> data,
+            ApartmentState apartmentState,
+            HostInfo hostInfo,
+            RemoteStreamOptions streamOptions,
+            bool addToHistory)
+        {
+            ServerPowerShellDriver refusedDriver = new ServerPowerShellDriver(
+                powershell,
+                null,
+                noInput,
+                data.PowerShellId,
+                data.RunspacePoolId,
+                this,
+                apartmentState,
+                hostInfo,
+                streamOptions,
+                addToHistory,
+                null);
+
+            refusedDriver.RunTerminatingErrorCommand(
+                new PSNotSupportedException(RemotingErrorIdStrings.NestedPipelineNotSupported));
+        }
+
+        // Effective endpoint language mode, captured once from the first runspace in 'HandleRunspaceCreated',
+        // after lockdown enforcement and startup scripts but before client commands run.
+        //  - Unlike the live mode, this snapshot is unaffected by a trusted proxy's temporary elevation.
+        //  - Unlike the configured InitialSessionState mode, it reflects restrictions applied during initialization.
+        private PSLanguageMode? _effectiveEndpointLanguageMode;
 
         private bool? _initialSessionStateIncludesGetCommandWithListImportedSwitch;
         private readonly object _initialSessionStateIncludesGetCommandWithListImportedSwitchLock = new object();
@@ -1197,8 +1322,7 @@ namespace System.Management.Automation
         private enum PreProcessCommandResult
         {
             /// <summary>
-            /// No debugger pre-processing. "Get" commands use this so that the
-            /// data they retrieve can be sent back to the caller.
+            /// No debugger pre-processing.
             /// </summary>
             None = 0,
 
@@ -1207,6 +1331,11 @@ namespace System.Management.Automation
             /// the debugger state was not correct.
             /// </summary>
             ValidNotProcessed,
+
+            /// <summary>
+            /// GetDebuggerStopArgs.
+            /// </summary>
+            GetDebuggerStopArgs,
 
             /// <summary>
             /// SetDebuggerAction.
@@ -1249,13 +1378,13 @@ namespace System.Management.Automation
         /// Pre-processor for debugger commands.
         /// Parses special debugger commands and converts to equivalent script for remote execution as needed.
         /// </summary>
-        /// <param name="commands">The PSCommand.</param>
+        /// <param name="powershell">The PowerShell object.</param>
         /// <param name="serverRemoteDebugger">The debugger that can be used to invoke debug operations via API.</param>
         /// <param name="preProcessOutput">A Collection that can be used to send output to the client.</param>
         /// <param name="commandArgument">Command argument.</param>
         /// <returns>PreProcessCommandResult type if preprocessing occurred.</returns>
         private static PreProcessCommandResult PreProcessDebuggerCommand(
-            PSCommand commands,
+            PowerShell powershell,
             ServerRemoteDebugger serverRemoteDebugger,
             Collection<object> preProcessOutput,
             out DebuggerCommandArgument commandArgument)
@@ -1263,6 +1392,7 @@ namespace System.Management.Automation
             commandArgument = new DebuggerCommandArgument();
             PreProcessCommandResult result = PreProcessCommandResult.None;
 
+            PSCommand commands = powershell.Commands;
             if (commands.Commands.Count == 0 || commands.Commands[0].IsScript)
             {
                 return result;
@@ -1282,7 +1412,16 @@ namespace System.Management.Automation
                     return PreProcessCommandResult.ValidNotProcessed;
                 }
 
-                ReplaceVirtualCommandWithScript(commands, "$host.Runspace.Debugger.GetDebuggerStopArgs()");
+                ScriptBlock scriptBlock = ScriptBlock.Create("$host.Runspace.Debugger.GetDebuggerStopArgs()");
+                scriptBlock.LanguageMode = PSLanguageMode.FullLanguage;
+                commands.Clear();
+                commands.AddCommand("Invoke-Command")
+                        .AddParameter("ScriptBlock", scriptBlock)
+                        .AddParameter("NoNewScope", true);
+
+                // Drop any additional client pipelines batched with it so they cannot run alongside the trusted server script.
+                powershell.ExtraCommands.Clear();
+                result = PreProcessCommandResult.GetDebuggerStopArgs;
             }
             else if (commandText.Equals(RemoteDebuggingCommands.SetDebuggerAction, StringComparison.OrdinalIgnoreCase))
             {
@@ -1303,8 +1442,7 @@ namespace System.Management.Automation
                 }
 
                 DebuggerResumeAction? resumeAction = null;
-                PSObject resumeObject = command.Parameters[0].Value as PSObject;
-                if (resumeObject != null)
+                if (command.Parameters[0].Value is PSObject resumeObject)
                 {
                     try
                     {
@@ -1331,8 +1469,7 @@ namespace System.Management.Automation
                 }
 
                 DebugModes? mode = null;
-                PSObject modeObject = command.Parameters[0].Value as PSObject;
-                if (modeObject != null)
+                if (command.Parameters[0].Value is PSObject modeObject)
                 {
                     try
                     {
@@ -1374,8 +1511,7 @@ namespace System.Management.Automation
                 }
 
                 UnhandledBreakpointProcessingMode? mode = null;
-                PSObject modeObject = command.Parameters[0].Value as PSObject;
-                if (modeObject != null)
+                if (command.Parameters[0].Value is PSObject modeObject)
                 {
                     try
                     {
@@ -1512,16 +1648,6 @@ namespace System.Management.Automation
             }
 
             return result;
-        }
-
-        private static void ReplaceVirtualCommandWithScript(PSCommand commands, string script)
-        {
-            ScriptBlock scriptBlock = ScriptBlock.Create(script);
-            scriptBlock.LanguageMode = PSLanguageMode.FullLanguage;
-            commands.Clear();
-            commands.AddCommand("Invoke-Command")
-                    .AddParameter("ScriptBlock", scriptBlock)
-                    .AddParameter("NoNewScope", true);
         }
 
         private static T GetParameter<T>(Command command, string parameterName)
