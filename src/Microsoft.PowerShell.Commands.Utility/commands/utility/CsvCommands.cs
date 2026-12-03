@@ -5,6 +5,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.IO;
@@ -597,6 +598,13 @@ namespace Microsoft.PowerShell.Commands
         public string[] Header { get; set; }
 
         /// <summary>
+        /// Gets or sets a value indicating whether each row is output as an ordered hashtable
+        /// instead of a custom object.
+        /// </summary>
+        [Parameter]
+        public SwitchParameter AsHashtable { get; set; }
+
+        /// <summary>
         /// Gets or sets encoding optional flag.
         /// </summary>
         [Parameter]
@@ -655,7 +663,7 @@ namespace Microsoft.PowerShell.Commands
                 {
                     using (StreamReader streamReader = PathUtils.OpenStreamReader(this, path, this.Encoding, _isLiteralPath))
                     {
-                        ImportCsvHelper helper = new(this, Delimiter, Header, null /* typeName */, streamReader);
+                        ImportCsvHelper helper = new(this, Delimiter, Header, null /* typeName */, streamReader, AsHashtable);
 
                         try
                         {
@@ -818,6 +826,13 @@ namespace Microsoft.PowerShell.Commands
         public string[] Header { get; set; }
 
         /// <summary>
+        /// Gets or sets a value indicating whether each row is output as an ordered hashtable
+        /// instead of a custom object.
+        /// </summary>
+        [Parameter]
+        public SwitchParameter AsHashtable { get; set; }
+
+        /// <summary>
         /// Avoid writing out duplicate warning messages when there are one or more unspecified names.
         /// </summary>
         private bool _alreadyWarnedUnspecifiedNames = false;
@@ -844,7 +859,7 @@ namespace Microsoft.PowerShell.Commands
                 using (MemoryStream memoryStream = new(Encoding.Unicode.GetBytes(inputObject.ToString())))
                 using (StreamReader streamReader = new(memoryStream, System.Text.Encoding.Unicode))
                 {
-                    ImportCsvHelper helper = new(this, Delimiter, Header, _typeName, streamReader);
+                    ImportCsvHelper helper = new(this, Delimiter, Header, _typeName, streamReader, AsHashtable);
 
                     try
                     {
@@ -1261,13 +1276,18 @@ namespace Microsoft.PowerShell.Commands
         /// </summary>
         private readonly StreamReader _sr;
 
+        /// <summary>
+        /// Output each row as an ordered hashtable instead of a custom object.
+        /// </summary>
+        private readonly bool _asHashtable;
+
         // Initial sizes of the value list and the line stringbuilder.
         // Set to reasonable initial sizes. They may grow beyond these,
         // but this will prevent a few reallocations.
         private const int ValueCountGuestimate = 16;
         private const int LineLengthGuestimate = 256;
 
-        internal ImportCsvHelper(PSCmdlet cmdlet, char delimiter, IList<string> header, string typeName, StreamReader streamReader)
+        internal ImportCsvHelper(PSCmdlet cmdlet, char delimiter, IList<string> header, string typeName, StreamReader streamReader, bool asHashtable = false)
         {
             ArgumentNullException.ThrowIfNull(cmdlet);
             ArgumentNullException.ThrowIfNull(streamReader);
@@ -1277,6 +1297,7 @@ namespace Microsoft.PowerShell.Commands
             Header = header;
             TypeName = typeName;
             _sr = streamReader;
+            _asHashtable = asHashtable;
         }
 
         #endregion constructor
@@ -1387,6 +1408,12 @@ namespace Microsoft.PowerShell.Commands
                 if (values.Count == 1 && string.IsNullOrEmpty(values[0]))
                 {
                     // skip the blank lines
+                    continue;
+                }
+
+                if (_asHashtable)
+                {
+                    _cmdlet.WriteObject(BuildOrderedDictionary(Header, values));
                     continue;
                 }
 
@@ -1750,6 +1777,35 @@ namespace Microsoft.PowerShell.Commands
                 result.TypeNames.Clear();
                 result.TypeNames.Add(type);
                 result.TypeNames.Add(ImportExportCSVHelper.CSVTypePrefix + type);
+            }
+
+            return result;
+        }
+
+        private OrderedDictionary BuildOrderedDictionary(IList<string> names, List<string> values)
+        {
+            // Case-insensitive keys, to match PowerShell's [ordered]@{} hashtables.
+            OrderedDictionary result = new(names.Count, StringComparer.OrdinalIgnoreCase);
+            int unspecifiedNameIndex = 1;
+            for (int i = 0; i < names.Count; i++)
+            {
+                string name = names[i];
+
+                // Use a default name ("H1", "H2", ...) for empty headers, as for custom objects.
+                if (string.IsNullOrEmpty(name))
+                {
+                    name = UnspecifiedName + unspecifiedNameIndex;
+                    unspecifiedNameIndex++;
+                }
+
+                // If no value was present in the CSV, use null, as for custom objects.
+                result.Add(name, i < values.Count ? values[i] : null);
+            }
+
+            if (!_alreadyWarnedUnspecifiedName && unspecifiedNameIndex != 1)
+            {
+                _cmdlet.WriteWarning(CsvCommandStrings.UseDefaultNameForUnspecifiedHeader);
+                _alreadyWarnedUnspecifiedName = true;
             }
 
             return result;
