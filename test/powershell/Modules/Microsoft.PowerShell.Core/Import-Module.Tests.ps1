@@ -421,7 +421,6 @@ Describe "Import-Module with a manifest that has tags" -Tags "CI" {
     }
 
     It "Lists each tag only once" {
-        # https://github.com/PowerShell/PowerShell/issues/17759
         $module = Import-Module (Join-Path $moduleDir "TagsModule.psd1") -PassThru -Force
         $module.Tags | Should -Be @("one", "two")
     }
