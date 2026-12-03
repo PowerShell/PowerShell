@@ -41,6 +41,8 @@ function script:Reset-ServiceShim {
         [string]$LaterStdout = "",
         [string]$DescriptionDelay = "",
         [string]$GoneAfter = "",
+        [string]$QueryHang = "",
+        [switch]$TemplateFails,
         [switch]$Vanish
     )
 
@@ -73,6 +75,8 @@ function script:Reset-ServiceShim {
     $env:PS_SERVICE_SHIM_LATER_STDOUT = $LaterStdout
     $env:PS_SERVICE_SHIM_DESC_DELAY = $DescriptionDelay
     $env:PS_SERVICE_SHIM_GONE_AFTER = $GoneAfter
+    $env:PS_SERVICE_SHIM_QUERY_HANG = $QueryHang
+    $env:PS_SERVICE_SHIM_TEMPLATE_FAILS = if ($TemplateFails) { "1" } else { "" }
     $env:PS_SERVICE_SHIM_VANISH = if ($Vanish) { "1" } else { "" }
 
     # the launchd domain of the caller as 'launchctl managername' reports it: the system
@@ -293,6 +297,19 @@ emit_unit() {
         if [ "$1" = "$unit" ]; then filestate="$2"; fi
     done <<< "$PS_SERVICE_SHIM_UF_STDOUT"
     [ "$filestate" = "alias" ] && filestate=""
+    # an instance of an installed template is known from the template alone, also when it was
+    # never loaded: asked about, it is reported loaded, without a unit file state of its own
+    if [ -z "$load" ] && [ -z "$filestate" ]; then
+        case "$unit" in
+            *@*)
+                base="${unit%.service}"
+                template="${base%@*}@.service"
+                while IFS= read -r line; do
+                    set -- $line
+                    if [ "$1" = "$template" ]; then load="loaded"; active="inactive"; sub="dead"; description="$unit"; fi
+                done <<< "$PS_SERVICE_SHIM_UF_STDOUT" ;;
+        esac
+    fi
     if [ -z "$load" ] && [ -n "$filestate" ]; then load="loaded"; fi
     state="$(unit_state "$unit")"
     if [ -n "$state" ]; then active="${state% *}"; sub="${state#* }"; fi
@@ -392,6 +409,15 @@ case "$1" in
                 elif [ -n "$PS_SERVICE_SHIM_SHOW_STDOUT" ]; then
                     stdout="$PS_SERVICE_SHIM_SHOW_STDOUT"
                 else
+                    # a template, 'getty@.service', is no unit the manager knows: asked about
+                    # one, it fails instead of reporting a load state
+                    if [ -n "$PS_SERVICE_SHIM_TEMPLATE_FAILS" ]; then
+                        case "${!#}" in
+                            *@.service) printf 'Unit %s not found.\n' "${!#}" >&2; exit 1 ;;
+                        esac
+                    fi
+                    # a manager that takes a while to answer a query
+                    if [ -n "$PS_SERVICE_SHIM_QUERY_HANG" ]; then sleep "$PS_SERVICE_SHIM_QUERY_HANG"; fi
                     # the unit name follows '--'. Like the real manager, a unit that doesn't
                     # exist is reported by its load state, not failed.
                     emit_unit "${!#}"
@@ -494,7 +520,8 @@ exec "${@:2}"
             "PS_SERVICE_SHIM_STATUS_EXIT", "PS_SERVICE_SHIM_OP_STDOUT", "PS_SERVICE_SHIM_LINGER",
             "PS_SERVICE_SHIM_LIST_FAILS", "PS_SERVICE_SHIM_STATUS_SILENT", "PS_SERVICE_SHIM_RELAUNCH",
             "PS_SERVICE_SHIM_QUERY_FAILS", "PS_SERVICE_SHIM_LATER_STDOUT", "PS_SERVICE_SHIM_DESC_DELAY",
-            "PS_SERVICE_SHIM_SHOW_TABLE", "PS_SERVICE_SHIM_VANISH", "PS_SERVICE_SHIM_GONE_AFTER") {
+            "PS_SERVICE_SHIM_SHOW_TABLE", "PS_SERVICE_SHIM_VANISH", "PS_SERVICE_SHIM_GONE_AFTER",
+            "PS_SERVICE_SHIM_QUERY_HANG", "PS_SERVICE_SHIM_TEMPLATE_FAILS") {
             Remove-Item "Env:\$variable" -ErrorAction SilentlyContinue
         }
 
@@ -873,6 +900,56 @@ exec "${@:2}"
             @($log | Where-Object { $_ -cmatch "^stop --no-ask-password -- Foo\.service$" }).Count | Should -Be 0
         }
 
+        It "a literal with the unit suffix doesn't name an instance a template can provide in its place" {
+            # 'worker@.service' is installed and 'worker@one.service' is loaded. systemd also
+            # knows 'worker@one.service.service', from the template alone: that isn't a service
+            # named 'worker@one.service', and doesn't keep the literal from the listed one.
+            Reset-ServiceShim -Stdout "worker@one.service loaded active running Worker" `
+                -UnitFilesStdout "worker@.service enabled enabled" -PolkitAuthorized
+
+            (Get-Service -Name "worker@one.service").Name | Should -Be "worker@one"
+
+            Stop-Service -Name "worker@one.service" -Exclude "worker@one.service" -ErrorAction Stop
+            @((Get-InvocationLog) | Where-Object { $_ -cmatch "^stop --no-ask-password -- worker@one\.service$" }).Count | Should -Be 0
+        }
+
+        It "a template's name is that of no service, and isn't asked about" {
+            # 'getty@.service' is a template: its instances are the units. Asked about the
+            # template itself, systemctl fails instead of reporting a load state.
+            Reset-ServiceShim -Stdout "a.service loaded active running A`nb.service loaded active running B" `
+                -UnitFilesStdout "getty@.service enabled enabled" -TemplateFails
+
+            $services = Get-Service a, 'getty@', b -ErrorVariable errors -ErrorAction SilentlyContinue
+
+            # a missing service is an error for that name alone, and the others are given
+            ($services.Name -join ",") | Should -Be "a,b"
+            @($errors).Count | Should -Be 1
+            $errors[0].FullyQualifiedErrorId | Should -Be "NoServiceFoundForGivenName,Microsoft.PowerShell.Commands.GetServiceCommand"
+            @((Get-InvocationLog) | Where-Object { $_ -match "getty@" }).Count | Should -Be 0
+        }
+
+        It "a daemon that goes on running without its unit file is a service all the same" {
+            # After its unit file is removed and systemd reloads, a daemon is listed as
+            # 'not-found active running'. It can be stopped like any other.
+            Reset-ServiceShim -Stdout "ghost.service not-found active running Ghost`nother.service loaded active running Other" -PolkitAuthorized
+
+            $ghost = Get-Service -Name ghost
+            $ghost.Status.ToString() | Should -Be "Running"
+            $ghost.StartType | Should -Be $null
+
+            Stop-Service -Name * -ErrorAction Stop
+            $log = Get-InvocationLog
+            @($log | Where-Object { $_ -cmatch "^stop --no-ask-password -- ghost\.service$" }).Count | Should -Be 1
+            @($log | Where-Object { $_ -cmatch "^stop --no-ask-password -- other\.service$" }).Count | Should -Be 1
+
+            # A saved object of it says it's running too, once its unit file is gone.
+            Reset-ServiceShim -Stdout "ghost.service loaded active running Ghost"
+            $saved = Get-Service -Name ghost
+            Reset-ServiceShim -Stdout "ghost.service not-found active running Ghost"
+            $saved.Refresh()
+            $saved.Status.ToString() | Should -Be "Running"
+        }
+
         It "a literal is resolved by the unit queries when every listing fails" {
             # Only systemd is there, so nothing can answer a listing once its listings fail.
             $launchctlShim = Join-Path $script:shimDir "launchctl"
@@ -942,6 +1019,28 @@ exec "${@:2}"
             }
 
             $thrown.GetType().FullName | Should -Be "System.TimeoutException"
+        }
+
+        It "the timeout of a wait ends a query of the manager that doesn't answer in time" {
+            # The manager takes six seconds to answer a query here. The wait is given less
+            # than two: the query is ended with it, instead of the wait taking notice of the
+            # deadline only once the answer is in.
+            Reset-ServiceShim -Stdout "a.service loaded active running A" -QueryHang 6
+            $service = Get-Service -Name "a"
+
+            $watch = [System.Diagnostics.Stopwatch]::StartNew()
+            $thrown = $null
+            try {
+                $service.WaitForStatus([System.ServiceProcess.ServiceControllerStatus]::Stopped, [TimeSpan]::FromMilliseconds(800))
+            } catch {
+                $thrown = $_.Exception
+                while ($thrown.InnerException) { $thrown = $thrown.InnerException }
+            }
+            $watch.Stop()
+
+            # System.TimeoutException is what the shared cmdlet code handles on Unix
+            $thrown.GetType().FullName | Should -Be "System.TimeoutException"
+            $watch.Elapsed.TotalSeconds | Should -BeLessThan 4
         }
 
         It "the shim counts its listings without mapfile, as the bash of macOS has none" {

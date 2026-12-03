@@ -332,12 +332,11 @@ namespace Microsoft.PowerShell.Commands
             }
 
             string loadState = tokens[1];
-            if (loadState == "not-found")
+            string activeState = tokens[2];
+            if (IsUnknownToManager(loadState, activeState))
             {
                 return null;
             }
-
-            string activeState = tokens[2];
             string subState = tokens[3];
             string description = tokens.Length > 4 ? tokens[4].Trim() : string.Empty;
             string name = RemoveServiceSuffix(tokens[0]);
@@ -379,6 +378,20 @@ namespace Microsoft.PowerShell.Commands
         }
 
         /// <summary>
+        /// Tells whether a unit systemd reports as not found is one it doesn't have at all.
+        /// A daemon whose unit file was removed goes on running, and is reported as not found
+        /// and active: that one it still has, and it is a service like any other.
+        /// </summary>
+        /// <param name="loadState">The load state the manager reported.</param>
+        /// <param name="activeState">The active state the manager reported, if any.</param>
+        private static bool IsUnknownToManager(string loadState, string? activeState)
+        {
+            return string.Equals(loadState, "not-found", StringComparison.OrdinalIgnoreCase)
+                && (string.IsNullOrEmpty(activeState)
+                    || string.Equals(activeState, "inactive", StringComparison.OrdinalIgnoreCase));
+        }
+
+        /// <summary>
         /// Creates a service from the output of 'systemctl show &lt;unit&gt; --property=...'
         /// for a single unit.
         /// </summary>
@@ -392,7 +405,7 @@ namespace Microsoft.PowerShell.Commands
         {
             Dictionary<string, string> properties = ParseSystemdUnitProperties(output);
             if (!properties.TryGetValue("LoadState", out string? loadState)
-                || string.Equals(loadState, "not-found", StringComparison.OrdinalIgnoreCase))
+                || IsUnknownToManager(loadState, properties.GetValueOrDefault("ActiveState")))
             {
                 return null;
             }
