@@ -178,8 +178,16 @@ namespace Microsoft.PowerShell.Commands
         /// <param name="serviceName">The service name, with or without the '.service' suffix.</param>
         /// <param name="ownerToken">The invocation token used to correlate commands launched
         /// during resolution with the owning cmdlet run for cancellation.</param>
+        /// <exception cref="ArgumentException"><paramref name="serviceName"/> is null, empty
+        /// or whitespace only. Nothing is asked of a service manager for such a name.</exception>
         internal UnixServiceController(string serviceName, Guid? ownerToken)
         {
+            if (string.IsNullOrWhiteSpace(serviceName))
+            {
+                // As on Windows, where an empty name is refused by ServiceController.
+                throw new ArgumentException("The name of a service can't be null, empty or whitespace only.", nameof(serviceName));
+            }
+
             Name = serviceName.Trim();
             OwnerToken = ownerToken;
             _nameFromUser = true;
@@ -810,15 +818,12 @@ namespace Microsoft.PowerShell.Commands
                     // process, which is what a wait for the stopped state goes by.
                     _stopPending = true;
                     _stopPendingProcessId = ProcessId;
+                    StopWithoutWaiting = false;
                     Refresh();
                     return;
                 }
-            }
 
-            if (StopWithoutWaiting)
-            {
-                StopWithoutWaiting = false;
-                if (ManagerKind == ServiceManagerKind.Systemd)
+                if (ManagerKind == ServiceManagerKind.Systemd && StopWithoutWaiting)
                 {
                     // The stop was only queued, by 'systemctl stop --no-block'. It's pending
                     // until the manager says otherwise, and nothing else is assumed of it.
@@ -826,10 +831,12 @@ namespace Microsoft.PowerShell.Commands
                     StatusKnown = true;
                     _statusAssumed = true;
                     StopWasQueued = true;
+                    StopWithoutWaiting = false;
                     return;
                 }
             }
 
+            // Nothing is queued, whether a stop was needed or not.
             _stopPending = false;
             _stopPendingProcessId = null;
             Status = ServiceControllerStatus.Stopped;
@@ -875,13 +882,13 @@ namespace Microsoft.PowerShell.Commands
         /// <summary>Pausing a service is not supported on Unix.</summary>
         public void Pause()
         {
-            throw new PlatformNotSupportedException(ServiceResources.CouldNotSuspendServiceNotSupported);
+            throw new PlatformNotSupportedException(FormatMessage(ServiceResources.CouldNotSuspendServiceNotSupported, Name, DisplayName));
         }
 
         /// <summary>Resuming a paused service is not supported on Unix.</summary>
         public void Continue()
         {
-            throw new PlatformNotSupportedException(ServiceResources.CouldNotSuspendServiceNotSupported);
+            throw new PlatformNotSupportedException(FormatMessage(ServiceResources.CouldNotResumeServiceNotSupported, Name, DisplayName));
         }
 
         /// <summary>
@@ -936,6 +943,9 @@ namespace Microsoft.PowerShell.Commands
             }
         }
 
+        // How long a wait for a status pauses between two polls of the manager
+        private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(200);
+
         private bool WaitUntil(ServiceControllerStatus desiredStatus, DateTime deadline)
         {
             // The status is only as good as the manager's last answer, so the manager is
@@ -957,12 +967,15 @@ namespace Microsoft.PowerShell.Commands
                     return true;
                 }
 
-                if (DateTime.UtcNow > deadline)
+                // The pause between two polls is no longer than what's left of the time,
+                // so that a short wait doesn't take a long one.
+                TimeSpan left = deadline - DateTime.UtcNow;
+                if (left <= TimeSpan.Zero)
                 {
                     return false;
                 }
 
-                Thread.Sleep(200);
+                Thread.Sleep(left < PollInterval ? left : PollInterval);
                 RefreshCore();
             }
         }
@@ -1481,8 +1494,16 @@ namespace Microsoft.PowerShell.Commands
                         _ =>
                         {
                             Volatile.Write(ref cutOff, true);
-                            exitWait.Cancel();
-                            TryKillProcess(process);
+                            try
+                            {
+                                exitWait.Cancel();
+                                TryKillProcess(process);
+                            }
+                            catch (ObjectDisposedException)
+                            {
+                                // The command ended and its cleanup ran while the timer was
+                                // on its way here: there's nothing left to end.
+                            }
                         },
                         null,
                         remaining < TimeSpan.Zero ? TimeSpan.Zero : remaining,
@@ -1564,7 +1585,15 @@ namespace Microsoft.PowerShell.Commands
             }
             finally
             {
-                deadlineTimer?.Dispose();
+                if (deadlineTimer is not null)
+                {
+                    // A callback that's under way is waited for, so that it can't come at
+                    // the cancellation source or the process once they're disposed of.
+                    using ManualResetEvent callbackDone = new(false);
+                    deadlineTimer.Dispose(callbackDone);
+                    callbackDone.WaitOne();
+                }
+
                 s_activeProcesses.TryRemove(executionKey, out _);
                 if (!isLiveInvocation && s_cancellationSources.TryRemove(executionKey, out CancellationTokenSource? transientSource))
                 {

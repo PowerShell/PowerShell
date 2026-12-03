@@ -1227,6 +1227,87 @@ exec "${@:2}"
             (Get-InvocationLog) | Should -Contain "stop --no-ask-password -- a.service"
         }
 
+        It "a controller is refused a name that is null, empty or whitespace, before any manager is asked" {
+            $null = Get-Service
+
+            # As on Windows, where ServiceController refuses an empty name.
+            foreach ($name in @([NullString]::Value, "", " `t ")) {
+                $failure = $null
+                try {
+                    $null = [Microsoft.PowerShell.Commands.UnixServiceController]::new($name)
+                } catch {
+                    $failure = $_.Exception
+                    while ($failure.InnerException) { $failure = $failure.InnerException }
+                }
+
+                $failure | Should -BeOfType [System.ArgumentException]
+            }
+
+            # only Get-Service's own listing was asked for
+            @((Get-InvocationLog) | Where-Object { $_ -notmatch "^(list-units|list-unit-files) " }).Count | Should -Be 0
+        }
+
+        It "Stop-Service -NoWait -PassThru reports a service that is already stopped as stopped" {
+            Reset-ServiceShim -Stdout "a.service loaded inactive dead A" -PolkitAuthorized
+
+            $service = Stop-Service -Name "a" -NoWait -PassThru
+
+            # Nothing was queued, so nothing is pending.
+            $service.Status.ToString() | Should -Be "Stopped"
+            @((Get-InvocationLog) | Where-Object { $_ -cmatch "^stop " }).Count | Should -Be 0
+        }
+
+        It "Pause() and Continue() say what they refuse, and about which service" {
+            Reset-ServiceShim -Stdout "a.service loaded active running Service A"
+            $service = Get-Service -Name "a"
+
+            $failure = $null
+            try {
+                $service.Pause()
+            } catch {
+                $failure = $_.Exception
+                while ($failure.InnerException) { $failure = $failure.InnerException }
+            }
+
+            # The message is one the cmdlets have for this, filled in for the service: no
+            # placeholders are left in it.
+            $failure | Should -BeOfType [System.PlatformNotSupportedException]
+            $failure.Message | Should -Match "cannot be suspended"
+            $failure.Message | Should -Match "\(a\)"
+            $failure.Message | Should -Not -Match "[{}]"
+
+            $failure = $null
+            try {
+                $service.Continue()
+            } catch {
+                $failure = $_.Exception
+                while ($failure.InnerException) { $failure = $failure.InnerException }
+            }
+
+            # Resuming is refusing to resume, not to suspend.
+            $failure.Message | Should -Match "cannot be resumed"
+        }
+
+        It "a short wait takes no longer than its own time, pause included" {
+            Reset-ServiceShim -Stdout "a.service loaded active running A"
+            $service = Get-Service -Name "a"
+
+            # The service runs, and the manager says so well within the 120 ms given: the
+            # pause before a second look is no longer than what's left of them.
+            $watch = [System.Diagnostics.Stopwatch]::StartNew()
+            $failure = $null
+            try {
+                $service.WaitForStatus([System.ServiceProcess.ServiceControllerStatus]::Stopped, [TimeSpan]::FromMilliseconds(120))
+            } catch {
+                $failure = $_.Exception
+                while ($failure.InnerException) { $failure = $failure.InnerException }
+            }
+            $watch.Stop()
+
+            $failure.GetType().FullName | Should -Be "System.TimeoutException"
+            $watch.Elapsed.TotalMilliseconds | Should -BeLessThan 190
+        }
+
         It "a template's name is that of no service, and isn't asked about" {
             # 'getty@.service' is a template: its instances are the units. Asked about the
             # template itself, systemctl fails instead of reporting a load state.
