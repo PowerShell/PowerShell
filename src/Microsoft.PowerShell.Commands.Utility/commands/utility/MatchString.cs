@@ -1698,7 +1698,8 @@ namespace Microsoft.PowerShell.Commands
                 // Emit only the matching parts of the input as strings,
                 // equivalent to accessing Matches.Value on the regular
                 // output, instead of emitting MatchInfo objects.
-                foreach (MatchInfo match in contextTracker.EmitQueue)
+                IEnumerable<MatchInfo> matchesToEmit = List ? new[] { contextTracker.EmitQueue[0] } : contextTracker.EmitQueue;
+                foreach (MatchInfo match in matchesToEmit)
                 {
                     Match[] regexMatches = match.Matches;
                     if (regexMatches is null)
