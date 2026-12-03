@@ -130,11 +130,181 @@ try
         }
     }
 
+    Describe "Session configuration files respect system lockdown trust" -Tags 'Feature','RequireAdminOnWindows' {
+
+        BeforeAll {
+            $originalLockdownPolicy = [Environment]::GetEnvironmentVariable('__PSLockdownPolicy', 'Machine')
+            if ($null -eq $originalLockdownPolicy) {
+                $originalLockdownPolicy = [NullString]::Value
+            }
+            $untrustedConfigPath = Join-Path $TestDrive 'UntrustedSession.pssc'
+            $constrainedConfigPath = Join-Path $TestDrive 'ConstrainedSession.pssc'
+            $trustedConfigPath = Join-Path $TestDrive 'TrustedSession_System32.pssc'
+            $evaluationConfigPath = Join-Path $TestDrive 'EvaluatedSession.pssc'
+            $evaluationMarkerPath = Join-Path $TestDrive 'configuration-evaluated.txt'
+            $validationConfigPath = Join-Path $TestDrive 'ValidatedSession.pssc'
+            $validationMarkerPath = Join-Path $TestDrive 'validation-evaluated.txt'
+            $roleConfigPath = Join-Path $TestDrive 'RoleSession_System32.pssc'
+            $roleCapabilityPath = Join-Path $TestDrive 'UntrustedRole.psrc'
+            $roleMarkerPath = Join-Path $TestDrive 'role-evaluated.txt'
+
+            $configuration = @'
+@{
+    SchemaVersion = '2.0.0.0'
+    SessionType = 'Default'
+    LanguageMode = 'FullLanguage'
+    FunctionDefinitions = @(
+        @{
+            Name = 'Get-ConfigurationLanguageMode'
+            ScriptBlock = { $ExecutionContext.SessionState.LanguageMode }
+        }
+    )
+}
+'@
+            $configuration | Set-Content -LiteralPath $untrustedConfigPath
+            $configuration.Replace("'FullLanguage'", "'ConstrainedLanguage'") |
+                Set-Content -LiteralPath $constrainedConfigPath
+            $configuration | Set-Content -LiteralPath $trustedConfigPath
+
+            $evaluationScript = @'
+Set-Content -LiteralPath (Join-Path $PSScriptRoot 'configuration-evaluated.txt') -Value 'evaluated'
+'@
+            ($evaluationScript + [Environment]::NewLine + $configuration) |
+                Set-Content -LiteralPath $evaluationConfigPath
+            ($evaluationScript.Replace('configuration-evaluated.txt', 'validation-evaluated.txt') +
+                [Environment]::NewLine + $configuration) | Set-Content -LiteralPath $validationConfigPath
+
+            @'
+@{
+    SchemaVersion = '2.0.0.0'
+    SessionType = 'Default'
+    RoleCapabilityFiles = @((Join-Path $PSScriptRoot 'UntrustedRole.psrc'))
+}
+'@ | Set-Content -LiteralPath $roleConfigPath
+            @'
+Set-Content -LiteralPath (Join-Path $PSScriptRoot 'role-evaluated.txt') -Value 'evaluated'
+@{}
+'@ | Set-Content -LiteralPath $roleCapabilityPath
+
+            $untrustedConfigurations = @(
+                @{ LanguageMode = 'FullLanguage'; ConfigurationPath = $untrustedConfigPath }
+                @{ LanguageMode = 'ConstrainedLanguage with function definitions'; ConfigurationPath = $constrainedConfigPath }
+            )
+            $nonEnforcedPolicies = @(
+                @{ PolicyMode = 'None'; PolicyValue = $null }
+                @{ PolicyMode = 'Audit'; PolicyValue = '0x8000000B' }
+            )
+        }
+
+        It "rejects an untrusted <LanguageMode> configuration in the InitialSessionState API" -TestCases $untrustedConfigurations {
+            param ($ConfigurationPath)
+
+            try {
+                Invoke-LanguageModeTestingSupportCmdlet -SetLockdownMode
+                $failure = { [initialsessionstate]::CreateFromSessionConfigurationFile($ConfigurationPath) } |
+                    Should -Throw -PassThru
+            }
+            finally {
+                Invoke-LanguageModeTestingSupportCmdlet -RevertLockdownMode -EnableFullLanguageMode
+                [Environment]::SetEnvironmentVariable('__PSLockdownPolicy', $originalLockdownPolicy, 'Machine')
+            }
+
+            $failure.Exception.InnerException.ErrorRecord.FullyQualifiedErrorId |
+                Should -BeExactly 'PSSessionConfigurationFileNotTrusted'
+        }
+
+        It "rejects an untrusted console configuration before evaluating its contents" {
+            try {
+                Invoke-LanguageModeTestingSupportCmdlet -SetLockdownMode
+                $null = Start-NativeExecution -IgnoreExitcode {
+                    & "$PSHOME\pwsh.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass `
+                        -ConfigurationFile $evaluationConfigPath -Command '$ExecutionContext.SessionState.LanguageMode' 2>&1
+                }
+                $configurationExitCode = $LASTEXITCODE
+            }
+            finally {
+                Invoke-LanguageModeTestingSupportCmdlet -RevertLockdownMode -EnableFullLanguageMode
+                [Environment]::SetEnvironmentVariable('__PSLockdownPolicy', $originalLockdownPolicy, 'Machine')
+            }
+
+            $configurationExitCode | Should -Not -Be 0
+            $evaluationMarkerPath | Should -Not -Exist
+        }
+
+        It "rejects an untrusted configuration in the validation cmdlet before evaluating its contents" {
+            try {
+                Invoke-LanguageModeTestingSupportCmdlet -SetLockdownMode
+                { Test-PSSessionConfigurationFile -Path $validationConfigPath -ErrorAction Stop } |
+                    Should -Throw -ErrorId 'PSSessionConfigurationFileNotTrusted,Microsoft.PowerShell.Commands.TestPSSessionConfigurationFileCommand'
+            }
+            finally {
+                Invoke-LanguageModeTestingSupportCmdlet -RevertLockdownMode -EnableFullLanguageMode
+                [Environment]::SetEnvironmentVariable('__PSLockdownPolicy', $originalLockdownPolicy, 'Machine')
+            }
+
+            $validationMarkerPath | Should -Not -Exist
+        }
+
+        It "rejects an untrusted role capability referenced by a trusted configuration before evaluating it" {
+            try {
+                Invoke-LanguageModeTestingSupportCmdlet -SetLockdownMode
+                $failure = { [initialsessionstate]::CreateFromSessionConfigurationFile($roleConfigPath) } |
+                    Should -Throw -PassThru
+            }
+            finally {
+                Invoke-LanguageModeTestingSupportCmdlet -RevertLockdownMode -EnableFullLanguageMode
+                [Environment]::SetEnvironmentVariable('__PSLockdownPolicy', $originalLockdownPolicy, 'Machine')
+            }
+
+            $failure.Exception.InnerException.ErrorRecord.FullyQualifiedErrorId |
+                Should -BeExactly 'PSSessionConfigurationFileNotTrusted'
+            $roleMarkerPath | Should -Not -Exist
+        }
+
+        It "allows a trusted configuration and its function definitions under enforced policy" {
+            try {
+                Invoke-LanguageModeTestingSupportCmdlet -SetLockdownMode
+                $languageMode = Start-NativeExecution {
+                    & "$PSHOME\pwsh.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass `
+                        -ConfigurationFile $trustedConfigPath -Command 'Get-ConfigurationLanguageMode'
+                }
+            }
+            finally {
+                Invoke-LanguageModeTestingSupportCmdlet -RevertLockdownMode -EnableFullLanguageMode
+                [Environment]::SetEnvironmentVariable('__PSLockdownPolicy', $originalLockdownPolicy, 'Machine')
+            }
+
+            $languageMode | Should -BeExactly 'FullLanguage'
+        }
+
+        It "allows an untrusted configuration when system policy is <PolicyMode>" -TestCases $nonEnforcedPolicies {
+            param ($PolicyValue)
+
+            try {
+                if ($null -eq $PolicyValue) {
+                    Invoke-LanguageModeTestingSupportCmdlet -RevertLockdownMode
+                } else {
+                    [Environment]::SetEnvironmentVariable('__PSLockdownPolicy', $PolicyValue, 'Machine')
+                }
+                $languageMode = Start-NativeExecution {
+                    & "$PSHOME\pwsh.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass `
+                        -ConfigurationFile $untrustedConfigPath -Command 'Get-ConfigurationLanguageMode'
+                }
+            }
+            finally {
+                Invoke-LanguageModeTestingSupportCmdlet -RevertLockdownMode -EnableFullLanguageMode
+                [Environment]::SetEnvironmentVariable('__PSLockdownPolicy', $originalLockdownPolicy, 'Machine')
+            }
+
+            $languageMode | Should -BeExactly 'FullLanguage'
+        }
+    }
+
     Describe "NoLanguage runspace pool session should remain in NoLanguage mode when created on a system-locked down machine" -Tags 'Feature','RequireAdminOnWindows' {
 
         BeforeAll {
 
-            $configFileName = "RestrictedSessionConfig.pssc"
+            $configFileName = "RestrictedSessionConfig_System32.pssc"
             $configFilePath = Join-Path $TestDrive $configFileName
             '@{ SchemaVersion = "2.0.0.0"; SessionType = "RestrictedRemoteServer"}' > $configFilePath
 
