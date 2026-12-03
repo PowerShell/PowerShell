@@ -257,6 +257,113 @@ Describe "Select-String" -Tags "CI" {
         }
     }
 
+    Context "SkipBinary parameter" {
+        BeforeAll {
+            $binaryTestDirectory = Join-Path $TestDrive "SkipBinary"
+            $null = New-Item -Path $binaryTestDirectory -ItemType Directory -Force
+
+            $binaryFile = Join-Path $binaryTestDirectory "binary.bin"
+            $textFile = Join-Path $binaryTestDirectory "text.txt"
+            $emptyFile = Join-Path $binaryTestDirectory "empty.txt"
+
+            $bytes = [byte[]](0, 1, 2, 3, 104, 101, 108, 108, 111, 0)
+            [System.IO.File]::WriteAllBytes($binaryFile, $bytes)
+
+            Set-Content -LiteralPath $textFile -Value "hello" -Encoding utf8
+            $null = New-Item -Path $emptyFile -ItemType File
+        }
+
+        It "Should search binary files by default" {
+            Select-String -Path $binaryFile -Pattern "hello" |
+                Should -Not -BeNullOrEmpty
+        }
+
+        It "Should skip binary files when SkipBinary is specified" {
+            Select-String -Path $binaryFile -Pattern "hello" -SkipBinary |
+                Should -BeNullOrEmpty
+        }
+
+        It "Should preserve default behavior when SkipBinary is false" {
+            Select-String -Path $binaryFile -Pattern "hello" -SkipBinary:$false |
+                Should -Not -BeNullOrEmpty
+        }
+
+        It "Should search UTF-8 text files" {
+            $result = Select-String -Path $textFile -Pattern "hello" -SkipBinary
+
+            $result.Line | Should -BeExactly "hello"
+            $result.LineNumber | Should -Be 1
+        }
+
+        It "Should search text files using <EncodingName> encoding" -TestCases @(
+            @{ EncodingName = "utf8BOM" }
+            @{ EncodingName = "unicode" }
+            @{ EncodingName = "bigendianunicode" }
+            @{ EncodingName = "utf32" }
+        ) {
+            param($EncodingName)
+
+            $file = Join-Path $binaryTestDirectory "$EncodingName.txt"
+            Set-Content -LiteralPath $file -Value "hello" -Encoding $EncodingName
+
+            $result = Select-String -Path $file -Pattern "hello" -SkipBinary
+            $result.Line | Should -BeExactly "hello"
+        }
+
+        It "Should handle empty files without errors" {
+            Select-String -Path $emptyFile -Pattern "hello" -SkipBinary -ErrorAction Stop |
+                Should -BeNullOrEmpty
+        }
+
+        It "Should search only text files when given mixed file types" {
+            $result = @(Select-String -Path $binaryFile, $textFile -Pattern "hello" -SkipBinary)
+
+            $result.Count | Should -Be 1
+            $result[0].Path | Should -BeExactly $textFile
+        }
+
+        It "Should skip binary files with LiteralPath" {
+            Select-String -LiteralPath $binaryFile -Pattern "hello" -SkipBinary |
+                Should -BeNullOrEmpty
+        }
+
+        It "Should skip binary FileInfo objects from the pipeline" {
+            Get-Item -LiteralPath $binaryFile |
+                Select-String -Pattern "hello" -SkipBinary |
+                Should -BeNullOrEmpty
+        }
+
+        It "Should return false for binary files when Quiet is specified" {
+            Select-String -Path $binaryFile -Pattern "hello" -SkipBinary -Quiet |
+                Should -BeFalse
+        }
+
+        It "Should produce no output for binary files when Raw is specified" {
+            Select-String -Path $binaryFile -Pattern "hello" -SkipBinary -Raw |
+                Should -BeNullOrEmpty
+        }
+
+        It "Should produce no output for binary files when List is specified" {
+            Select-String -Path $binaryFile -Pattern "hello" -SkipBinary -List |
+                Should -BeNullOrEmpty
+        }
+
+        It "Should preserve normal matching for piped strings" {
+            "hello" | Select-String -Pattern "hello" -SkipBinary -Raw |
+                Should -BeExactly "hello"
+        }
+
+        It "Should preserve matches beyond the binary detection sample" {
+            $file = Join-Path $binaryTestDirectory "large.txt"
+            Set-Content -LiteralPath $file -Value ("a" * 9000), "hello" -Encoding utf8
+
+            $result = Select-String -Path $file -Pattern "hello" -SkipBinary
+
+            $result.Line | Should -BeExactly "hello"
+            $result.LineNumber | Should -Be 2
+        }
+    }
+
     Context "Culture parameter" {
         It "Should throw if -Culture parameter is used without -SimpleMatch parameter" {
             { "1" | Select-String -Pattern "hello" -Culture "ru-RU" } | Should -Throw -ErrorId "CannotSpecifyCultureWithoutSimpleMatch,Microsoft.PowerShell.Commands.SelectStringCommand"
