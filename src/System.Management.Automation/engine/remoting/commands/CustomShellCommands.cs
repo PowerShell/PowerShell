@@ -20,6 +20,7 @@ using System.Threading;
 using Dbg = System.Management.Automation.Diagnostics;
 using PowerShellApi = System.Management.Automation.PowerShell;
 using WSManNativeApi = System.Management.Automation.Remoting.Client.WSManNativeApi;
+using AutomationNull = System.Management.Automation.AutomationNull;
 
 namespace Microsoft.PowerShell.Commands
 {
