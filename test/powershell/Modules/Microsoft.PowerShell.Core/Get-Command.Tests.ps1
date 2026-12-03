@@ -297,6 +297,53 @@ Describe "Get-Command -FullyQualifiedModule" -Tags "CI" {
             New-ModuleManifest -Path $manifestPath -ModuleVersion $version -RootModule "$moduleName.psm1" -FunctionsToExport $commandName
         }
 
+        # A module that probes its own not-yet-defined command while it is being initialized.
+        $recursionModuleName = "GetCommandRecursionTest"
+        $recursionModulePath = Join-Path (Join-Path $modulesPath $recursionModuleName) "1.0"
+        $null = New-Item -ItemType Directory -Path $recursionModulePath -Force
+        Set-Content -Path (Join-Path $recursionModulePath "$recursionModuleName.psm1") -Value @'
+$global:GetCommandRecursionTestInitCount++
+$null = Get-Command -Name Get-RecursionTestCommand -FullyQualifiedModule @{ ModuleName = 'GetCommandRecursionTest'; RequiredVersion = '1.0' } -ErrorAction SilentlyContinue
+function Get-RecursionTestCommand { 'recursion' }
+'@
+        New-ModuleManifest -Path (Join-Path $recursionModulePath "$recursionModuleName.psd1") -ModuleVersion "1.0" -RootModule "$recursionModuleName.psm1" -FunctionsToExport "Get-RecursionTestCommand"
+
+        # A module imported with a prefix does not expose its commands under their original names.
+        $prefixModuleName = "GetCommandPrefixImportTest"
+        $prefixModulePath = Join-Path (Join-Path $modulesPath $prefixModuleName) "1.0"
+        $null = New-Item -ItemType Directory -Path $prefixModulePath -Force
+        Set-Content -Path (Join-Path $prefixModulePath "$prefixModuleName.psm1") -Value "function Get-PrefixImportCommand { 'prefix' }"
+        New-ModuleManifest -Path (Join-Path $prefixModulePath "$prefixModuleName.psd1") -ModuleVersion "1.0" -RootModule "$prefixModuleName.psm1" -FunctionsToExport "Get-PrefixImportCommand"
+
+        # Binary module versions that share the same cmdlet implementation keep the cmdlet cache
+        # entry of the first loaded version, which exercises version-aware command lookup.
+        $binaryModuleName = "GetCommandBinaryVersionTest"
+        $binaryCommandName = "Get-BinaryVersionCommand"
+        $binaryAssemblyPath = Join-Path $TestDrive "$binaryModuleName.dll"
+        $binaryCode = @'
+using System.Management.Automation;
+
+namespace GetCommandBinaryVersionTest
+{
+    [Cmdlet("Get", "BinaryVersionCommand")]
+    public class GetBinaryVersionCommand : PSCmdlet
+    {
+        protected override void ProcessRecord()
+        {
+            WriteObject(MyInvocation.MyCommand.Module.Version.ToString());
+        }
+    }
+}
+'@
+        Add-Type -TypeDefinition $binaryCode -OutputAssembly $binaryAssemblyPath
+
+        foreach ($version in $oldVersion, $newVersion) {
+            $versionPath = Join-Path (Join-Path $modulesPath $binaryModuleName) $version
+            $null = New-Item -ItemType Directory -Path $versionPath -Force
+            Copy-Item -Path $binaryAssemblyPath -Destination (Join-Path $versionPath "$binaryModuleName.dll")
+            New-ModuleManifest -Path (Join-Path $versionPath "$binaryModuleName.psd1") -ModuleVersion $version -RootModule "$binaryModuleName.dll" -CmdletsToExport $binaryCommandName -FunctionsToExport @() -AliasesToExport @()
+        }
+
         function Invoke-GetCommandInCleanSession {
             param([string] $Script)
 
@@ -366,6 +413,61 @@ catch {
         $result.ErrorId | Should -BeLike "CommandNotFoundException*"
         $result.LoadedVersions | Should -Not -Contain "1.0"
         $result.LoadedVersions | Should -Not -Contain "2.0"
+    }
+
+    It "Does not reimport the module when its initializer queries its own command" {
+        $script = @'
+$ErrorActionPreference = 'Stop'
+$global:GetCommandRecursionTestInitCount = 0
+Import-Module -Name GetCommandRecursionTest
+$command = Get-Command -Name Get-RecursionTestCommand -FullyQualifiedModule @{ ModuleName = 'GetCommandRecursionTest'; RequiredVersion = '1.0' }
+[pscustomobject]@{
+    InitCount = $global:GetCommandRecursionTestInitCount
+    CommandName = $command.Name
+}
+'@
+
+        $result = Invoke-GetCommandInCleanSession -Script $script
+
+        $result.InitCount | Should -Be 1
+        $result.CommandName | Should -BeExactly "Get-RecursionTestCommand"
+    }
+
+    It "Reimports members when the module was imported with a prefix" {
+        $script = @'
+$ErrorActionPreference = 'Stop'
+Import-Module -Name GetCommandPrefixImportTest -Prefix P
+$command = Get-Command -Name Get-PrefixImportCommand -FullyQualifiedModule @{ ModuleName = 'GetCommandPrefixImportTest'; RequiredVersion = '1.0' }
+[pscustomobject]@{
+    CommandName = $command.Name
+    CommandVersion = $command.Module.Version.ToString()
+}
+'@
+
+        $result = Invoke-GetCommandInCleanSession -Script $script
+
+        $result.CommandName | Should -BeExactly "Get-PrefixImportCommand"
+        $result.CommandVersion | Should -BeExactly "1.0"
+    }
+
+    It "Loads the requested version of a binary module when a different version is already loaded" {
+        $script = @'
+$ErrorActionPreference = 'Stop'
+Import-Module -Name GetCommandBinaryVersionTest -RequiredVersion 1.0
+$command = Get-Command -Name Get-BinaryVersionCommand -FullyQualifiedModule @{ ModuleName = 'GetCommandBinaryVersionTest'; RequiredVersion = '2.0' }
+[pscustomobject]@{
+    CommandName = $command.Name
+    CommandVersion = $command.Module.Version.ToString()
+    LoadedVersions = @(Get-Module -Name GetCommandBinaryVersionTest | ForEach-Object { $_.Version.ToString() })
+}
+'@
+
+        $result = Invoke-GetCommandInCleanSession -Script $script
+
+        $result.CommandName | Should -BeExactly "Get-BinaryVersionCommand"
+        $result.CommandVersion | Should -BeExactly "2.0"
+        $result.LoadedVersions | Should -Contain "1.0"
+        $result.LoadedVersions | Should -Contain "2.0"
     }
 }
 

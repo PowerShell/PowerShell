@@ -897,12 +897,42 @@ namespace Microsoft.PowerShell.Commands
                                             SessionStateEntryVisibility visibility =
                                                 importModuleCmdlet?.Visibility ?? SessionStateEntryVisibility.Private;
 
-                                            foreach (ModuleSpecification moduleSpecification in _moduleSpecifications)
+                                            // Guard against a module initializer that probes its own not-yet-defined
+                                            // command with Get-Command -FullyQualifiedModule, which would otherwise
+                                            // reimport the module recursively.
+                                            if (Context.CommandDiscovery.TryRegisterLookupCommandInfoAction("ActiveModuleSearch", commandName))
                                             {
-                                                if (moduleSpecification is not null
-                                                    && Context.Modules.GetModules(new[] { moduleSpecification }, all: false).Count == 0)
+                                                try
                                                 {
-                                                    CommandDiscovery.AutoloadSpecifiedModule(moduleSpecification, Context, visibility, out _);
+                                                    // Import the requested module even when it is already loaded. Import-Module
+                                                    // reuses the loaded module and reimports its members, which makes commands
+                                                    // available again after a restrictive -Function or -Prefix import.
+                                                    foreach (ModuleSpecification moduleSpecification in _moduleSpecifications)
+                                                    {
+                                                        if (moduleSpecification is null)
+                                                        {
+                                                            continue;
+                                                        }
+
+                                                        // Import-Module does not set the module search guard, so also skip
+                                                        // a module that is currently being initialized. Otherwise its own
+                                                        // initializer can import it a second time.
+                                                        string moduleBeingProcessed = Context.ModuleBeingProcessed;
+                                                        if (!string.IsNullOrEmpty(moduleBeingProcessed)
+                                                            && string.Equals(
+                                                                Path.GetFileNameWithoutExtension(moduleBeingProcessed),
+                                                                moduleSpecification.Name,
+                                                                StringComparison.OrdinalIgnoreCase))
+                                                        {
+                                                            continue;
+                                                        }
+
+                                                        CommandDiscovery.AutoloadSpecifiedModule(moduleSpecification, Context, visibility, out _);
+                                                    }
+                                                }
+                                                finally
+                                                {
+                                                    Context.CommandDiscovery.UnregisterLookupCommandInfoAction("ActiveModuleSearch", commandName);
                                                 }
                                             }
                                         }
@@ -1138,9 +1168,11 @@ namespace Microsoft.PowerShell.Commands
                 }
             }
 
-            if (All)
+            if (All || _isFullyQualifiedModuleSpecified)
             {
-                // Get additional matching commands from module tables.
+                // Get additional matching commands from module tables. Fully qualified module
+                // lookups need this because a binary module version may not be added to the
+                // command cache when a different version exports the same cmdlet name.
                 foreach (CommandInfo command in GetMatchingCommandsFromModules(commandName))
                 {
                     CommandInfo c = command;
@@ -1177,55 +1209,42 @@ namespace Microsoft.PowerShell.Commands
         /// <returns>
         /// true if the command has already been written out.
         /// </returns>
-        private bool IsDuplicate(CommandInfo info)
+        private static string GetCommandKey(CommandInfo info)
         {
-            bool result = false;
-            string key = null;
-
             do // false loop
             {
                 ApplicationInfo appInfo = info as ApplicationInfo;
                 if (appInfo != null)
                 {
-                    key = appInfo.Path;
-                    break;
+                    return appInfo.Path;
                 }
 
                 CmdletInfo cmdletInfo = info as CmdletInfo;
                 if (cmdletInfo != null)
                 {
-                    key = cmdletInfo.FullName;
-                    break;
+                    return cmdletInfo.FullName;
                 }
 
                 ScriptInfo scriptInfo = info as ScriptInfo;
                 if (scriptInfo != null)
                 {
-                    key = scriptInfo.Definition;
-                    break;
+                    return scriptInfo.Definition;
                 }
 
                 ExternalScriptInfo externalScriptInfo = info as ExternalScriptInfo;
                 if (externalScriptInfo != null)
                 {
-                    key = externalScriptInfo.Path;
-                    break;
+                    return externalScriptInfo.Path;
                 }
             } while (false);
 
-            if (key != null)
-            {
-                if (_commandsWritten.ContainsKey(key))
-                {
-                    result = true;
-                }
-                else
-                {
-                    _commandsWritten.Add(key, info);
-                }
-            }
+            return null;
+        }
 
-            return result;
+        private bool IsDuplicate(CommandInfo info, out string key)
+        {
+            key = GetCommandKey(info);
+            return key != null && _commandsWritten.ContainsKey(key);
         }
 
         private bool IsParameterMatch(CommandInfo commandInfo)
@@ -1326,7 +1345,7 @@ namespace Microsoft.PowerShell.Commands
             isDuplicate = false;
 
             // Be sure we haven't already found this command before
-            if (!IsDuplicate(current))
+            if (!IsDuplicate(current, out string commandKey))
             {
                 if ((current.CommandType & this.CommandType) != 0)
                 {
@@ -1476,6 +1495,14 @@ namespace Microsoft.PowerShell.Commands
                             }
                         }
                     }
+
+                    // Only remember commands that actually match. A command rejected by the
+                    // -FullyQualifiedModule version filter must not hide a matching command from
+                    // another module version that gets imported later in this same lookup.
+                    if (commandKey != null)
+                    {
+                        _commandsWritten.Add(commandKey, current);
+                    }
                 }
             }
             else
@@ -1524,6 +1551,22 @@ namespace Microsoft.PowerShell.Commands
 
                     if (isModuleMatch)
                     {
+                        // A binary module version may not be present in the command cache when a
+                        // different version exports the same cmdlet name. Look at the exported
+                        // cmdlets of the requested module version directly in that case.
+                        if (_isFullyQualifiedModuleSpecified
+                            && (this.CommandType & CommandTypes.Cmdlet) != 0
+                            && module.ExportedCmdlets is not null)
+                        {
+                            foreach ((string cmdletName, CmdletInfo cmdletInfo) in module.ExportedCmdlets)
+                            {
+                                if (matcher.IsMatch(cmdletName))
+                                {
+                                    yield return cmdletInfo;
+                                }
+                            }
+                        }
+
                         if (module.SessionState != null)
                         {
                             // Look in function table

@@ -1178,7 +1178,7 @@ namespace System.Management.Automation
             return result;
         }
 
-        internal void RegisterLookupCommandInfoAction(string currentAction, string command)
+        internal bool TryRegisterLookupCommandInfoAction(string currentAction, string command)
         {
             HashSet<string> currentActionSet = null;
             switch (currentAction)
@@ -1189,7 +1189,12 @@ namespace System.Management.Automation
                 case "ActivePostCommand": currentActionSet = _activePostCommand; break;
             }
 
-            if (!currentActionSet.Add(command))
+            return currentActionSet.Add(command);
+        }
+
+        internal void RegisterLookupCommandInfoAction(string currentAction, string command)
+        {
+            if (!TryRegisterLookupCommandInfoAction(currentAction, command))
                 throw new InvalidOperationException();
         }
 
