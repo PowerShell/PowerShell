@@ -40,6 +40,7 @@ function script:Reset-ServiceShim {
         [switch]$QueryFails,
         [string]$LaterStdout = "",
         [string]$DescriptionDelay = "",
+        [string]$GoneAfter = "",
         [switch]$Vanish
     )
 
@@ -71,6 +72,7 @@ function script:Reset-ServiceShim {
     $env:PS_SERVICE_SHIM_QUERY_FAILS = if ($QueryFails) { "1" } else { "" }
     $env:PS_SERVICE_SHIM_LATER_STDOUT = $LaterStdout
     $env:PS_SERVICE_SHIM_DESC_DELAY = $DescriptionDelay
+    $env:PS_SERVICE_SHIM_GONE_AFTER = $GoneAfter
     $env:PS_SERVICE_SHIM_VANISH = if ($Vanish) { "1" } else { "" }
 
     # the launchd domain of the caller as 'launchctl managername' reports it: the system
@@ -226,11 +228,12 @@ unit_state() {
     done < "$PS_SERVICE_SHIM_LOG"
     printf '%s' "$state"
 }
-# How many listings were made. Only built-ins are used: the tests restrict PATH.
+# How many listings were made. Only built-ins are used: the tests restrict PATH. mapfile would
+# be shorter, but the bash of macOS is 3.2 and has none.
 listing_count() {
-    local lines=()
-    [ -f "$PS_SERVICE_SHIM_LOG.lists" ] && mapfile -t lines < "$PS_SERVICE_SHIM_LOG.lists"
-    echo "${#lines[@]}"
+    local lines=0
+    [ -f "$PS_SERVICE_SHIM_LOG.lists" ] && while IFS= read -r; do lines=$((lines + 1)); done < "$PS_SERVICE_SHIM_LOG.lists"
+    echo "$lines"
 }
 # The table of units: the one given, or, when a second one is given for later, that one
 # from the given listing on. So a unit can come into being while a pipeline runs.
@@ -265,6 +268,14 @@ list_units() {
 # reports in its place: a listing doesn't show aliases, a query for one does.
 emit_unit() {
     local unit="$1" load="" active="" sub="" description="" filestate="" line state table
+    # a transient unit is collected once it did what it was for, and isn't known from then on
+    case " $PS_SERVICE_SHIM_GONE_AFTER " in
+        *" $unit "*)
+            if [ "$(unit_state "$unit")" = "active running" ]; then
+                printf 'LoadState=not-found\nId=%s\nActiveState=inactive\nSubState=dead\nDescription=%s\nUnitFileState=\n' "$unit" "$unit"
+                return 0
+            fi ;;
+    esac
     table="$(unit_table 2)"
     if [ -n "$PS_SERVICE_SHIM_SHOW_TABLE" ]; then
         table="$PS_SERVICE_SHIM_SHOW_TABLE"
@@ -483,7 +494,7 @@ exec "${@:2}"
             "PS_SERVICE_SHIM_STATUS_EXIT", "PS_SERVICE_SHIM_OP_STDOUT", "PS_SERVICE_SHIM_LINGER",
             "PS_SERVICE_SHIM_LIST_FAILS", "PS_SERVICE_SHIM_STATUS_SILENT", "PS_SERVICE_SHIM_RELAUNCH",
             "PS_SERVICE_SHIM_QUERY_FAILS", "PS_SERVICE_SHIM_LATER_STDOUT", "PS_SERVICE_SHIM_DESC_DELAY",
-            "PS_SERVICE_SHIM_SHOW_TABLE", "PS_SERVICE_SHIM_VANISH") {
+            "PS_SERVICE_SHIM_SHOW_TABLE", "PS_SERVICE_SHIM_VANISH", "PS_SERVICE_SHIM_GONE_AFTER") {
             Remove-Item "Env:\$variable" -ErrorAction SilentlyContinue
         }
 
@@ -793,6 +804,168 @@ exec "${@:2}"
             $log = Get-InvocationLog
             @($log | Where-Object { $_ -eq "stop --no-ask-password -- foo.service.service" }).Count | Should -Be 0
             @($log | Where-Object { $_ -eq "stop --no-ask-password -- foo.service" }).Count | Should -Be 1
+        }
+
+        It "a name that an earlier record's listing matched without its unit suffix is resolved again" {
+            $first = "foo.service loaded active running Single"
+            $both = "foo.service.service loaded active running Double`nfoo.service loaded active running Single"
+            Reset-ServiceShim -Stdout $first -PolkitAuthorized
+
+            # The service 'foo.service', of the unit 'foo.service.service', is installed while
+            # the pipeline runs. 'foo.service' means that one from then on, as -Name resolves it.
+            @('first', 'second') | ForEach-Object {
+                if ($_ -ceq 'second') { $env:PS_SERVICE_SHIM_STDOUT = $both }
+                'foo.service'
+            } | Stop-Service -ErrorAction Stop
+
+            $log = Get-InvocationLog
+            @($log | Where-Object { $_ -cmatch "^stop --no-ask-password -- foo\.service$" }).Count | Should -Be 1
+            @($log | Where-Object { $_ -cmatch "^stop --no-ask-password -- foo\.service\.service$" }).Count | Should -Be 1
+        }
+
+        It "a piped name whose unit came to lead to another one is resolved again, not reported missing" {
+            $units = "bar.service loaded active running Bar`nfoo.service loaded active running Foo"
+            Reset-ServiceShim -Stdout $units -ShowTable $units -PolkitAuthorized
+
+            # Between the two records, 'foo.service' is turned into an alias of 'bar.service'.
+            @('first', 'second') | ForEach-Object {
+                if ($_ -ceq 'second') {
+                    $env:PS_SERVICE_SHIM_STDOUT = "bar.service loaded active running Bar"
+                    $env:PS_SERVICE_SHIM_SHOW_TABLE = "bar.service loaded active running Bar`nfoo.service alias bar.service"
+                }
+                'foo'
+            } | Stop-Service -ErrorAction Stop
+
+            # A name isn't kept to the service an earlier record knew: it leads to 'bar' now.
+            $log = Get-InvocationLog
+            @($log | Where-Object { $_ -cmatch "^stop --no-ask-password -- foo\.service$" }).Count | Should -Be 1
+            @($log | Where-Object { $_ -cmatch "^stop --no-ask-password -- bar\.service$" }).Count | Should -Be 1
+        }
+
+        It "a unit that came to be an alias between records is asked about, not taken from an earlier listing" {
+            $units = "a.service loaded active running A`nbar.service loaded active running Bar`nfoo.service loaded active running Foo"
+            Reset-ServiceShim -Stdout $units -ShowTable $units -PolkitAuthorized
+            $saved = Get-Service a, bar
+
+            # Between the two records, 'foo.service' comes to lead to 'bar.service'. A filter
+            # for 'foo' is asked about the unit for the record, and so keeps 'bar'.
+            $saved | ForEach-Object {
+                if ($_.Name -ceq "bar") {
+                    $env:PS_SERVICE_SHIM_SHOW_TABLE = "a.service loaded active running A`nbar.service loaded active running Bar`nfoo.service alias bar.service"
+                }
+                $_
+            } | Stop-Service -Exclude foo -ErrorAction Stop
+
+            $log = Get-InvocationLog
+            @($log | Where-Object { $_ -cmatch "^stop --no-ask-password -- a\.service$" }).Count | Should -Be 1
+            @($log | Where-Object { $_ -cmatch "^stop --no-ask-password -- bar\.service$" }).Count | Should -Be 0
+        }
+
+        It "a literal of another case names one service, the one -Name gives" {
+            # No unit is 'foo.service'; two differ from it by case only.
+            Reset-ServiceShim -Stdout "FOO.service loaded active running Upper`nFoo.service loaded active running Mixed" -PolkitAuthorized
+            (Get-Service -Name "foo").Name | Should -Be "FOO"
+
+            Stop-Service -Name * -Include foo -ErrorAction Stop
+
+            $log = Get-InvocationLog
+            @($log | Where-Object { $_ -cmatch "^stop --no-ask-password -- FOO\.service$" }).Count | Should -Be 1
+            @($log | Where-Object { $_ -cmatch "^stop --no-ask-password -- Foo\.service$" }).Count | Should -Be 0
+        }
+
+        It "a literal is resolved by the unit queries when every listing fails" {
+            # Only systemd is there, so nothing can answer a listing once its listings fail.
+            $launchctlShim = Join-Path $script:shimDir "launchctl"
+            $serviceShim = Join-Path $script:shimDir "service"
+            $rcServiceShim = Join-Path $script:shimDir "rc-service"
+            Move-Item $launchctlShim "$launchctlShim.bak"
+            Move-Item $serviceShim "$serviceShim.bak"
+            Move-Item $rcServiceShim "$rcServiceShim.bak"
+            $env:PATH = $script:shimDir
+            try {
+                $units = "ssh.service loaded active running S"
+                Reset-ServiceShim -Stdout $units -ShowTable "$units`nsshd.service alias ssh.service"
+                $saved = Get-Service -Name "ssh"
+
+                # Every listing fails from here on. Unit queries still answer.
+                Reset-ServiceShim -Stdout $units -ShowTable "$units`nsshd.service alias ssh.service" -FailList
+
+                # The alias is asked about, and the service it leads to isn't stopped.
+                $saved | Stop-Service -Exclude sshd -ErrorAction Stop
+                @((Get-InvocationLog) | Where-Object { $_ -cmatch "^stop --no-ask-password -- ssh\.service$" }).Count | Should -Be 0
+            } finally {
+                Move-Item "$launchctlShim.bak" $launchctlShim
+                Move-Item "$serviceShim.bak" $serviceShim
+                Move-Item "$rcServiceShim.bak" $rcServiceShim
+                $env:PATH = $script:testPath
+            }
+        }
+
+        It "Start-Service and Restart-Service don't pass through a transient unit that is gone once it ran" {
+            # A transient unit exists for what it does, and systemd collects it when it has
+            # finished, which can be before the cmdlet asks for its state again.
+            Reset-ServiceShim -UnitFilesStdout "run-1234.service transient enabled`nrun-5678.service transient enabled" `
+                -GoneAfter "run-1234.service run-5678.service" -PolkitAuthorized
+
+            $output = @(Start-Service -Name "run-1234" -PassThru -ErrorAction Stop)
+            $output.Count | Should -Be 0
+
+            $output = @(Restart-Service -Name "run-5678" -PassThru -ErrorAction Stop)
+            $output.Count | Should -Be 0
+
+            # Both did what they were for: they aren't passed on, not left out of it.
+            $log = Get-InvocationLog
+            @($log | Where-Object { $_ -cmatch "^start --no-ask-password -- run-1234\.service$" }).Count | Should -Be 1
+            @($log | Where-Object { $_ -cmatch "^restart --no-ask-password -- run-5678\.service$" }).Count | Should -Be 1
+        }
+
+        It "a wait goes by the state assumed after a command once, and asks the manager for every later one" {
+            Reset-ServiceShim -Stdout "a.service loaded inactive dead A" -PolkitAuthorized
+
+            $service = Get-Service -Name "a"
+            $service.Start()
+
+            # The first wait goes by the state that Start assumed, and doesn't ask the manager.
+            $before = (Get-InvocationLog).Count
+            $service.WaitForStatus([System.ServiceProcess.ServiceControllerStatus]::Running, [TimeSpan]::FromSeconds(2))
+            (Get-InvocationLog).Count | Should -Be $before
+
+            # The service is stopped through another object. A later wait of the first one for
+            # 'Running' asks the manager, and so finds that it has to time out.
+            (Get-Service -Name "a").Stop()
+            $thrown = $null
+            try {
+                $service.WaitForStatus([System.ServiceProcess.ServiceControllerStatus]::Running, [TimeSpan]::FromMilliseconds(600))
+            } catch {
+                $thrown = $_.Exception
+                while ($thrown.InnerException) { $thrown = $thrown.InnerException }
+            }
+
+            $thrown.GetType().FullName | Should -Be "System.TimeoutException"
+        }
+
+        It "the shim counts its listings without mapfile, as the bash of macOS has none" {
+            # The suite is to run on macOS as well, whose /bin/bash is 3.2. Bash reads the file
+            # named in BASH_ENV before it runs a script, which takes mapfile out of it here.
+            $noMapfile = Join-Path $script:shimDir "no-mapfile.sh"
+            Set-Content -Path $noMapfile -Value "enable -n mapfile 2>/dev/null; enable -n readarray 2>/dev/null" -NoNewline
+            $savedBashEnv = $env:BASH_ENV
+            try {
+                $env:BASH_ENV = $noMapfile
+
+                # 'b' isn't there while the first record is handled, and is while the second
+                # one is: the later table is used from the second listing on. systemd
+                # authorizes the user, so each stop is one command, whoever runs it.
+                Reset-ServiceShim -Stdout "a.service loaded active running A" -LaterStdout "a.service loaded inactive dead A`nb.service loaded active running B" -PolkitAuthorized
+                'a', 'b' | Stop-Service -Exclude b -ErrorAction Stop
+
+                $log = Get-InvocationLog
+                @($log | Where-Object { $_ -cmatch "^stop --no-ask-password -- a\.service$" }).Count | Should -Be 1
+                @($log | Where-Object { $_ -cmatch "^stop --no-ask-password -- b\.service$" }).Count | Should -Be 0
+            } finally {
+                if ($savedBashEnv) { $env:BASH_ENV = $savedBashEnv } else { Remove-Item Env:BASH_ENV -ErrorAction SilentlyContinue }
+                Remove-Item $noMapfile -ErrorAction SilentlyContinue
+            }
         }
 
         It "Get-Service supports wildcard patterns in -Name" {
@@ -2424,6 +2597,40 @@ exec "${@:2}"
                 @($log | Where-Object { $_ -eq "--status-all" }).Count | Should -Be 2
             } finally {
                 Move-Item "$systemctlShim.bak" $systemctlShim
+                Move-Item "$launchctlShim.bak" $launchctlShim
+                Move-Item "$rcServiceShim.bak" $rcServiceShim
+                $env:PATH = $script:testPath
+            }
+        }
+
+        It "a literal of another case is settled by the listing of the service's own manager" {
+            $systemctlShim = Join-Path $script:shimDir "systemctl"
+            $launchctlShim = Join-Path $script:shimDir "launchctl"
+            $rcServiceShim = Join-Path $script:shimDir "rc-service"
+            Move-Item $systemctlShim "$systemctlShim.bak"
+            Move-Item $launchctlShim "$launchctlShim.bak"
+            Move-Item $rcServiceShim "$rcServiceShim.bak"
+            $env:PATH = $script:shimDir
+            try {
+                $table = "[ + ]  FOO`n[ + ]  foo"
+                Reset-ServiceShim -Stderr $table
+                $saved = Get-Service FOO, foo
+
+                # systemd is installed again in the meantime. It answers the cmdlet from now
+                # on, with no service of its own.
+                Move-Item "$systemctlShim.bak" $systemctlShim
+                $env:PATH = $script:testPath
+                Reset-ServiceShim -Stdout "" -Stderr $table
+
+                # '-Include FOO' names the service of that exact name, as -Name does, and not
+                # the one of another case, whatever manager answers the cmdlet.
+                $saved | Stop-Service -Include FOO -ErrorAction Stop
+
+                $log = Get-InvocationLog
+                @($log | Where-Object { $_ -cmatch "^FOO stop$" }).Count | Should -Be 1
+                @($log | Where-Object { $_ -cmatch "^foo stop$" }).Count | Should -Be 0
+            } finally {
+                if (Test-Path "$systemctlShim.bak") { Move-Item "$systemctlShim.bak" $systemctlShim }
                 Move-Item "$launchctlShim.bak" $launchctlShim
                 Move-Item "$rcServiceShim.bak" $rcServiceShim
                 $env:PATH = $script:testPath

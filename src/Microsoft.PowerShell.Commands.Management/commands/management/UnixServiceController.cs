@@ -413,54 +413,66 @@ namespace Microsoft.PowerShell.Commands
         /// <param name="serviceName">The name given for the service.</param>
         /// <param name="catalog">An enumeration of all services.</param>
         /// <param name="ownerToken">The token of the cmdlet invocation that looks the name up.</param>
-        /// <returns>The service and whether its name only differs in case from the one given,
-        /// or null when the catalog doesn't know the name.</returns>
-        internal static (UnixServiceController? Service, bool ByOtherCase) FindService(string serviceName, UnixServiceController[] catalog, Guid? ownerToken)
+        /// <returns>The service and whether it was found under a name other than the one given,
+        /// which is its name without the unit suffix or in another case, or null when the
+        /// catalog doesn't know the name.</returns>
+        internal static (UnixServiceController? Service, bool ByOtherName) FindService(string serviceName, UnixServiceController[] catalog, Guid? ownerToken)
         {
             if (catalog.Length == 0)
             {
                 return (null, false);
             }
 
-            UnixServiceController? match = LookupName(serviceName.Trim(), catalog, catalog[0].ManagerKind, ownerToken, typedByUser: true, out bool byOtherCase);
+            UnixServiceController? match = LookupName(serviceName.Trim(), catalog, catalog[0].ManagerKind, ownerToken, typedByUser: true, out bool byOtherName);
             if (match is not null)
             {
                 match.OwnerToken = ownerToken;
             }
 
-            return (match, byOtherCase);
+            return (match, byOtherName);
+        }
+
+        /// <summary>
+        /// Lists the services of one manager, as the manager answers now.
+        /// </summary>
+        /// <param name="manager">The manager to list.</param>
+        /// <param name="ownerToken">The invocation token used to correlate the enumeration
+        /// command with the owning cmdlet run for cancellation.</param>
+        /// <returns>All services the manager reports, sorted by name.</returns>
+        internal static UnixServiceController[] ListServicesOf(ServiceManagerKind manager, Guid? ownerToken)
+        {
+            return EnumerateServices(ownerToken, manager, out _);
         }
 
         /// <summary>
         /// Tells whether a literal of -Include or -Exclude names a service, the way -Name
         /// resolves a name a user gave: by the name of the service, by that of its unit,
-        /// through an alias, and only then by a differently cased name. So '-Exclude sshd'
-        /// excludes 'ssh' when 'sshd.service' is an alias of it.
+        /// through an alias, and only then by a differently cased name, which names one
+        /// service, the first the manager lists so. So '-Exclude sshd' excludes 'ssh' when
+        /// 'sshd.service' is an alias of it, and '-Include foo' includes one of 'FOO' and
+        /// 'Foo': the one -Name gives.
         /// </summary>
         /// <remarks>
-        /// The service is one the cmdlet brought up to date for its record, so what the
-        /// literal means for it is mostly told by its own name. The manager is asked only
-        /// where the name can't tell: whether a service of exactly the literal's name goes
-        /// before it, and whether an alias leads to it. Those answers go by the record, as a
-        /// service can come into being and an alias can be pointed elsewhere while a pipeline
-        /// runs.
+        /// The service is one the cmdlet brought up to date for its record. Its own name says
+        /// where it can. What decides the rest is asked of the manager for the record, since a
+        /// service can come into being, and a unit can go or be turned into an alias, while a
+        /// pipeline runs. The listing is the costliest answer, so it is asked for last, where
+        /// nothing else settles the literal.
         /// </remarks>
         /// <param name="name">The literal given for a name.</param>
         /// <param name="service">The service the literal is tested against, as its manager
         /// reports it for the record.</param>
-        /// <param name="catalog">The services of the service's manager as its listing has
-        /// them. A listed name is that of a service of that name. The listing is asked for
-        /// only where it can settle the literal.</param>
+        /// <param name="listing">The services of the service's manager as the manager lists
+        /// them now.</param>
         /// <param name="queryUnit">Asks systemd about a unit by its full name, and returns
         /// what it said, or null when it knows no unit of that name.</param>
         /// <returns>Whether the literal names the service.</returns>
-        internal static bool LiteralNames(string name, UnixServiceController service, Func<UnixServiceController[]> catalog, Func<string, UnixServiceController?> queryUnit)
+        internal static bool LiteralNames(string name, UnixServiceController service, Func<UnixServiceController[]> listing, Func<string, UnixServiceController?> queryUnit)
         {
             bool isSystemd = service.ManagerKind == ServiceManagerKind.Systemd;
             string bareName = isSystemd ? UnixServiceParser.RemoveServiceSuffix(name) : name;
 
-            // The name of the service goes before that of its unit, and before what an alias
-            // leads to and a differently cased name.
+            // The name of the service itself goes before all else.
             if (string.Equals(service.Name, name, StringComparison.Ordinal))
             {
                 return true;
@@ -468,53 +480,45 @@ namespace Microsoft.PowerShell.Commands
 
             if (isSystemd)
             {
-                UnixServiceController[] listed = catalog();
-                if (MatchExact(listed, name) is not null)
-                {
-                    // A service of exactly that name is the one the literal names, as it is
-                    // for -Name, which takes a name the enumeration lists from the one it
-                    // has as well.
-                    return false;
-                }
-
                 if (!string.Equals(bareName, name, StringComparison.Ordinal))
                 {
                     // The literal carries the unit suffix, so it can be the name of a service
-                    // itself: a unit can end in '.service', which is then part of its name,
-                    // as with 'foo.service.service'. The listing tells whether there is one,
-                    // and the manager is asked where it can't, as when it isn't available.
-                    if (listed.Length == 0
-                        && queryUnit(name + ServiceSuffix) is UnixServiceController own
+                    // itself, as a unit can end in '.service' too: the service 'foo.service'
+                    // has the unit 'foo.service.service'. The name of a service goes before
+                    // that of the unit the literal reads as.
+                    if (queryUnit(name + ServiceSuffix) is UnixServiceController own
                         && string.Equals(own.Name, name, StringComparison.Ordinal))
                     {
                         return false;
                     }
 
-                    // The service of the unit the literal reads as goes before what an alias
-                    // leads to.
+                    // The unit the literal reads as is this service's own: it isn't an alias
+                    // then, as the service has that unit.
                     if (string.Equals(service.Name, bareName, StringComparison.Ordinal))
                     {
                         return true;
                     }
                 }
 
-                // The unit the literal reads as: an alias leads to its unit, which can be
-                // this service.
+                // The unit the literal reads as, asked about for the record: an alias of this
+                // service leads to it, and anything else names another service.
                 if (queryUnit(UnitForTypedName(name)) is UnixServiceController unit)
                 {
                     return string.Equals(service.Name, unit.Name, StringComparison.Ordinal);
                 }
-
-                // systemd knows no unit of that name, so no differently cased service goes
-                // before this one.
-                return string.Equals(service.Name, bareName, StringComparison.OrdinalIgnoreCase);
             }
 
-            // The other managers have neither unit suffixes nor aliases, so a differently
-            // cased name is all that a literal can go by. It names the service only when no
-            // service is named exactly like the literal, which the listing tells.
-            return string.Equals(service.Name, name, StringComparison.OrdinalIgnoreCase)
-                && MatchExact(catalog(), name) is null;
+            // Nothing is left that could name the service but a differently cased name.
+            if (!string.Equals(service.Name, bareName, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            // Which of the services of that case the literal names is for the listing to say,
+            // as it is for -Name: the service of exactly that name, or else the first so named.
+            UnixServiceController[] listed = listing();
+            UnixServiceController? named = MatchExact(listed, name) ?? MatchIgnoreCase(listed, bareName);
+            return string.Equals(service.Name, named?.Name, StringComparison.Ordinal);
         }
 
         /// <summary>
@@ -774,8 +778,12 @@ namespace Microsoft.PowerShell.Commands
 
             // The status is only as good as the manager's last answer, so the manager is
             // asked first. The exception is the status assumed right after a command of
-            // this controller: a wait for the state of a start or stop goes by it.
-            if (!_statusAssumed)
+            // this controller, which the first wait after it goes by, for the state of a
+            // start or stop. It's spent with that: a wait that follows asks the manager, as
+            // the service may have changed state since, by other means than this controller.
+            bool assumed = _statusAssumed;
+            _statusAssumed = false;
+            if (!assumed)
             {
                 RefreshCore();
             }
@@ -1856,12 +1864,12 @@ namespace Microsoft.PowerShell.Commands
         /// <param name="typedByUser">Whether the name was typed by a user, in which case a
         /// differently cased name is accepted when there is no exact match. A name that the
         /// manager reported is only matched exactly.</param>
-        /// <param name="byOtherCase">Whether the service was matched by a name that only
-        /// differs in case.</param>
+        /// <param name="byOtherName">Whether the service was matched under a name other than
+        /// the one given: without its unit suffix, or in another case.</param>
         /// <returns>The service, or null when the name isn't known.</returns>
-        private static UnixServiceController? LookupName(string name, UnixServiceController[] catalog, ServiceManagerKind managerKind, Guid? ownerToken, bool typedByUser, out bool byOtherCase)
+        private static UnixServiceController? LookupName(string name, UnixServiceController[] catalog, ServiceManagerKind managerKind, Guid? ownerToken, bool typedByUser, out bool byOtherName)
         {
-            return LookupName(name, catalog, managerKind, unit => QueryUnit(unit, ownerToken), typedByUser, out byOtherCase);
+            return LookupName(name, catalog, managerKind, unit => QueryUnit(unit, ownerToken), typedByUser, out byOtherName);
         }
 
         /// <summary>
@@ -1878,13 +1886,13 @@ namespace Microsoft.PowerShell.Commands
         /// <param name="typedByUser">Whether the name was typed by a user, in which case the
         /// unit suffix is optional, a unit query is made, and a differently cased name is
         /// accepted when there's no exact match.</param>
-        /// <param name="byOtherCase">Whether the service was matched by a name that only
-        /// differs in case.</param>
+        /// <param name="byOtherName">Whether the service was matched under a name other than
+        /// the one given: without its unit suffix, or in another case.</param>
         /// <returns>The service, or null when the name isn't known.</returns>
-        private static UnixServiceController? LookupName(string name, UnixServiceController[] catalog, ServiceManagerKind managerKind, Func<string, UnixServiceController?> queryUnit, bool typedByUser, out bool byOtherCase)
+        private static UnixServiceController? LookupName(string name, UnixServiceController[] catalog, ServiceManagerKind managerKind, Func<string, UnixServiceController?> queryUnit, bool typedByUser, out bool byOtherName)
         {
             bool isSystemd = managerKind == ServiceManagerKind.Systemd;
-            byOtherCase = false;
+            byOtherName = false;
 
             // The unit suffix is a systemd naming detail and is only dropped for the
             // manager that answered, and only from a name typed by a user. The name of a
@@ -1895,7 +1903,10 @@ namespace Microsoft.PowerShell.Commands
             UnixServiceController? match = MatchExact(catalog, name);
             if (match is null && typedByUser && !string.Equals(bareName, name, StringComparison.Ordinal))
             {
+                // The service of the unit the name reads as, which is another one than that
+                // of a service named exactly like the name.
                 match = MatchExact(catalog, bareName);
+                byOtherName = match is not null;
             }
 
             if (match is null && isSystemd)
@@ -1930,7 +1941,7 @@ namespace Microsoft.PowerShell.Commands
             }
 
             match = MatchIgnoreCase(catalog, bareName);
-            byOtherCase = match is not null;
+            byOtherName = match is not null;
             return match;
         }
 

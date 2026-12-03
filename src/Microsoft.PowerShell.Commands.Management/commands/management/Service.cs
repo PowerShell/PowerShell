@@ -393,9 +393,6 @@ namespace Microsoft.PowerShell.Commands
         // once per kind of service manager.
         private readonly Dictionary<(string Pattern, ServiceManagerKind Manager), NamePattern> _namePatterns = new();
 
-        // The services of the enumeration that come from one kind of service manager.
-        private readonly Dictionary<ServiceManagerKind, UnixServiceController[]> _servicesByManager = new();
-
         // What the manager said about a unit that -Include or -Exclude names and that
         // isn't listed: an alias leads to its unit, and nothing else does. Asked once
         // within a record, where one literal filters every service.
@@ -416,7 +413,7 @@ namespace Microsoft.PowerShell.Commands
                 UnixServiceController sc;
                 if (AllServices.Length > 0)
                 {
-                    (sc, bool byOtherCase) = UnixServiceController.FindService(nameOfService, AllServices, ServiceInvocationToken);
+                    (sc, bool byOtherName) = UnixServiceController.FindService(nameOfService, AllServices, ServiceInvocationToken);
                     if (sc is null)
                     {
                         // An enumeration that doesn't contain the name is conclusive, unless
@@ -433,12 +430,12 @@ namespace Microsoft.PowerShell.Commands
 
                     if (_enumerationFromEarlierRecord)
                     {
-                        if (byOtherCase)
+                        if (byOtherName)
                         {
-                            // A name that only differs in case is matched against the
-                            // enumeration of an earlier record. A service of exactly that
-                            // name may have been added since, and goes before it, as it does
-                            // for the first record.
+                            // The name was matched by a service listed under another name,
+                            // without its unit suffix or in another case. A service of
+                            // exactly the name may have been added since, and goes before it,
+                            // as it does for the first record.
                             RenewEnumeration();
                             return GetOneService(nameOfService);
                         }
@@ -446,6 +443,15 @@ namespace Microsoft.PowerShell.Commands
                         // An enumeration of an earlier record says that the service exists,
                         // but not what state it is in now.
                         sc = sc.CreateInvocationLocal(ServiceInvocationToken);
+                        if (!sc.Exists)
+                        {
+                            // It's gone since, as one is whose unit became an alias of
+                            // another. A name isn't kept to the service an earlier record
+                            // knew, the way a service object is: it's resolved again, as the
+                            // name of a first record is.
+                            RenewEnumeration();
+                            return GetOneService(nameOfService);
+                        }
                     }
                 }
                 else
@@ -817,52 +823,28 @@ namespace Microsoft.PowerShell.Commands
         /// <summary>
         /// Tells whether a literal of <c>-Include</c> or <c>-Exclude</c> names a service. A
         /// literal names services the way <c>-Name</c> does: by the name of the service, by
-        /// that of its unit, through an alias, and only then by a differently cased name. So
-        /// '-Exclude sshd' excludes 'ssh' when 'sshd.service' is an alias of it.
+        /// that of its unit, through an alias, and only then by a differently cased name,
+        /// which names one service. So '-Exclude sshd' excludes 'ssh' when 'sshd.service' is
+        /// an alias of it.
         ///
         /// What the manager has to say about it is asked for each record, as the record's
-        /// services are brought up to date: a service can come into being, and an alias can
-        /// be pointed elsewhere, while a pipeline runs.
+        /// services are brought up to date: a service can come into being, and a unit can go
+        /// or be turned into an alias, while a pipeline runs.
         /// </summary>
         private bool LiteralNames(string name, ServiceController service)
         {
             UnixServiceController unixService = (UnixServiceController)service;
+
+            // The listing is asked for only where unit queries can't settle the literal, and
+            // is then the answer of the service's own manager for this record: what the
+            // listing of an earlier record said, or the one of whichever manager answered the
+            // cmdlet, isn't that.
             UnixServiceController[] Listing()
             {
-                // systemd is asked about a unit by its name, so its listing is only a
-                // shortcut: a name it lists is taken as -Name takes it, from the enumeration
-                // the cmdlet has. A manager without such a query settles a literal by its
-                // listing alone, which then has to be the one of this record.
-                if (unixService.ManagerKind != ServiceManagerKind.Systemd)
-                {
-                    RenewEnumeration();
-                }
-
-                return ServicesOfManager(unixService.ManagerKind);
+                return UnixServiceController.ListServicesOf(unixService.ManagerKind, unixService.OwnerToken);
             }
 
             return UnixServiceController.LiteralNames(name, unixService, Listing, QueryUnitOnce);
-        }
-
-        /// <summary>The services of the enumeration that come from one kind of manager.</summary>
-        private UnixServiceController[] ServicesOfManager(ServiceManagerKind manager)
-        {
-            if (!_servicesByManager.TryGetValue(manager, out UnixServiceController[] services))
-            {
-                var ofManager = new List<UnixServiceController>();
-                foreach (UnixServiceController candidate in AllServices)
-                {
-                    if (candidate.ManagerKind == manager)
-                    {
-                        ofManager.Add(candidate);
-                    }
-                }
-
-                services = ofManager.ToArray();
-                _servicesByManager[manager] = services;
-            }
-
-            return services;
         }
 
         /// <summary>
@@ -904,7 +886,6 @@ namespace Microsoft.PowerShell.Commands
             if (_enumerationFromEarlierRecord)
             {
                 _allServices = null;
-                _servicesByManager.Clear();
                 _enumerationFromEarlierRecord = false;
             }
         }
@@ -1901,10 +1882,15 @@ namespace Microsoft.PowerShell.Commands
 #if UNIX
                     // Report the state the manager sees rather than the one assumed after
                     // the command: a oneshot unit, for example, can have completed and be
-                    // inactive again already.
+                    // inactive again already. A transient unit can have been collected with
+                    // what it did, and isn't passed through then.
                     if (PassThru)
                     {
                         serviceController.Refresh();
+                        if (!serviceController.Exists)
+                        {
+                            continue;
+                        }
                     }
 #endif
                     if (PassThru)
@@ -2064,8 +2050,14 @@ namespace Microsoft.PowerShell.Commands
                 if (PassThru)
                 {
                     // Report the state the manager sees rather than the one assumed after
-                    // the command.
+                    // the command. A transient unit can have been collected with what it
+                    // did, and isn't passed through then.
                     serviceController.Refresh();
+                    if (!serviceController.Exists)
+                    {
+                        continue;
+                    }
+
                     WriteObject(serviceController);
                 }
             }
