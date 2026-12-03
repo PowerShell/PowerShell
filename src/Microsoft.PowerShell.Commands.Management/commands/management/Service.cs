@@ -140,6 +140,22 @@ namespace Microsoft.PowerShell.Commands
             WriteError(new ErrorRecord(exception, errorId, category, targetObject));
         }
 
+        /// <summary>
+        /// Reports that no service manager was found, as the documented terminating error. On
+        /// Unix that's a failure of the infrastructure, whether it comes to light when the
+        /// services are looked for or when one is acted on.
+        /// </summary>
+        /// <param name="exception">The exception that says so, tagged as such.</param>
+        internal void ThrowNoServiceManagerFound(InvalidOperationException exception)
+        {
+            ErrorRecord err = new ErrorRecord(
+                exception,
+                "NoServiceManagerFound",
+                ErrorCategory.ObjectNotFound,
+                null);
+            ThrowTerminatingError(err);
+        }
+
         internal void SetServiceSecurityDescriptor(
             ServiceController service,
             string securityDescriptorSddl,
@@ -398,6 +414,10 @@ namespace Microsoft.PowerShell.Commands
         // within a record, where one literal filters every service.
         private readonly Dictionary<string, UnixServiceController> _unitsByName = new();
         private readonly HashSet<string> _unitsNotFoundByName = new();
+
+        // The listing of a manager that a literal needed, taken once for a record, for the
+        // same reason: a listing is the costliest answer a literal can need.
+        private readonly Dictionary<ServiceManagerKind, UnixServiceController[]> _listingsByManager = new();
 #endif
 
         internal ServiceController GetOneService(string nameOfService)
@@ -499,6 +519,7 @@ namespace Microsoft.PowerShell.Commands
             // alias can be created or pointed elsewhere while a pipeline runs.
             _unitsByName.Clear();
             _unitsNotFoundByName.Clear();
+            _listingsByManager.Clear();
 #endif
             try
             {
@@ -520,12 +541,7 @@ namespace Microsoft.PowerShell.Commands
                 // On Unix, no supported service manager was found on PATH. Report the
                 // documented terminating error for every service cmdlet instead of
                 // letting the tagged exception escape with a generic error ID.
-                ErrorRecord err = new ErrorRecord(
-                    e,
-                    "NoServiceManagerFound",
-                    ErrorCategory.ObjectNotFound,
-                    null);
-                ThrowTerminatingError(err);
+                ThrowNoServiceManagerFound(e);
                 throw;
             }
 
@@ -838,10 +854,17 @@ namespace Microsoft.PowerShell.Commands
             // The listing is asked for only where unit queries can't settle the literal, and
             // is then the answer of the service's own manager for this record: what the
             // listing of an earlier record said, or the one of whichever manager answered the
-            // cmdlet, isn't that.
+            // cmdlet, isn't that. It's taken once for a record, whatever number of services
+            // the literal is tested against.
             UnixServiceController[] Listing()
             {
-                return UnixServiceController.ListServicesOf(unixService.ManagerKind, unixService.OwnerToken);
+                if (!_listingsByManager.TryGetValue(unixService.ManagerKind, out UnixServiceController[] listed))
+                {
+                    listed = UnixServiceController.ListServicesOf(unixService.ManagerKind, unixService.OwnerToken);
+                    _listingsByManager[unixService.ManagerKind] = listed;
+                }
+
+                return listed;
             }
 
             return UnixServiceController.LiteralNames(name, unixService, Listing, QueryUnitOnce);
@@ -1106,12 +1129,7 @@ namespace Microsoft.PowerShell.Commands
             }
             catch (InvalidOperationException e) when (e.Data.Contains("NoServiceManagerFound"))
             {
-                ErrorRecord err = new ErrorRecord(
-                    e,
-                    "NoServiceManagerFound",
-                    ErrorCategory.ObjectNotFound,
-                    null);
-                ThrowTerminatingError(err);
+                ThrowNoServiceManagerFound(e);
             }
 #endif
         }
@@ -1416,6 +1434,14 @@ namespace Microsoft.PowerShell.Commands
             }
             catch (InvalidOperationException e)
             {
+#if UNIX
+                if (e.Data.Contains("NoServiceManagerFound"))
+                {
+                    // The manager was there when the service was found, and isn't any more.
+                    ThrowNoServiceManagerFound(e);
+                }
+#endif
+
                 if (e.InnerException is not Win32Exception eInner
                     || eInner.NativeErrorCode != NativeMethods.ERROR_SERVICE_ALREADY_RUNNING)
                 {
@@ -1551,6 +1577,14 @@ namespace Microsoft.PowerShell.Commands
             }
             catch (InvalidOperationException e)
             {
+#if UNIX
+                if (e.Data.Contains("NoServiceManagerFound"))
+                {
+                    // The manager was there when the service was found, and isn't any more.
+                    ThrowNoServiceManagerFound(e);
+                }
+#endif
+
                 if (e.InnerException is not Win32Exception eInner
                     || eInner.NativeErrorCode != NativeMethods.ERROR_SERVICE_NOT_ACTIVE)
                 {
@@ -2023,6 +2057,11 @@ namespace Microsoft.PowerShell.Commands
                         ErrorCategory.PermissionDenied,
                         serviceController));
                     continue;
+                }
+                catch (InvalidOperationException e) when (e.Data.Contains("NoServiceManagerFound"))
+                {
+                    // The manager was there when the service was found, and isn't any more.
+                    ThrowNoServiceManagerFound(e);
                 }
                 catch (InvalidOperationException e) when (!e.Data.Contains("NoServiceManagerFound"))
                 {

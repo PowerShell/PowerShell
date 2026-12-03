@@ -117,6 +117,11 @@ namespace Microsoft.PowerShell.Commands
         // another service was changed may be old: dependencies go down with a stop.
         private int _stateAskedAt = -1;
 
+        // Whether the manager told this controller its state for the pipeline record it's in.
+        // Such a state is as good as one asked for right then. One asked for at another time
+        // isn't, whatever changed the service since, also outside of PowerShell.
+        private bool _askedForRecord;
+
         // Whether the service vanished from the manager while this controller was waiting
         // for its stop to complete. The stop is over then, and the status is reported as
         // stopped for as long as the wait goes on, while the service stays gone.
@@ -304,7 +309,7 @@ namespace Microsoft.PowerShell.Commands
             // for the whole catalog once, when a description is first read, so that
             // Get-Service reports the same display name for such a service however it was
             // found: by name, by display name, or in a listing.
-            if (_description is not null
+            if (Volatile.Read(ref _description) is not null
                 || ManagerKind != ServiceManagerKind.Systemd
                 || _catalog is null)
             {
@@ -652,8 +657,11 @@ namespace Microsoft.PowerShell.Commands
                     UnixServiceController service = pending[start + index];
                     if (descriptions.TryGetValue(service.Name, out string? description) && description.Length > 0)
                     {
-                        service._description = description;
+                        // The description is what tells a reader, without the lock, that the
+                        // display name is there. So it's written last: a reader that sees it
+                        // sees the name too.
                         service._displayName = description;
+                        Volatile.Write(ref service._description, description);
                     }
                 }
             }
@@ -768,13 +776,15 @@ namespace Microsoft.PowerShell.Commands
 
             // The state may be old by now: another service's stop may have taken this one
             // with it, as a dependency goes down with what it depends on, or it was started
-            // or stopped outside of PowerShell. So the manager is asked again before it's
-            // decided whether to stop, unless nothing was changed through a controller since
-            // it last said.
-            if (_stateAskedAt != Volatile.Read(ref s_mutations))
+            // or stopped outside of PowerShell. So the manager is asked before it's decided
+            // whether to stop, unless it was asked for this very record and nothing was
+            // changed through a controller since: that state is as good as one asked for now.
+            if (!_askedForRecord || _stateAskedAt != Volatile.Read(ref s_mutations))
             {
                 RefreshCore();
             }
+
+            _askedForRecord = false;
 
             // A sysvinit service that an enumeration shows as stopped may be one whose
             // status action is silent or doesn't say: the enumeration can't tell those from
@@ -1048,11 +1058,13 @@ namespace Microsoft.PowerShell.Commands
 
             // The wrapper takes a script that answers with its usage for one of unknown
             // status, as it has no 'status' action. Otherwise LSB has the action tell by its
-            // exit code: 0 when the service is running and 3 when it isn't. The answer says
-            // so only when the action did say something: exit 0 with a word is running, exit
-            // 3 is stopped. Anything else doesn't say, whether the action has no status to
-            // give, like the 4 of the LSB, or gives none, like one that exits 0 without a
-            // word. A service of unknown status is one the cmdlets act on all the same.
+            // exit code: 0 when the service is running, and 1, 2 or 3 when it isn't, whether
+            // it is dead with its pid file or lock file left behind or just not running.
+            // The answer says so only when the action did say something: exit 0 with a word
+            // is running, exit 1, 2 or 3 is stopped. Anything else doesn't say, whether the
+            // action has no status to give, like the 4 of the LSB, or gives none, like one
+            // that exits 0 without a word. A service of unknown status is one the cmdlets
+            // act on all the same.
             bool answersWithUsage = output.Contains("usage:", StringComparison.OrdinalIgnoreCase);
             Status = ServiceControllerStatus.Stopped;
             if (!answersWithUsage && exitCode == 0 && output.Length > 0)
@@ -1060,7 +1072,7 @@ namespace Microsoft.PowerShell.Commands
                 Status = ServiceControllerStatus.Running;
             }
 
-            StatusKnown = !answersWithUsage && (exitCode == 3 || (exitCode == 0 && output.Length > 0));
+            StatusKnown = !answersWithUsage && (exitCode is 1 or 2 or 3 || (exitCode == 0 && output.Length > 0));
             _statusFromAction = true;
             _statusAssumed = false;
             return true;
@@ -1095,6 +1107,7 @@ namespace Microsoft.PowerShell.Commands
             var local = new UnixServiceController { OwnerToken = ownerToken };
             local.CopyStateFrom(this);
             local.Refresh();
+            local._askedForRecord = true;
             local.AttachDisplaySettings();
             return local;
         }
@@ -1457,10 +1470,21 @@ namespace Microsoft.PowerShell.Commands
 
                 // The manager exited. A daemon it started can inherit the pipes and keep
                 // them open, so the remaining drain is bounded and whatever was received
-                // so far is used.
+                // so far is used. The bound is what's left of the deadline, when there is
+                // one: the command has to have answered by then, whatever holds its pipes.
+                TimeSpan drainLimit = StreamDrainTimeout;
+                if (deadline is DateTime until)
+                {
+                    TimeSpan left = until - DateTime.UtcNow;
+                    if (left < drainLimit)
+                    {
+                        drainLimit = left < TimeSpan.Zero ? TimeSpan.Zero : left;
+                    }
+                }
+
                 try
                 {
-                    if (!Task.WhenAll(stdoutTask, stderrTask).Wait(StreamDrainTimeout))
+                    if (!Task.WhenAll(stdoutTask, stderrTask).Wait(drainLimit))
                     {
                         // Stop the readers as soon as they return from the pipe they may
                         // still be blocked on.
@@ -1472,6 +1496,13 @@ namespace Microsoft.PowerShell.Commands
                 catch (AggregateException)
                 {
                     // A stream failed after the manager exited; its output so far is kept.
+                }
+
+                if (Volatile.Read(ref cutOff))
+                {
+                    ObserveRead(stdoutTask);
+                    ObserveRead(stderrTask);
+                    throw new System.TimeoutException(bound.Message);
                 }
 
                 // The readers append under the same lock, so one that hasn't stopped yet
@@ -1537,7 +1568,16 @@ namespace Microsoft.PowerShell.Commands
                     {
                         // Some init scripts write their status to standard error.
                         string output = RunQueryCommand(status, new[] { "--status-all" }, mergeErrorStream: true);
-                        return UnixServiceParser.ParseSysVStatusAll(output);
+                        List<UnixServiceController> services = UnixServiceParser.ParseSysVStatusAll(output);
+                        if (services.Count == 0 && !string.IsNullOrWhiteSpace(output))
+                        {
+                            // The wrapper said something, but in no way that's understood.
+                            // That isn't a listing without services.
+                            throw new Win32Exception(
+                                string.Format(CultureInfo.CurrentCulture, "The listing of the services isn't understood: {0}", output.Trim()));
+                        }
+
+                        return services;
                     }
 
                 case ServiceManagerKind.OpenRC:

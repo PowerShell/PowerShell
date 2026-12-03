@@ -556,14 +556,24 @@ namespace Microsoft.PowerShell.Commands
         /// Parses a single line of 'service --status-all' output. Returns null for
         /// lines that do not describe a service.
         /// </summary>
+        /// <remarks>
+        /// Debian's wrapper lists the services itself, as '[ + ] name'. Red Hat's passes on
+        /// what the status action of each script said, like 'sshd (pid  1234) is running...'
+        /// or 'crond is stopped'.
+        /// </remarks>
         /// <param name="rawLine">The line to parse.</param>
         /// <returns>The parsed service, or null.</returns>
         private static UnixServiceController? TryParseSysVStatusLine(string rawLine)
         {
             string line = rawLine.Trim();
-            if (line.Length == 0 || !line.StartsWith('['))
+            if (line.Length == 0)
             {
                 return null;
+            }
+
+            if (!line.StartsWith('['))
+            {
+                return ParseSysVStatusMessage(line);
             }
 
             int closeIndex = line.IndexOf(']');
@@ -606,6 +616,61 @@ namespace Microsoft.PowerShell.Commands
                 Status = state == "+" ? ServiceControllerStatus.Running : ServiceControllerStatus.Stopped,
                 // '?' means the status is unknown, not that the service is stopped.
                 StatusKnown = state != "?",
+            };
+        }
+
+        /// <summary>
+        /// Parses what the status action of a sysvinit script said, as Red Hat's wrapper
+        /// passes it on in 'service --status-all': '<name> (pid  <pid>) is running...' or
+        /// '<name> is stopped'. What a script says in other words isn't understood, and
+        /// doesn't describe a service here.
+        /// </summary>
+        /// <param name="line">The line to parse, trimmed.</param>
+        /// <returns>The parsed service, or null.</returns>
+        private static UnixServiceController? ParseSysVStatusMessage(string line)
+        {
+            int spaceIndex = line.IndexOf(' ');
+            if (spaceIndex < 0)
+            {
+                return null;
+            }
+
+            string name = line[..spaceIndex];
+            string message = line[(spaceIndex + 1)..].TrimStart();
+            if (name.IndexOfAny(new[] { '[', ']' }) >= 0)
+            {
+                return null;
+            }
+
+            int? processId = null;
+            bool running = false;
+            int closeIndex = message.IndexOf(')');
+            if (message.StartsWith("(pid", StringComparison.Ordinal) && closeIndex >= 0)
+            {
+                string pids = closeIndex > 4 ? message[4..closeIndex].Trim() : string.Empty;
+                int pidEnd = pids.IndexOf(' ');
+                string firstPid = pidEnd < 0 ? pids : pids[..pidEnd];
+                if (int.TryParse(firstPid, NumberStyles.None, CultureInfo.InvariantCulture, out int pid)
+                    && message[(closeIndex + 1)..].TrimStart().StartsWith("is running", StringComparison.Ordinal))
+                {
+                    running = true;
+                    processId = pid;
+                }
+            }
+
+            bool stopped = message.StartsWith("is stopped", StringComparison.Ordinal)
+                || message.StartsWith("is dead", StringComparison.Ordinal);
+            if (!running && !stopped)
+            {
+                return null;
+            }
+
+            return new UnixServiceController
+            {
+                Name = name,
+                DisplayName = name,
+                Status = running ? ServiceControllerStatus.Running : ServiceControllerStatus.Stopped,
+                ProcessId = processId,
             };
         }
 
