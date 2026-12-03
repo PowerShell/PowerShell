@@ -1075,6 +1075,9 @@ All WinRM sessions connected to PowerShell session configurations, such as Micro
   <data name="InvalidRoleCapabilityFilePath" xml:space="preserve">
     <value>Role Capability file path '{0}' is not valid. The path argument must resolve to a single file in the file system with a '.psrc' extension. Please fix the path specification and try again.</value>
   </data>
+  <data name="PSSessionConfigurationFileNotTrusted" xml:space="preserve">
+    <value>The session configuration or role capability file '{0}' is not trusted by the enforced system application control policy and cannot be loaded.</value>
+  </data>
   <data name="InvalidRoleEntry" xml:space="preserve">
     <value>The 'Roles' entry must be a hashtable, but was a {0}.</value>
   </data>

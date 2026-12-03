@@ -10,6 +10,7 @@ using System.IO;
 using System.Linq;
 using System.Management.Automation.Internal;
 using System.Management.Automation.Runspaces;
+using System.Management.Automation.Security;
 using System.Management.Automation.Tracing;
 using System.Reflection;
 using System.Threading;
@@ -1452,6 +1453,19 @@ namespace System.Management.Automation.Remoting
         /// <returns>Configuration hashtable.</returns>
         internal static Hashtable LoadConfigFile(ExecutionContext context, ExternalScriptInfo scriptInfo)
         {
+            // Reading the contents establishes trust against the open file handle before evaluation.
+            _ = scriptInfo.ScriptContents;
+
+            // Don't throw for audit mode.
+            if ((SystemPolicy.GetSystemLockdownPolicy() == SystemEnforcementMode.Enforce) &&
+                (scriptInfo.DefiningLanguageMode != PSLanguageMode.FullLanguage))
+            {
+                string message = StringUtil.Format(RemotingErrorIdStrings.PSSessionConfigurationFileNotTrusted, scriptInfo.Definition);
+                PSInvalidOperationException ioe = new PSInvalidOperationException(message);
+                ioe.SetErrorId("PSSessionConfigurationFileNotTrusted");
+                throw ioe;
+            }
+
             object result;
             object oldPSScriptRoot = context.GetVariableValue(SpecialVariables.PSScriptRootVarPath);
             object oldPSCommandPath = context.GetVariableValue(SpecialVariables.PSCommandPathVarPath);
@@ -1744,8 +1758,9 @@ namespace System.Management.Automation.Remoting
 
             try
             {
-                Runspace.DefaultRunspace = RunspaceFactory.CreateRunspace();
-                Runspace.DefaultRunspace.Open();
+                using Runspace configurationRunspace = RunspaceFactory.CreateRunspace();
+                Runspace.DefaultRunspace = configurationRunspace;
+                configurationRunspace.Open();
 
                 string scriptName;
                 ExternalScriptInfo script = DISCUtils.GetScriptInfoForFile(Runspace.DefaultRunspace.ExecutionContext,
@@ -1760,8 +1775,6 @@ namespace System.Management.Automation.Remoting
 
                 MergeRoleRulesIntoConfigHash(roleVerifier);
                 MergeRoleCapabilitiesIntoConfigHash();
-
-                Runspace.DefaultRunspace.Close();
             }
             catch (PSSecurityException e)
             {

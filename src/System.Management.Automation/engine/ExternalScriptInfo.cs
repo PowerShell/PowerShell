@@ -518,8 +518,8 @@ namespace System.Management.Automation
                     {
                         using (StreamReader scriptReader = new StreamReader(readerStream, Encoding.Default))
                         {
-                            _scriptContents = scriptReader.ReadToEnd();
-                            _originalEncoding = scriptReader.CurrentEncoding;
+                            string scriptContents = scriptReader.ReadToEnd();
+                            Encoding originalEncoding = scriptReader.CurrentEncoding;
 
                             // Check this file against any system wide enforcement policies.
                             SystemScriptFileEnforcement filePolicyEnforcement = SystemPolicy.GetFilePolicyEnforcement(_path, readerStream);
@@ -565,6 +565,10 @@ namespace System.Management.Automation
                                             SecuritySupportStrings.UnknownSystemScriptFileEnforcement,
                                             filePolicyEnforcement));
                             }
+
+                            // Set these after we determined they are not explicitly blocked
+                            _scriptContents = scriptContents;
+                            _originalEncoding = originalEncoding;
                         }
                     }
                 }
