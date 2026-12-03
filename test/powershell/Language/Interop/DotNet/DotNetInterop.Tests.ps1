@@ -327,6 +327,5 @@ public static extern int Foo();
 
         $err = { $type::Foo() } | Should -Throw -PassThru
         $err.Exception.InnerException | Should -BeOfType System.DllNotFoundException
-        
     }
 }
