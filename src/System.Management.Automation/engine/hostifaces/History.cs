@@ -31,6 +31,34 @@ namespace Microsoft.PowerShell.Commands
         /// <param name="startTime">StartTime of execution.</param>
         /// <param name="endTime">EndTime of execution.</param>
         internal HistoryInfo(long pipelineId, string cmdline, PipelineState status, DateTime startTime, DateTime endTime)
+            : this(pipelineId, cmdline, status, startTime, endTime, new DateTimeOffset(startTime), new DateTimeOffset(endTime))
+        {
+        }
+
+        /// <summary>
+        /// Constructor that records the start and end times as points in time so
+        /// that <see cref="Duration"/> remains correct when the UTC offset changes
+        /// while a command is running.
+        /// </summary>
+        /// <param name="pipelineId">Id of pipeline in which command associated
+        /// with this history entry is executed</param>
+        /// <param name="cmdline">Command string.</param>
+        /// <param name="status">Status of pipeline execution.</param>
+        /// <param name="startTime">StartTime of execution.</param>
+        /// <param name="endTime">EndTime of execution.</param>
+        internal HistoryInfo(long pipelineId, string cmdline, PipelineState status, DateTimeOffset startTime, DateTimeOffset endTime)
+            : this(pipelineId, cmdline, status, startTime.LocalDateTime, endTime.LocalDateTime, startTime, endTime)
+        {
+        }
+
+        private HistoryInfo(
+            long pipelineId,
+            string cmdline,
+            PipelineState status,
+            DateTime startTime,
+            DateTime endTime,
+            DateTimeOffset startInstant,
+            DateTimeOffset endInstant)
         {
             Dbg.Assert(cmdline != null, "caller should validate the parameter");
             _pipelineId = pipelineId;
@@ -38,6 +66,8 @@ namespace Microsoft.PowerShell.Commands
             ExecutionStatus = status;
             StartExecutionTime = startTime;
             EndExecutionTime = endTime;
+            _startExecutionInstant = startInstant;
+            _endExecutionInstant = endInstant;
             Cleared = false;
         }
 
@@ -53,6 +83,8 @@ namespace Microsoft.PowerShell.Commands
             ExecutionStatus = history.ExecutionStatus;
             StartExecutionTime = history.StartExecutionTime;
             EndExecutionTime = history.EndExecutionTime;
+            _startExecutionInstant = history._startExecutionInstant;
+            _endExecutionInstant = history._endExecutionInstant;
             Cleared = history.Cleared;
         }
 
@@ -89,7 +121,17 @@ namespace Microsoft.PowerShell.Commands
         /// <summary>
         /// The time it took to execute the associeated pipeline.
         /// </summary>
-        public TimeSpan Duration => EndExecutionTime - StartExecutionTime;
+        public TimeSpan Duration => _endExecutionInstant - _startExecutionInstant;
+
+        /// <summary>
+        /// The point in time at which execution started.
+        /// </summary>
+        internal DateTimeOffset StartExecutionInstant => _startExecutionInstant;
+
+        /// <summary>
+        /// The point in time at which execution ended.
+        /// </summary>
+        internal DateTimeOffset EndExecutionInstant => _endExecutionInstant;
 
         /// <summary>
         /// Override for ToString() method.
@@ -128,7 +170,11 @@ namespace Microsoft.PowerShell.Commands
         /// Set endtime.
         /// </summary>
         /// <param name="endTime"></param>
-        internal void SetEndTime(DateTime endTime) => EndExecutionTime = endTime;
+        internal void SetEndTime(DateTimeOffset endTime)
+        {
+            EndExecutionTime = endTime.LocalDateTime;
+            _endExecutionInstant = endTime;
+        }
 
         /// <summary>
         /// Sets command.
@@ -140,6 +186,18 @@ namespace Microsoft.PowerShell.Commands
         /// Id of the pipeline corresponding to this history entry.
         /// </summary>
         private readonly long _pipelineId;
+
+        /// <summary>
+        /// Start time of execution as a point in time, used to calculate
+        /// <see cref="Duration"/> independently of the local UTC offset.
+        /// </summary>
+        private readonly DateTimeOffset _startExecutionInstant;
+
+        /// <summary>
+        /// End time of execution as a point in time, used to calculate
+        /// <see cref="Duration"/> independently of the local UTC offset.
+        /// </summary>
+        private DateTimeOffset _endExecutionInstant;
 
         /// <summary>
         /// Returns a clone of this object.
@@ -198,7 +256,7 @@ namespace Microsoft.PowerShell.Commands
         /// <returns>Id for the new created entry. Use this id to fetch the
         /// entry. Returns -1 if the entry is not added.</returns>
         /// <remarks>This function is thread safe</remarks>
-        internal long AddEntry(long pipelineId, string cmdline, PipelineState status, DateTime startTime, DateTime endTime, bool skipIfLocked)
+        internal long AddEntry(long pipelineId, string cmdline, PipelineState status, DateTimeOffset startTime, DateTimeOffset endTime, bool skipIfLocked)
         {
             if (!System.Threading.Monitor.TryEnter(_syncRoot, skipIfLocked ? 0 : System.Threading.Timeout.Infinite))
             {
@@ -226,7 +284,7 @@ namespace Microsoft.PowerShell.Commands
         /// <param name="endTime">EndTime to be updated.</param>
         /// <param name="skipIfLocked">If true, the entry will not be added when the history is locked.</param>
         /// <returns></returns>
-        internal void UpdateEntry(long id, PipelineState status, DateTime endTime, bool skipIfLocked)
+        internal void UpdateEntry(long id, PipelineState status, DateTimeOffset endTime, bool skipIfLocked)
         {
             if (!System.Threading.Monitor.TryEnter(_syncRoot, skipIfLocked ? 0 : System.Threading.Timeout.Infinite))
             {
@@ -1398,8 +1456,8 @@ namespace Microsoft.PowerShell.Commands
                                     0,
                                     infoToAdd.CommandLine,
                                     infoToAdd.ExecutionStatus,
-                                    infoToAdd.StartExecutionTime,
-                                    infoToAdd.EndExecutionTime,
+                                    infoToAdd.StartExecutionInstant,
+                                    infoToAdd.EndExecutionInstant,
                                     false
                                   );
 
