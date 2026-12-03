@@ -1262,6 +1262,13 @@ namespace Microsoft.PowerShell.Commands
         public SwitchParameter NoEmphasis { get; set; }
 
         /// <summary>
+        /// Gets or sets a value indicating whether binary files
+        /// should be excluded from the search.
+        /// </summary>
+        [Parameter]
+        public SwitchParameter SkipBinary { get; set; }
+
+        /// <summary>
         /// Gets or sets files to include. Files matching
         /// one of these (if specified) are included.
         /// </summary>
@@ -1570,6 +1577,35 @@ namespace Microsoft.PowerShell.Commands
         }
 
         /// <summary>
+        /// Determines whether a file appears to contain binary data.
+        /// </summary>
+        /// <param name="stream">The file stream to examine.</param>
+        /// <returns>True if binary content is detected; otherwise false.</returns>
+        private bool IsBinaryFile(FileStream stream)
+        {
+            const int SampleSize = 8192;
+            char[] buffer = new char[SampleSize];
+
+            try
+            {
+                using StreamReader reader = new(
+                    stream,
+                    Encoding,
+                    detectEncodingFromByteOrderMarks: true,
+                    bufferSize: 1024,
+                    leaveOpen: true);
+
+                int charactersRead = reader.ReadBlock(buffer, 0, buffer.Length);
+
+                return Array.IndexOf(buffer, '\0', 0, charactersRead) >= 0;
+            }
+            finally
+            {
+                stream.Position = 0;
+            }
+        }
+
+        /// <summary>
         /// Process a file which was either specified on the
         /// command line or passed in as a FileInfo object.
         /// </summary>
@@ -1592,6 +1628,11 @@ namespace Microsoft.PowerShell.Commands
 
                 using (FileStream fs = new(filename, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
                 {
+                    if (SkipBinary && IsBinaryFile(fs))
+                    {
+                        return false;
+                    }
+
                     using (StreamReader sr = new(fs, Encoding))
                     {
                         string line;
