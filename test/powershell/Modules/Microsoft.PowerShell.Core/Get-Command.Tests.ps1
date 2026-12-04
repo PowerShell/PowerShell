@@ -276,8 +276,82 @@ Describe "Get-Command Tests" -Tags "CI" {
     }
 }
 
-Describe "Test relative path in PATH env var" -Tags "CI" {
+Describe "Get-Command duplicate handling" -Tags "CI" {
+    BeforeAll {
+        function TestGetCommandDuplicateFunction { [Alias('TestGetCommandDuplicateAlias')] param () }
 
+        $testModule = New-Module -Name TestGetCommandDuplicateModule -ScriptBlock {
+            function TestGetCommandDuplicateModuleFunction { [Alias('TestGetCommandDuplicateModuleAlias')] param () }
+            Export-ModuleMember -Function TestGetCommandDuplicateModuleFunction -Alias TestGetCommandDuplicateModuleAlias
+        }
+        Import-Module $testModule
+
+        $externalScriptPath = Join-Path $TestDrive "TestGetCommandDuplicateScript.ps1"
+        Set-Content -Path $externalScriptPath -Value "'noop'"
+
+        $applicationPath = if ($IsWindows) { Join-Path $PSHOME "pwsh.exe" } else { Join-Path $PSHOME "pwsh" }
+    }
+
+    AfterAll {
+        Remove-Module TestGetCommandDuplicateModule -ErrorAction SilentlyContinue
+    }
+
+    $duplicateCommandNames = @(
+        @{ CommandName = "TestGetCommandDuplicateFunction" }
+        @{ CommandName = "TestGetCommandDuplicateAlias" }
+        @{ CommandName = "TestGetCommandDuplicateModuleFunction" }
+        @{ CommandName = "TestGetCommandDuplicateModuleAlias" }
+        @{ CommandName = "Out-Default" }
+        @{ CommandName = "Get-Item" }
+        @{ CommandName = $externalScriptPath }
+        @{ CommandName = $applicationPath }
+    )
+
+    It "Get-Command -Name '<CommandName>' returns a single result for duplicate input" -TestCases $duplicateCommandNames {
+        param($CommandName)
+
+        $errors = $null
+        $result = @(Get-Command -Name $CommandName, $CommandName -ErrorVariable errors -ErrorAction SilentlyContinue)
+
+        $result.Count | Should -Be 1
+        $errors.Count | Should -Be 0
+    }
+
+    It "Get-Command returns a single result for duplicate pipeline input '<CommandName>'" -TestCases $duplicateCommandNames {
+        param($CommandName)
+
+        $errors = $null
+        $result = @($CommandName, $CommandName | Get-Command -ErrorVariable errors -ErrorAction SilentlyContinue)
+
+        $result.Count | Should -Be 1
+        $errors.Count | Should -Be 0
+    }
+
+    It "Get-Command does not report an error for a command that was found" {
+        $errors = $null
+        $result = @(Get-Command -Name TestGetCommandDuplicateModuleFunction, TestGetCommandDuplicateModuleFunction -ErrorVariable errors -ErrorAction SilentlyContinue)
+
+        $result.Count | Should -Be 1
+        $result[0].Name | Should -BeExactly "TestGetCommandDuplicateModuleFunction"
+        $errors.Count | Should -Be 0
+    }
+
+    It "Get-Command filters duplicates independent of the order of globbed and non-globbed input" {
+        $errors = $null
+        $result = @(Get-Command -Name "TestGetCommandDuplicateModuleFunctio*", "TestGetCommandDuplicateModuleFunction" -ErrorVariable errors -ErrorAction SilentlyContinue)
+
+        $result.Count | Should -Be 1
+        $errors.Count | Should -Be 0
+
+        $errors = $null
+        $result = @(Get-Command -Name "TestGetCommandDuplicateModuleFunction", "TestGetCommandDuplicateModuleFunctio*" -ErrorVariable errors -ErrorAction SilentlyContinue)
+
+        $result.Count | Should -Be 1
+        $errors.Count | Should -Be 0
+    }
+}
+
+Describe "Test relative path in PATH env var" -Tags "CI" {
     BeforeAll {
         $originalPath = $env:PATH
         $originalLocation = Get-Location
