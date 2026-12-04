@@ -2573,30 +2573,30 @@ namespace Microsoft.PowerShell.Commands
                 return;
             }
 
-            IRegistryWrapper destinationKey = GetRegkeyForPathWriteIfError(destinationPath, true);
-            if (destinationKey == null)
-            {
-                key.Close();
-                return;
-            }
-
-            // Confirm the set item with the user
-
-            string action = RegistryProviderStrings.CopyPropertyAction;
-
-            string resourceTemplate = RegistryProviderStrings.CopyPropertyResourceTemplate;
-
-            string resource =
-                string.Format(
-                    Host.CurrentCulture,
-                    resourceTemplate,
-                    sourcePath,
-                    sourceProperty,
-                    destinationPath,
-                    destinationProperty);
-
+            IRegistryWrapper destinationKey = null;
             try
             {
+                destinationKey = GetRegkeyForPathWriteIfError(destinationPath, true);
+                if (destinationKey == null)
+                {
+                    return;
+                }
+
+                // Confirm the set item with the user
+
+                string action = RegistryProviderStrings.CopyPropertyAction;
+
+                string resourceTemplate = RegistryProviderStrings.CopyPropertyResourceTemplate;
+
+                string resource =
+                    string.Format(
+                        Host.CurrentCulture,
+                        resourceTemplate,
+                        sourcePath,
+                        sourceProperty,
+                        destinationPath,
+                        destinationProperty);
+
                 if (ShouldProcess(resource, action))
                 {
                     try
@@ -2629,7 +2629,10 @@ namespace Microsoft.PowerShell.Commands
             finally
             {
                 key.Close();
-                destinationKey.Close();
+                if (destinationKey != null)
+                {
+                    destinationKey.Close();
+                }
             }
         }
 
@@ -2680,30 +2683,30 @@ namespace Microsoft.PowerShell.Commands
                 return;
             }
 
-            IRegistryWrapper destinationKey = GetRegkeyForPathWriteIfError(destinationPath, true);
-            if (destinationKey == null)
-            {
-                key.Close();
-                return;
-            }
-
-            // Confirm the set item with the user
-
-            string action = RegistryProviderStrings.MovePropertyAction;
-
-            string resourceTemplate = RegistryProviderStrings.MovePropertyResourceTemplate;
-
-            string resource =
-                string.Format(
-                    Host.CurrentCulture,
-                    resourceTemplate,
-                    sourcePath,
-                    sourceProperty,
-                    destinationPath,
-                    destinationProperty);
-
+            IRegistryWrapper destinationKey = null;
             try
             {
+                destinationKey = GetRegkeyForPathWriteIfError(destinationPath, true);
+                if (destinationKey == null)
+                {
+                    return;
+                }
+
+                // Confirm the set item with the user
+
+                string action = RegistryProviderStrings.MovePropertyAction;
+
+                string resourceTemplate = RegistryProviderStrings.MovePropertyResourceTemplate;
+
+                string resource =
+                    string.Format(
+                        Host.CurrentCulture,
+                        resourceTemplate,
+                        sourcePath,
+                        sourceProperty,
+                        destinationPath,
+                        destinationProperty);
+
                 if (ShouldProcess(resource, action))
                 {
                     try
@@ -2736,7 +2739,10 @@ namespace Microsoft.PowerShell.Commands
             finally
             {
                 key.Close();
-                destinationKey.Close();
+                if (destinationKey != null)
+                {
+                    destinationKey.Close();
+                }
             }
         }
 
