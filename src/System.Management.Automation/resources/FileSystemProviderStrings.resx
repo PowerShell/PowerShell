@@ -363,4 +363,7 @@
   <data name="JunctionAbsolutePath" xml:space="preserve">
     <value>Creating a junction requires an absolute path for the target.</value>
   </data>
+  <data name="JunctionTargetNotNtfs" xml:space="preserve">
+    <value>Creating a junction requires an NTFS target. The target '{0}' is on a '{1}' file system.</value>
+  </data>
 </root>
