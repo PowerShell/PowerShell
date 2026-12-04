@@ -89,5 +89,18 @@
     "AdvisoryUrls": [],
     "Justification": "Updated .NET SDK. Building with the latest SDK is required.",
     "TimestampUtc": "2026-11-09T21:29:39.0514529Z"
+  },
+  {
+    "ChangeType": "NonSecurity",
+    "Branch": "release/v7.7.1",
+    "PackageId": ".NET SDK",
+    "FromVersion": "11.0.100",
+    "ToVersion": "11.0.101",
+    "VulnerabilityId": [],
+    "Severity": [],
+    "VulnerableRanges": [],
+    "AdvisoryUrls": [],
+    "Justification": "Updated .NET SDK. Building with the latest SDK is required.",
+    "TimestampUtc": "2026-12-04T17:53:39.2053895Z"
   }
 ]
