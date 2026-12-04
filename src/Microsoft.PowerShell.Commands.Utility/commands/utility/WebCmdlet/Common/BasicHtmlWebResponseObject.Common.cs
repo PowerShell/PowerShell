@@ -162,6 +162,7 @@ namespace Microsoft.PowerShell.Commands
 
                 Content = StreamHelper.DecodeStream(RawContentStream, characterSet, out Encoding encoding, perReadTimeout, cancellationToken);
                 Encoding = encoding;
+                ContentEncoding = encoding;
             }
             else
             {
