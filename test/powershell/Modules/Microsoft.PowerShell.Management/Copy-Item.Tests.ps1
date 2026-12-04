@@ -51,6 +51,89 @@ Describe "Validate Copy-Item locally" -Tags "CI" {
 
         CanRemoteNameCausePathTraversal $Name | Should -Be $CanTraverse
     }
+
+    Context "Copy-Item multiple source items to non-container destination" {
+        BeforeEach {
+            Get-ChildItem TestDrive: | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+        }
+
+        It "Reports a clear error when wildcard resolves to multiple container sources and destination does not exist" {
+            $source = Join-Path TestDrive: "source"
+            $dest = Join-Path TestDrive: "dest"
+            $null = New-Item -Path (Join-Path $source "dir1") -ItemType Directory -Force
+            $null = New-Item -Path (Join-Path $source "dir2") -ItemType Directory -Force
+            Set-Content -Path (Join-Path $source "dir1/file1.txt") -Value "file1"
+            Set-Content -Path (Join-Path $source "dir2/file2.txt") -Value "file2"
+
+            { Copy-Item -Path (Join-Path $source "*") -Destination $dest -Recurse -Force -ErrorAction Stop } |
+                Should -Throw -ErrorId "CopyItemDestinationIsNotContainer,Microsoft.PowerShell.Commands.CopyItemCommand"
+
+            $dest | Should -Not -Exist
+        }
+
+        It "Reports a clear error when multiple explicit container paths are copied to a destination that does not exist" {
+            $dir1 = Join-Path TestDrive: "dir1"
+            $dir2 = Join-Path TestDrive: "dir2"
+            $dest = Join-Path TestDrive: "dest"
+            $null = New-Item -Path $dir1 -ItemType Directory -Force
+            $null = New-Item -Path $dir2 -ItemType Directory -Force
+
+            { Copy-Item -Path $dir1, $dir2 -Destination $dest -Recurse -Force -ErrorAction Stop } |
+                Should -Throw -ErrorId "CopyItemDestinationIsNotContainer,Microsoft.PowerShell.Commands.CopyItemCommand"
+
+            $dest | Should -Not -Exist
+        }
+
+        It "Reports a clear error when wildcard resolves to mixed items including a container and destination does not exist" {
+            $source = Join-Path TestDrive: "source"
+            $dest = Join-Path TestDrive: "dest"
+            $null = New-Item -Path (Join-Path $source "dir1") -ItemType Directory -Force
+            Set-Content -Path (Join-Path $source "file1.txt") -Value "file1"
+
+            { Copy-Item -Path (Join-Path $source "*") -Destination $dest -Recurse -Force -ErrorAction Stop } |
+                Should -Throw -ErrorId "CopyItemDestinationIsNotContainer,Microsoft.PowerShell.Commands.CopyItemCommand"
+
+            $dest | Should -Not -Exist
+        }
+
+        It "Copies a single container to a non-existing destination" {
+            $source = Join-Path TestDrive: "source"
+            $dest = Join-Path TestDrive: "dest"
+            $null = New-Item -Path $source -ItemType Directory -Force
+            Set-Content -Path (Join-Path $source "file.txt") -Value "content"
+
+            Copy-Item -Path $source -Destination $dest -Recurse -Force
+
+            $dest | Should -Exist
+            Join-Path $dest "file.txt" | Should -Exist
+        }
+
+        It "Copies multiple items to an existing destination container" {
+            $source = Join-Path TestDrive: "source"
+            $dest = Join-Path TestDrive: "dest"
+            $null = New-Item -Path (Join-Path $source "dir1") -ItemType Directory -Force
+            $null = New-Item -Path (Join-Path $source "dir2") -ItemType Directory -Force
+            $null = New-Item -Path $dest -ItemType Directory -Force
+
+            Copy-Item -Path (Join-Path $source "*") -Destination $dest -Recurse -Force
+
+            Join-Path $dest "dir1" | Should -Exist
+            Join-Path $dest "dir2" | Should -Exist
+        }
+
+        It "Preserves current behavior when multiple leaf files are copied to a destination that does not exist" {
+            $source = Join-Path TestDrive: "source"
+            $dest = Join-Path TestDrive: "dest"
+            $null = New-Item -Path $source -ItemType Directory -Force
+            Set-Content -Path (Join-Path $source "a.txt") -Value "a"
+            Set-Content -Path (Join-Path $source "b.txt") -Value "b"
+
+            Copy-Item -Path (Join-Path $source "*.txt") -Destination $dest -Force
+
+            $dest | Should -Exist
+            (Get-Item $dest).PSIsContainer | Should -BeFalse
+        }
+    }
 }
 
 # This is a Pester test suite to validate Copy-Item remotely using a remote session.

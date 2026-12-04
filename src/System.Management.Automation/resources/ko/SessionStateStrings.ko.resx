@@ -507,6 +507,9 @@
   <data name="CopyContainerItemToLeafError" xml:space="preserve">
     <value>컨테이너를 기존 리프 항목에 복사할 수 없습니다.</value>
   </data>
+  <data name="CopyItemDestinationIsNotContainer" xml:space="preserve">
+    <value>Cannot copy multiple items to '{0}' because the destination is not an existing container.</value>
+  </data>
   <data name="CopyContainerToContainerWithoutRecurseOrContainer" xml:space="preserve">
     <value>컨테이너를 다른 컨테이너에 복사할 수 없습니다. -Recurse 또는 -Container 매개 변수가 지정되지 않았습니다.</value>
   </data>
