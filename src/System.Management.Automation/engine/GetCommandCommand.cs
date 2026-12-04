@@ -413,6 +413,10 @@ namespace Microsoft.PowerShell.Commands
         /// </summary>
         protected override void ProcessRecord()
         {
+            // The cache of the commands that have already been seen is cleared, because the
+            // search that is done for a single pipeline item can add commands that are not a
+            // match for that item. For example, when a CommandInfo is piped in, it binds to
+            // the Verb and Noun parameters, and the search then covers all commands.
             _commandsWritten.Clear();
 
             // Module and FullyQualifiedModule should not be specified at the same time.
@@ -1056,9 +1060,16 @@ namespace Microsoft.PowerShell.Commands
 
                 bool tempResultFound = IsCommandMatch(ref current, out isDuplicate);
 
+                if (tempResultFound)
+                {
+                    // The command was found, even when it is already part of the result.
+                    // Otherwise a 'command not found' error is reported for a command that
+                    // was found.
+                    resultFound = true;
+                }
+
                 if (tempResultFound && (!IsCommandInResult(current)))
                 {
-                    resultFound = true;
                     if (IsParameterMatch(current))
                     {
                         // Make sure we don't exceed the TotalCount parameter
@@ -1141,38 +1152,7 @@ namespace Microsoft.PowerShell.Commands
         private bool IsDuplicate(CommandInfo info)
         {
             bool result = false;
-            string key = null;
-
-            do // false loop
-            {
-                ApplicationInfo appInfo = info as ApplicationInfo;
-                if (appInfo != null)
-                {
-                    key = appInfo.Path;
-                    break;
-                }
-
-                CmdletInfo cmdletInfo = info as CmdletInfo;
-                if (cmdletInfo != null)
-                {
-                    key = cmdletInfo.FullName;
-                    break;
-                }
-
-                ScriptInfo scriptInfo = info as ScriptInfo;
-                if (scriptInfo != null)
-                {
-                    key = scriptInfo.Definition;
-                    break;
-                }
-
-                ExternalScriptInfo externalScriptInfo = info as ExternalScriptInfo;
-                if (externalScriptInfo != null)
-                {
-                    key = externalScriptInfo.Path;
-                    break;
-                }
-            } while (false);
+            string key = GetCommandKey(info);
 
             if (key != null)
             {
@@ -1187,6 +1167,112 @@ namespace Microsoft.PowerShell.Commands
             }
 
             return result;
+        }
+
+        /// <summary>
+        /// Gets a key that identifies the command, or null if the command type does not
+        /// have a well defined identity.
+        /// </summary>
+        /// <param name="info">
+        /// The command information to get the key for.
+        /// </param>
+        /// <returns>
+        /// The key that identifies the command.
+        /// </returns>
+        private static string GetCommandKey(CommandInfo info)
+        {
+            string key = null;
+
+            do // false loop
+            {
+                ApplicationInfo appInfo = info as ApplicationInfo;
+                if (appInfo != null)
+                {
+                    key = string.Concat(info.CommandType.ToString(), ":", appInfo.Path);
+                    break;
+                }
+
+                CmdletInfo cmdletInfo = info as CmdletInfo;
+                if (cmdletInfo != null)
+                {
+                    key = string.Concat(info.CommandType.ToString(), ":", cmdletInfo.FullName);
+                    break;
+                }
+
+                ScriptInfo scriptInfo = info as ScriptInfo;
+                if (scriptInfo != null)
+                {
+                    key = string.Concat(info.CommandType.ToString(), ":", scriptInfo.Definition);
+                    break;
+                }
+
+                ExternalScriptInfo externalScriptInfo = info as ExternalScriptInfo;
+                if (externalScriptInfo != null)
+                {
+                    key = string.Concat(info.CommandType.ToString(), ":", externalScriptInfo.Path);
+                    break;
+                }
+
+                AliasInfo aliasInfo = info as AliasInfo;
+                if (aliasInfo != null)
+                {
+                    // The name is part of the key because different aliases may refer to the
+                    // same command. The definition is not used because it is not always known
+                    // for aliases that are exported by a module.
+                    key = string.Concat(
+                        info.CommandType.ToString(),
+                        ":",
+                        aliasInfo.Name,
+                        ":",
+                        GetModuleKey(aliasInfo));
+                    break;
+                }
+
+                FunctionInfo functionInfo = info as FunctionInfo;
+                if (functionInfo != null)
+                {
+                    // The name is part of the key because different functions may have the same
+                    // definition. The definition is not used because the same function can be
+                    // reported with and without its definition, for example when it is
+                    // exported by a module.
+                    key = string.Concat(
+                        info.CommandType.ToString(),
+                        ":",
+                        functionInfo.Name,
+                        ":",
+                        GetModuleKey(functionInfo));
+                    break;
+                }
+            } while (false);
+
+            return key;
+        }
+
+        /// <summary>
+        /// Gets a key that identifies the module the command belongs to, or an empty
+        /// string if the command does not belong to a module.
+        /// </summary>
+        /// <param name="command">
+        /// The command to get the module key for.
+        /// </param>
+        /// <returns>
+        /// The key that identifies the module of the command.
+        /// </returns>
+        /// <remarks>
+        /// The path of the module is not used because the same module can be reported with
+        /// different paths, for example the path of the manifest and the path of the module
+        /// file.
+        /// </remarks>
+        private static string GetModuleKey(CommandInfo command)
+        {
+            PSModuleInfo module = command.Module;
+
+            if (module is null)
+            {
+                return string.Empty;
+            }
+
+            return string.Concat(module.Name, "|", module.Guid, "|", module.Version);
         }
 
         private bool IsParameterMatch(CommandInfo commandInfo)
@@ -1534,11 +1620,16 @@ namespace Microsoft.PowerShell.Commands
         {
             bool isPresent = false;
 
-            if (command.Module is not null)
+            foreach (CommandInfo commandInfo in _accumulatedResults)
             {
-                foreach (CommandInfo commandInfo in _accumulatedResults)
+                if (commandInfo.CommandType != command.CommandType)
                 {
-                    if (commandInfo.Module is null || commandInfo.CommandType != command.CommandType)
+                    continue;
+                }
+
+                if (command.Module is not null)
+                {
+                    if (commandInfo.Module is null)
                     {
                         continue;
                     }
@@ -1554,6 +1645,23 @@ namespace Microsoft.PowerShell.Commands
                     // Hence, an additional check is done with the prefix information
                     if (commandInfo.Name.Equals(command.Name, StringComparison.OrdinalIgnoreCase)
                         || ModuleCmdletBase.RemovePrefixFromCommandName(commandInfo.Name, commandInfo.Prefix).Equals(command.Name, StringComparison.OrdinalIgnoreCase))
+                    {
+                        isPresent = true;
+                        break;
+                    }
+                }
+                else
+                {
+                    // The command does not belong to a module, for example an alias or a
+                    // function that is defined in the session. Such a command is identified by
+                    // its name and its definition.
+                    if (commandInfo.Module is not null)
+                    {
+                        continue;
+                    }
+
+                    if (commandInfo.Name.Equals(command.Name, StringComparison.OrdinalIgnoreCase)
+                        && string.Equals(GetCommandKey(commandInfo), GetCommandKey(command), StringComparison.OrdinalIgnoreCase))
                     {
                         isPresent = true;
                         break;
