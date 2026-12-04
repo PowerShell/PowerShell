@@ -31,6 +31,11 @@ namespace Microsoft.PowerShell.Commands
         public byte[]? Content { get; protected set; }
 
         /// <summary>
+        /// Gets or sets the encoding used to decode the response body content.
+        /// </summary>
+        internal Encoding? ContentEncoding { get; set; }
+
+        /// <summary>
         /// Gets the Headers property.
         /// </summary>
         public Dictionary<string, IEnumerable<string>> Headers => _headers ??= WebResponseHelper.GetHeadersDictionary(BaseResponse);
@@ -184,7 +189,8 @@ namespace Microsoft.PowerShell.Commands
                 return string.Empty;
             }
 
-            char[] stringContent = Encoding.ASCII.GetChars(Content);
+            Encoding encoding = ContentEncoding ?? Encoding.ASCII;
+            char[] stringContent = encoding.GetChars(Content);
             for (int counter = 0; counter < stringContent.Length; counter++)
             {
                 if (!IsPrintable(stringContent[counter]))

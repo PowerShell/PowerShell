@@ -616,6 +616,26 @@ Describe "Invoke-WebRequest tests" -Tags "Feature", "RequireAdminOnWindows" {
         $Result.Output.Content | Should -Match '测试123'
     }
 
+    It "Invoke-WebRequest ToString() returns non-ASCII content from a Code Page 936 response." {
+        $uri = Get-WebListenerUrl -Test 'Encoding' -TestValue 'CP936'
+        $command = "Invoke-WebRequest -Uri '$uri'"
+
+        $result = ExecuteWebCommand -command $command
+        ValidateResponse -response $result
+
+        $result.Output.ToString() | Should -Match '测试123'
+    }
+
+    It "Invoke-WebRequest ToString() returns non-ASCII content from a UTF-8 response." {
+        $uri = Get-WebListenerUrl -Test 'Encoding' -TestValue 'Utf8'
+        $command = "Invoke-WebRequest -Uri '$uri'"
+
+        $result = ExecuteWebCommand -command $command
+        ValidateResponse -response $result
+
+        $result.Output.ToString() | Should -Match '⡌⠁⠧⠑ ⠼⠁⠒  ⡍⠜⠇⠑⠹⠰⠎ ⡣⠕⠌'
+    }
+
     It "Invoke-WebRequest validate ConnectionTimeoutSeconds option" {
         $uri = Get-WebListenerUrl -Test 'Delay' -TestValue '5'
         $command = "Invoke-WebRequest -Uri '$uri' -ConnectionTimeoutSeconds 2"
