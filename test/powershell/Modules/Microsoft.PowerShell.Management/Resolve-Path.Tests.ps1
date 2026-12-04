@@ -200,4 +200,65 @@ Describe "Resolve-Path returns proper path" -Tag "CI" {
         param($Path, $BasePath, $Force, $ExpectedResult)
         (Resolve-Path -Path $Path -RelativeBasePath $BasePath -Force:$Force).Path | Should -BeExactly $ExpectedResult
     }
+
+    It "Resolve-Path -Relative -RelativeBasePath should work with the registry provider" -Skip:(!$IsWindows) {
+        $registryRoot = 'HKCU:\Software\PowerShellResolvePathTest'
+        $null = New-Item -Path $registryRoot -Force
+        $null = New-Item -Path (Join-Path $registryRoot 'sub1') -Force
+
+        try {
+            Push-Location -Path $registryRoot
+
+            $expected = ".$([System.IO.Path]::DirectorySeparatorChar)sub1"
+
+            foreach ($basePath in @($registryRoot, '.', $PWD.Path)) {
+                Resolve-Path -Path 'sub1' -Relative -RelativeBasePath $basePath | Should -BeExactly $expected
+            }
+
+            # The result must not depend on whether a base path was specified.
+            Resolve-Path -Path 'sub1' -Relative | Should -BeExactly $expected
+        }
+        finally {
+            Pop-Location
+            Remove-Item -Path $registryRoot -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    It "Resolve-Path -Relative -RelativeBasePath should not change the current location" -Skip:(!$IsWindows) {
+        $registryRoot = 'HKCU:\Software\PowerShellResolvePathTest'
+        $null = New-Item -Path $registryRoot -Force
+        $null = New-Item -Path (Join-Path $registryRoot 'sub1') -Force
+
+        try {
+            Push-Location -Path $registryRoot
+            $locationBefore = $PWD.Path
+
+            $null = Resolve-Path -Path 'sub1' -Relative -RelativeBasePath $registryRoot
+
+            $PWD.Path | Should -BeExactly $locationBefore
+        }
+        finally {
+            Pop-Location
+            Remove-Item -Path $registryRoot -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    It "Resolve-Path -Relative -RelativeBasePath should resolve dot prefixed names with the registry provider" -Skip:(!$IsWindows) {
+        $registryRoot = 'HKCU:\Software\PowerShellResolvePathTest'
+        $null = New-Item -Path $registryRoot -Force
+        $null = New-Item -Path (Join-Path $registryRoot '.3g2') -Force
+
+        try {
+            Push-Location -Path $registryRoot
+
+            $expected = ".$([System.IO.Path]::DirectorySeparatorChar).3g2"
+            Resolve-Path -Path '.3g2' -Relative | Should -BeExactly $expected
+            Resolve-Path -Path '.3g2' -Relative -RelativeBasePath $registryRoot | Should -BeExactly $expected
+            Resolve-Path -Path '.3g2' -Relative -RelativeBasePath '.' | Should -BeExactly $expected
+        }
+        finally {
+            Pop-Location
+            Remove-Item -Path $registryRoot -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
 }
