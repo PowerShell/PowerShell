@@ -241,6 +241,11 @@ namespace Microsoft.PowerShell.Commands.Internal.Format
             // Do any default transcription.
             _console.TranscribeResult(s);
 
+            if (this.WriteStream == WriteStreamType.Information)
+            {
+                s = GetStyledInformationString(s);
+            }
+
             switch (this.WriteStream)
             {
                 case WriteStreamType.Error:
@@ -275,6 +280,23 @@ namespace Microsoft.PowerShell.Commands.Internal.Format
         }
 
         /// <summary>
+        /// Apply the information style when the host supports virtual terminal sequences.
+        /// </summary>
+        private string GetStyledInformationString(string s)
+        {
+            if (_console.SupportsVirtualTerminal)
+            {
+                string style = PSHostUserInterface.GetFormatStyleString(PSHostUserInterface.FormatStyle.Information);
+                if (!string.IsNullOrEmpty(style))
+                {
+                    return style + s + PSStyle.Instance.Reset;
+                }
+            }
+
+            return s;
+        }
+
+        /// <summary>
         /// Callback to be called when ILineOutput.Write() is called by WriteLineHelper
         /// This is called when the WriteLineHelper needs to write a line whose length
         /// is the same as the width of the screen buffer.
@@ -282,6 +304,11 @@ namespace Microsoft.PowerShell.Commands.Internal.Format
         /// <param name="s">String to write.</param>
         private void OnWrite(string s)
         {
+            if (this.WriteStream == WriteStreamType.Information)
+            {
+                s = GetStyledInformationString(s);
+            }
+
             switch (this.WriteStream)
             {
                 case WriteStreamType.Error:
