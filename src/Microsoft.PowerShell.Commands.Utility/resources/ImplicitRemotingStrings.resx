@@ -213,4 +213,17 @@
   <data name="InvalidSigningOperation" xml:space="preserve">
     <value>The file {0} could not be signed.</value>
   </data>
+  <data name="ImportPSSessionNotSupportedInConstrainedLanguage" xml:space="preserve">
+    <value>Import-PSSession is not supported in ConstrainedLanguage or NoLanguage mode because the generated proxy module cannot run in that mode.</value>
+  </data>
+  <data name="ImportPSSessionLogTitle" xml:space="preserve">
+    <value>Import-PSSession Cmdlet</value>
+  </data>
+  <data name="ImportPSSessionLogMessage" xml:space="preserve">
+    <value>Import-PSSession cmdlet will not be allowed in ConstrainedLanguage mode.</value>
+    <comment>{StrContains="Import-PSSession"}{StrContains="ConstrainedLanguage"}</comment>
+  </data>
+  <data name="ImportPSSessionModuleImportFailed" xml:space="preserve">
+    <value>Import-PSSession could not import the generated proxy module '{0}'. See the previous errors for details.</value>
+  </data>
 </root>
