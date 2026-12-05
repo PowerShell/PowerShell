@@ -695,6 +695,7 @@ namespace Microsoft.PowerShell.Commands
                 _results.Dispose();
                 _writeExistingData.Set();
                 _writeExistingData.Dispose();
+                _tracer.Dispose();
             }
         }
         #endregion Overrides
