@@ -201,10 +201,10 @@ namespace Microsoft.PowerShell.Commands
                     {
                         // Pushing and popping the location is done because GetResolvedPSPathFromPSPath uses the current path to resolve relative paths.
                         // It's important that we pop the location before writing an object to the pipeline to avoid affecting downstream commands.
+                        var cmdpvdContext = CmdletProviderContext;
                         try
                         {
                             SessionState.Path.PushCurrentLocation(string.Empty);
-                            var cmdpvdContext = CmdletProviderContext;
 
                             // Specify that the base path should be treated literally.
                             cmdpvdContext.SuppressWildcardExpansion = true;
