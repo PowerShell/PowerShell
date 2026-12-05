@@ -735,6 +735,12 @@ namespace Microsoft.PowerShell.Commands
                     WebSession = null;
                 }
 
+                if (disposing)
+                {
+                    _cancelToken?.Dispose();
+                    _cancelToken = null;
+                }
+
                 _disposed = true;
             }
         }
@@ -1338,6 +1344,7 @@ namespace Microsoft.PowerShell.Commands
                     && response.Headers.Location is not null)
                 {
                     _cancelToken.Cancel();
+                    _cancelToken.Dispose();
                     _cancelToken = null;
 
                     // If explicit count was provided, reduce it for this redirection.
@@ -1423,6 +1430,7 @@ namespace Microsoft.PowerShell.Commands
                     _cancelToken = new CancellationTokenSource();
                     Task.Delay(retryIntervalInSeconds * 1000, _cancelToken.Token).GetAwaiter().GetResult();
                     _cancelToken.Cancel();
+                    _cancelToken.Dispose();
                     _cancelToken = null;
 
                     currentRequest.Dispose();
