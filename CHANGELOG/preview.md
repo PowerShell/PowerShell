@@ -4,6 +4,7 @@
 
 ### Engine Updates and Fixes
 
+- Add `$PSStyle.Formatting.Information` to allow styling the information stream (#16932)
 - Tolerate IO/JSON errors reading the per-user `powershell.config.json` (#27373)
 - Improve remote prompt handling for `PSCredential` and `SecureString` arrays (#28007)
 - Improve CAB extraction path handling (#28009)
