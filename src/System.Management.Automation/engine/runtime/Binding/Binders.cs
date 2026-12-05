@@ -1333,6 +1333,7 @@ namespace System.Management.Automation.Language
             Expression bindingStrExpr;
             BindingRestrictions restrictions;
             var memberName = memberNameValue as string;
+            bool memberNameIsString = memberName != null;
             if (memberName != null)
             {
                 if (memberNameArg.Value is PSObject)
@@ -1365,7 +1366,8 @@ namespace System.Management.Automation.Language
             }
 
             var result = DynamicExpression.Dynamic(PSGetMemberBinder.Get(memberName, _classScope, _static), typeof(object), target.Expression);
-            restrictions = BindingRestrictions.Empty;
+            // A non-string member name is only treated as a dictionary key for IDictionary targets.
+            restrictions = memberNameIsString ? BindingRestrictions.Empty : target.PSGetTypeRestriction();
             restrictions = restrictions.Merge(args[0].PSGetTypeRestriction());
             restrictions = restrictions.Merge(BindingRestrictions.GetExpressionRestriction(
                 Expression.Call(CachedReflectionInfo.String_Equals, Expression.Constant(memberName), bindingStrExpr, ExpressionCache.Ordinal)));
@@ -1462,8 +1464,8 @@ namespace System.Management.Automation.Language
             }
 
             var result = DynamicExpression.Dynamic(PSSetMemberBinder.Get(memberName, _classScope, _static), typeof(object), target.Expression, args[1].Expression);
-            var restrictions = BindingRestrictions.Empty;
-            // Note: Optimal restriction is test target type is IDictionary or not
+            // The generated expression depends on whether the target is an IDictionary.
+            var restrictions = target.PSGetTypeRestriction();
             restrictions = restrictions.Merge(args[0].PSGetTypeRestriction());
             restrictions = restrictions.Merge(BindingRestrictions.GetExpressionRestriction(
                 Expression.Call(CachedReflectionInfo.String_Equals, Expression.Constant(memberName), bindingStrExpr, ExpressionCache.Ordinal)));
