@@ -238,20 +238,45 @@ namespace System.Management.Automation
         private string _originalSystemEnvPath;
 
         /// <summary>
-        /// Gets the known package managers from the registry.
+        /// Gets the known package managers from the machine-wide registry list and the
+        /// PowerShell-owned per-user registry list.
         /// </summary>
         private static HashSet<string> GetPackageManagerListFromRegistry()
         {
-            // We only account for the first 8 package managers. This is the same behavior as in CMD.
+            HashSet<string> packageManagers = GetPackageManagerListFromRegistry(
+                Registry.LocalMachine,
+                @"Software\Microsoft\Command Processor\KnownPackageManagers");
+
+            HashSet<string> userPackageManagers = GetPackageManagerListFromRegistry(
+                Registry.CurrentUser,
+                @"Software\Microsoft\PowerShell\KnownPackageManagers");
+
+            if (packageManagers is null)
+            {
+                return userPackageManagers;
+            }
+
+            if (userPackageManagers is not null)
+            {
+                packageManagers.UnionWith(userPackageManagers);
+            }
+
+            return packageManagers;
+        }
+
+        /// <summary>
+        /// Gets the known package managers from the given registry key.
+        /// </summary>
+        private static HashSet<string> GetPackageManagerListFromRegistry(RegistryKey rootKey, string regKeyPath)
+        {
+            // We only account for the first 8 package managers in each list. This is the same behavior as in CMD.
             const int MaxPackageManagerCount = 8;
-            const string RegKeyPath = @"Software\Microsoft\Command Processor\KnownPackageManagers";
 
             string[] subKeyNames = null;
-            HashSet<string> retSet = null;
 
             try
             {
-                using RegistryKey key = Registry.LocalMachine.OpenSubKey(RegKeyPath);
+                using RegistryKey key = rootKey.OpenSubKey(regKeyPath);
                 subKeyNames = key?.GetSubKeyNames();
             }
             catch
@@ -259,16 +284,16 @@ namespace System.Management.Automation
                 return null;
             }
 
-            if (subKeyNames is { Length: > 0 })
+            if (subKeyNames is not { Length: > 0 })
             {
-                IEnumerable<string> names = subKeyNames.Length <= MaxPackageManagerCount
-                    ? subKeyNames
-                    : subKeyNames.Take(MaxPackageManagerCount);
-
-                retSet = new(names, StringComparer.OrdinalIgnoreCase);
+                return null;
             }
 
-            return retSet;
+            IEnumerable<string> names = subKeyNames.Length <= MaxPackageManagerCount
+                ? subKeyNames
+                : subKeyNames.Take(MaxPackageManagerCount);
+
+            return new(names, StringComparer.OrdinalIgnoreCase);
         }
 
         /// <summary>
