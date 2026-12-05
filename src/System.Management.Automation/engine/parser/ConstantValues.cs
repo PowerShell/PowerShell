@@ -235,6 +235,12 @@ namespace System.Management.Automation.Language
 
         public object VisitConstantExpression(ConstantExpressionAst constantExpressionAst)
         {
+            if (CheckingClassAttributeArguments &&
+                (constantExpressionAst.Value is decimal || constantExpressionAst.Value is System.Numerics.BigInteger))
+            {
+                return false;
+            }
+
             return true;
         }
 

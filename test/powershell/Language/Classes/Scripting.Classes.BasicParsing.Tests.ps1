@@ -313,6 +313,26 @@ Describe 'Negative Parsing Tests' -Tags "CI" {
     ShouldBeParseError 'Class foo { q(){} w(){}' MissingEndCurlyBrace 11
 }
 
+Describe 'Unsupported numeric class attribute arguments' -Tags "CI" {
+    It 'Reports a parser error for unsupported numeric literal values in class attributes' {
+        $scripts = @(
+            'class C { [ValidateRange(1.5d, 2.5d)] $Value }'
+            'class C { [ValidateRange(1n, 2n)] $Value }'
+            'class C { [ValidateRange(9223372036854775808, 9223372036854775809)] $Value }'
+        )
+
+        foreach ($script in $scripts) {
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseInput($script, [ref]$null, [ref]$errors) | Out-Null
+
+            $errors.Count | Should -Be 2
+            foreach ($parseError in $errors) {
+                $parseError.ErrorId | Should -BeExactly 'ParameterAttributeArgumentNeedsToBeConstant'
+            }
+        }
+    }
+}
+
 Describe 'Negative methods Tests' -Tags "CI" {
     ShouldBeParseError 'class foo { f() { param($x) } }' ParamBlockNotAllowedInMethod 18
     ShouldBeParseError 'class foo { f() { dynamicparam {} } }' NamedBlockNotAllowedInMethod 18
