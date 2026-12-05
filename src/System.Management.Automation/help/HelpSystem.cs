@@ -777,6 +777,12 @@ namespace System.Management.Automation
 
         #endregion
 
+        /// <summary>
+        /// Gets or sets a value indicating whether comment-based help should also collect keywords
+        /// that are not recognized as standard help keywords (Get-Help -IncludeUnknown).
+        /// </summary>
+        internal bool IncludeUnknownSections { get; set; }
+
         #region ScriptBlock Parse Tokens Caching/Clearing Functionality
 
         private readonly Lazy<Dictionary<Ast, Token[]>> _scriptBlockTokenCache = new Lazy<Dictionary<Ast, Token[]>>(isThreadSafe: true);
