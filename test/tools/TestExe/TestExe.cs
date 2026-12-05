@@ -58,6 +58,9 @@ namespace TestExe
                     case "-updateuserpath":
                         UpdateEnvPath(EnvTarget.User);
                         break;
+                    case "-prependuserpath":
+                        UpdateEnvPath(EnvTarget.User, prependUser: true);
+                        break;
                     case "-updatesystempath":
                         UpdateEnvPath(EnvTarget.System);
                         break;
@@ -184,7 +187,7 @@ Other options are for specific tests only. Read source code for details.
             Thread.Sleep(100000);
         }
 
-        private static void UpdateEnvPath(EnvTarget target)
+        private static void UpdateEnvPath(EnvTarget target, bool prependUser = false)
         {
             if (!OperatingSystem.IsWindows())
             {
@@ -197,9 +200,9 @@ Other options are for specific tests only. Read source code for details.
 
             if (target.HasFlag(EnvTarget.User))
             {
-                // Append to the User Path.
+                // Append to, or prepend to, the User Path.
                 using RegistryKey reg = Registry.CurrentUser.OpenSubKey(UserEnvRegPath, writable: true);
-                UpdateEnvPathImpl(reg, append: true, @"X:\not-exist-user-path");
+                UpdateEnvPathImpl(reg, append: !prependUser, @"X:\not-exist-user-path");
             }
 
             if (target.HasFlag(EnvTarget.System))
