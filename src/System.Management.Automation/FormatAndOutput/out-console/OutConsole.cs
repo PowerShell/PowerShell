@@ -159,7 +159,9 @@ namespace Microsoft.PowerShell.Commands
         }
 
         private List<PSObject> _outVarResults = null;
+#pragma warning disable CA2213 // Disposable fields should be disposed - disposed in InternalDispose()
         private IDisposable _transcribeOnlyCookie = null;
+#pragma warning restore CA2213 // https://github.com/PowerShell/PowerShell/issues/15803
     }
 
     /// <summary>

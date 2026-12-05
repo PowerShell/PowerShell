@@ -51,6 +51,12 @@ namespace System.Management.Automation
         /// </summary>
         public void Dispose()
         {
+            if (_matchingResource != null)
+            {
+                _matchingResource.Dispose();
+                _matchingResource = null;
+            }
+
             Reset();
             GC.SuppressFinalize(this);
         }
