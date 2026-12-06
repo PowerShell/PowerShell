@@ -3,14 +3,9 @@
 
 #if UNIX
 
-using System;
-using System.Diagnostics;
 using System.Globalization;
-using System.Reflection;
-using System.Resources;
 using System.Runtime.InteropServices;
 using System.Text;
-using System.Threading;
 
 using System.Management.Automation.Internal;
 
@@ -172,7 +167,21 @@ namespace System.Management.Automation.Tracing
         /// <param name="level">The PSLevel to check.</param>
         /// <param name="keywords">The PSKeyword to check.</param>
         /// <returns>True if the specified level and keywords are enabled for logging.</returns>
+        /// <remarks>
+        /// If the keywords name a channel, that channel must also be enabled,
+        /// so callers don't build events that <see cref="ShouldLog"/> would drop.
+        /// </remarks>
         internal bool IsEnabled(PSLevel level, PSKeyword keywords)
+        {
+            // The constructor adds these to _keywordFilter only for enabled channels.
+            const ulong channelKeywordMask = (ulong)(PSKeyword.UseAlwaysOperational | PSKeyword.UseAlwaysAnalytic);
+            ulong eventChannelKeywords = (ulong)keywords & channelKeywordMask;
+
+            return (eventChannelKeywords == 0 || (eventChannelKeywords & _keywordFilter) != 0)
+                   && IsKeywordAndLevelEnabled(level, keywords);
+        }
+
+        private bool IsKeywordAndLevelEnabled(PSLevel level, PSKeyword keywords)
         {
             return ((ulong)keywords & _keywordFilter) != 0
                 && ((int)level <= _levelFilter);
@@ -186,7 +195,7 @@ namespace System.Management.Automation.Tracing
         private bool ShouldLog(PSLevel level, PSKeyword keywords, PSChannel channel)
         {
             return (_channelFilter & (ulong)channel) != 0
-                && IsEnabled(level, keywords);
+                && IsKeywordAndLevelEnabled(level, keywords);
         }
 
 #region resource manager
