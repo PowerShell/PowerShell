@@ -173,11 +173,14 @@ namespace System.Management.Automation.Tracing
         /// </remarks>
         internal bool IsEnabled(PSLevel level, PSKeyword keywords)
         {
-            // The constructor adds these to _keywordFilter only for enabled channels.
             const ulong channelKeywordMask = (ulong)(PSKeyword.UseAlwaysOperational | PSKeyword.UseAlwaysAnalytic);
             ulong eventChannelKeywords = (ulong)keywords & channelKeywordMask;
 
-            return (eventChannelKeywords == 0 || (eventChannelKeywords & _keywordFilter) != 0)
+            return (eventChannelKeywords == 0
+                    || ((eventChannelKeywords & (ulong)PSKeyword.UseAlwaysOperational) != 0
+                        && (_channelFilter & (ulong)PSChannel.Operational) != 0)
+                    || ((eventChannelKeywords & (ulong)PSKeyword.UseAlwaysAnalytic) != 0
+                        && (_channelFilter & (ulong)PSChannel.Analytic) != 0))
                    && IsKeywordAndLevelEnabled(level, keywords);
         }
 
