@@ -226,7 +226,6 @@ public static class RegistryMetadataTestHelper
 Describe "Optimized FileSystem provider instance metadata" -Tags "CI" {
     BeforeAll {
         $originalDefaultParameterValues = $PSDefaultParameterValues.Clone()
-        $PSDefaultParameterValues['It:Skip'] = -not [ExperimentalFeature]::IsEnabled('PSOptimizedProviderObjects')
 
         $file = Join-Path $TestDrive "sample[1].txt"
         $driveName = "OptMeta"

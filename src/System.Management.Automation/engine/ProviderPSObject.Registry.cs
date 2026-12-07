@@ -41,7 +41,9 @@ internal struct RegistryProviderMetadata
     {
         string keyName = metadata.KeyName;
         int separatorIndex = keyName.LastIndexOf('\\');
-        return separatorIndex < 0 ? keyName : keyName.Substring(separatorIndex + 1);
+        return separatorIndex < 0 || string.Equals(keyName, metadata.Drive.Root, StringComparison.OrdinalIgnoreCase)
+            ? keyName.Replace('\\', '/')
+            : keyName.Substring(separatorIndex + 1);
     }
 
     [PSObjectMetadataAccessor("PSDrive", 4)]
