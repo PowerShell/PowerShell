@@ -26,17 +26,17 @@ Waiting indefinitely for a named mutex can permanently block startup or identifi
 #### Detection Instructions
 
 - **It is a violation** when code calls parameterless `Mutex.WaitOne()` in the unique-identifier file creation path.
-- **It is a violation** when the protected operation executes without checking whether the timed wait returned `true`.
-- **It is a violation** when `ReleaseMutex()` is not placed in a `finally` block after successful acquisition.
+- **It is a violation** when the protected operation executes without tracking whether mutex ownership was acquired, either because the timed wait returned `true` or because it threw `AbandonedMutexException`.
+- **It is a violation** when `ReleaseMutex()` is not placed in a `finally` block after ownership was acquired.
 - It is not a violation when an intentionally indefinite wait is explicitly required by the API contract and cannot block a critical process path.
 
 #### Correction Instructions
 
-Call a timed overload such as `mutex.WaitOne(200)`. Execute the protected operation only when acquisition succeeds, release the mutex in `finally`, and follow the existing exception/fallback behavior when the wait times out.
+Call a timed overload such as `mutex.WaitOne(millisecondsTimeout: 200)` and track ownership. `WaitOne` transfers ownership before throwing `AbandonedMutexException`, so treat that exception as acquired and release the mutex in `finally`. Do not release it after a timeout, and follow the established fallback behavior.
 
 #### Additional Information
 
-A timeout should be treated like failure to acquire the synchronization resource. Never call `ReleaseMutex()` when `WaitOne` returned `false`.
+A timeout means the mutex was not acquired and must not be released. An `AbandonedMutexException` means ownership was transferred to the waiting thread; record that ownership so `finally` releases it.
 
 #### Examples
 
@@ -50,13 +50,26 @@ return CreateUniqueIdentifierAndFile(s_uuidPath);
 #### Correct
 ```csharp
 using var mutex = new Mutex(initiallyOwned: false, name: "CreateUniqueUserId");
-if (mutex.WaitOne(200))
+bool mutexAcquired = false;
+try
 {
     try
     {
+        mutexAcquired = mutex.WaitOne(millisecondsTimeout: 200);
+    }
+    catch (AbandonedMutexException)
+    {
+        mutexAcquired = true;
+    }
+
+    if (mutexAcquired)
+    {
         return CreateUniqueIdentifierAndFile(s_uuidPath);
     }
-    finally
+}
+finally
+{
+    if (mutexAcquired)
     {
         mutex.ReleaseMutex();
     }

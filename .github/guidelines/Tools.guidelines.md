@@ -25,17 +25,18 @@ Copying dependencies from an outdated document can omit current runtime requirem
 
 #### Detection Instructions
 
-- **It is a violation** when an Azure Linux 4.0/.NET 11 container dependency list is justified by an outdated runtime or image link instead of the corresponding current `dotnet/dotnet-docker` runtime-deps Dockerfile.
+- **It is a violation** when an Azure Linux 4.0/.NET 11 container dependency list is justified by an outdated runtime or image link instead of the corresponding `dotnet/dotnet-docker` runtime-deps Dockerfile for the target version, distribution, and architecture.
+- **It is a violation** when the package list omits dependencies present in that exact target image without a documented reason.
 - **It is a violation** when packages such as `krb5-libs` are added without either appearing in the authoritative target runtime image or having a repository-specific documented requirement.
 - It is not a violation when an additional package is required by repository functionality and the reason is documented and tested.
 
 #### Correction Instructions
 
-Compare the package list with the current runtime-deps Dockerfile for the exact .NET version, distribution, architecture, and channel. Remove unneeded packages and document any intentional repository-specific additions.
+Compare the complete package list with the runtime-deps Dockerfile for the exact .NET version, distribution, architecture, and channel. Keep all required packages; document and test any intentional repository-specific additions.
 
 #### Additional Information
 
-Use an exact target such as the .NET 11 Azure Linux 4.0 amd64 runtime-deps image rather than a nearby distribution or older runtime version.
+Use the exact target image rather than a nearby distribution or older runtime version. For example, the .NET 11 Azure Linux 4.0 amd64 snapshot uses `ca-certificates`, `glibc`, `icu`, `libgcc`, `libstdc++`, `openssl-libs`, and `tzdata`; see the [pinned runtime-deps Dockerfile](https://github.com/dotnet/dotnet-docker/blob/b07059c572629b1529b7f8a6bbdfc7b8059c258b/src/runtime-deps/11.0/azurelinux4.0/amd64/Dockerfile#L8-L27).
 
 #### Examples
 
@@ -47,15 +48,19 @@ RUN tdnf install -y dotnet-runtime-deps krb5-libs
 
 #### Correct
 ```dockerfile
-# Package set verified against the .NET 11 Azure Linux 4.0 runtime-deps image.
-RUN tdnf install -y \
+# Complete package set from the .NET 11 Azure Linux 4.0 amd64 runtime-deps image.
+RUN dnf --refresh do -y \
+    --action=install \
     ca-certificates \
+    \
+    # .NET dependencies
     glibc \
+    icu \
     libgcc \
-    && tdnf clean all
-```
-
-```dockerfile
-# Repository-specific dependency with documented justification.
-RUN tdnf install -y krb5-libs  # Required and tested for Kerberos remoting.
+    libstdc++ \
+    openssl-libs \
+    tzdata \
+    --action=upgrade \
+    ca-certificates \
+    && dnf clean all
 ```
