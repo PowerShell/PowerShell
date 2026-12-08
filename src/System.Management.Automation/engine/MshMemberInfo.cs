@@ -13,6 +13,7 @@ using System.Management.Automation.Internal;
 using System.Management.Automation.Interpreter;
 using System.Management.Automation.Language;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text;
 
 using Microsoft.PowerShell;
@@ -1983,7 +1984,11 @@ namespace System.Management.Automation
                 return false;
             }
 
-            if (!UnresolvedMethodTargetTypeNamesEqual(UnresolvedMethodTargetType, other.UnresolvedMethodTargetType))
+            // Identity, not FullName. The method-binder cache is process-wide, and
+            // GetReflectionType resolves a short name with the script's using-namespace
+            // state, then caches that Type on this instance. Two scripts that both cast
+            // to [IFace] under different namespaces must not share a binder.
+            if (!ReferenceEquals(UnresolvedMethodTargetType, other.UnresolvedMethodTargetType))
             {
                 return false;
             }
@@ -2026,20 +2031,10 @@ namespace System.Management.Automation
             int hash = HashCode.Combine(MethodTargetType, ParameterTypes.SequenceGetHashCode(), GenericTypeParameters.SequenceGetHashCode());
             if (UnresolvedMethodTargetType is not null)
             {
-                hash = HashCode.Combine(hash, StringComparer.Ordinal.GetHashCode(UnresolvedMethodTargetType.FullName));
+                hash = HashCode.Combine(hash, RuntimeHelpers.GetHashCode(UnresolvedMethodTargetType));
             }
 
             return hash;
-        }
-
-        private static bool UnresolvedMethodTargetTypeNamesEqual(ITypeName left, ITypeName right)
-        {
-            if (left is null)
-            {
-                return right is null;
-            }
-
-            return right is not null && string.Equals(left.FullName, right.FullName, StringComparison.Ordinal);
         }
 
         public override string ToString()

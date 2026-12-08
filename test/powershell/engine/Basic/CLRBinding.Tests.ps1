@@ -191,4 +191,39 @@ $obj = [SameBatchFace28618]::new()
         $later = Invoke-Expression '([ISameBatchFace28618][SameBatchFace28618]::new()).Method()'
         $later | Should -Be 2
     }
+
+    It "Binds the same short interface name under different namespaces to each interface method" {
+        # using is legal in a script file and ignored by Invoke-Expression. The binder cache is
+        # process-wide, so these two files must not share a binder for the short name IFace28623.
+        $firstPath = Join-Path $TestDrive 'ns-a-28623.ps1'
+        $secondPath = Join-Path $TestDrive 'ns-b-28623.ps1'
+        Set-Content -LiteralPath $firstPath -Value @'
+using namespace NsA28623
+Add-Type -TypeDefinition @"
+namespace NsA28623 {
+    public interface IFace28623 { int Method(); }
+    public class ImplA28623 : IFace28623 {
+        public int Method() { return 1; }
+        int IFace28623.Method() { return 2; }
+    }
+}
+"@
+([IFace28623][ImplA28623]::new()).Method()
+'@
+        Set-Content -LiteralPath $secondPath -Value @'
+using namespace NsB28623
+Add-Type -TypeDefinition @"
+namespace NsB28623 {
+    public interface IFace28623 { int Method(); }
+    public class ImplB28623 : IFace28623 {
+        public int Method() { return 3; }
+        int IFace28623.Method() { return 4; }
+    }
+}
+"@
+([IFace28623][ImplB28623]::new()).Method()
+'@
+        & $firstPath | Should -Be 2
+        & $secondPath | Should -Be 4
+    }
 }
