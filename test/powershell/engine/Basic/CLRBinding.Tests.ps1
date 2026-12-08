@@ -169,4 +169,26 @@ public class TestClassCstorWithOptional
         $actual = $c.MultipleArgsWithOptional("prefix")
         $actual | Should -Be $expected
     }
+
+    It "Binds an explicit interface method when Add-Type and the cast are in the same script" {
+        # The cast type does not exist until this script runs, so the method binder cannot see it at compile time.
+        $sameScript = Invoke-Expression @'
+Add-Type -TypeDefinition @"
+public interface ISameBatchFace28618 {
+    int Method();
+}
+public class SameBatchFace28618 : ISameBatchFace28618 {
+    public int Method() { return 1; }
+    int ISameBatchFace28618.Method() { return 2; }
+}
+"@
+$obj = [SameBatchFace28618]::new()
+@($obj.Method(), ([ISameBatchFace28618]$obj).Method())
+'@
+        $sameScript[0] | Should -Be 1
+        $sameScript[1] | Should -Be 2
+
+        $later = Invoke-Expression '([ISameBatchFace28618][SameBatchFace28618]::new()).Method()'
+        $later | Should -Be 2
+    }
 }

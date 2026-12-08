@@ -1916,17 +1916,25 @@ namespace System.Management.Automation
         internal PSMethodInvocationConstraints(
             Type methodTargetType,
             Type[] parameterTypes,
-            object[] genericTypeParameters)
+            object[] genericTypeParameters,
+            ITypeName unresolvedMethodTargetType = null)
         {
             MethodTargetType = methodTargetType;
             ParameterTypes = parameterTypes;
             GenericTypeParameters = genericTypeParameters;
+            UnresolvedMethodTargetType = unresolvedMethodTargetType;
         }
 
         /// <remarks>
         /// If <see langword="null"/> then there are no constraints
         /// </remarks>
         public Type MethodTargetType { get; }
+
+        /// <summary>
+        /// Cast type that was not loaded when the script was compiled.
+        /// Resolved when the method is bound.
+        /// </summary>
+        public ITypeName UnresolvedMethodTargetType { get; }
 
         /// <remarks>
         /// If <see langword="null"/> then there are no constraints
@@ -1975,6 +1983,11 @@ namespace System.Management.Automation
                 return false;
             }
 
+            if (!UnresolvedMethodTargetTypeNamesEqual(UnresolvedMethodTargetType, other.UnresolvedMethodTargetType))
+            {
+                return false;
+            }
+
             if (!EqualsForCollection(ParameterTypes, other.ParameterTypes))
             {
                 return false;
@@ -2009,7 +2022,25 @@ namespace System.Management.Automation
         }
 
         public override int GetHashCode()
-            => HashCode.Combine(MethodTargetType, ParameterTypes.SequenceGetHashCode(), GenericTypeParameters.SequenceGetHashCode());
+        {
+            int hash = HashCode.Combine(MethodTargetType, ParameterTypes.SequenceGetHashCode(), GenericTypeParameters.SequenceGetHashCode());
+            if (UnresolvedMethodTargetType is not null)
+            {
+                hash = HashCode.Combine(hash, StringComparer.Ordinal.GetHashCode(UnresolvedMethodTargetType.FullName));
+            }
+
+            return hash;
+        }
+
+        private static bool UnresolvedMethodTargetTypeNamesEqual(ITypeName left, ITypeName right)
+        {
+            if (left is null)
+            {
+                return right is null;
+            }
+
+            return right is not null && string.Equals(left.FullName, right.FullName, StringComparison.Ordinal);
+        }
 
         public override string ToString()
         {
@@ -2019,6 +2050,12 @@ namespace System.Management.Automation
             {
                 sb.Append("this: ");
                 sb.Append(ToStringCodeMethods.Type(MethodTargetType, dropNamespaces: true));
+                separator = " ";
+            }
+            else if (UnresolvedMethodTargetType is not null)
+            {
+                sb.Append("this: ");
+                sb.Append(UnresolvedMethodTargetType.FullName);
                 separator = " ";
             }
 
