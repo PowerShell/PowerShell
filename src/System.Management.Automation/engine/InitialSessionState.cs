@@ -5126,8 +5126,10 @@ end {
 
             // See if this assembly has already been scanned...
 
-            Dictionary<string, Tuple<SessionStateCmdletEntry, List<SessionStateAliasEntry>>> cachedCmdlets;
-            if (s_cmdletCache.Value.TryGetValue(assembly, out cachedCmdlets))
+            bool analyzed = s_analysisCache.Value.TryGetValue(assembly, out var cached);
+
+            var cachedCmdlets = cached.Cmdlets;
+            if (cachedCmdlets != null)
             {
                 cmdlets = new Dictionary<string, SessionStateCmdletEntry>(cachedCmdlets.Count, StringComparer.OrdinalIgnoreCase);
                 aliases = new Dictionary<string, List<SessionStateAliasEntry>>(cachedCmdlets.Count, StringComparer.OrdinalIgnoreCase);
@@ -5173,10 +5175,10 @@ end {
                 }
             }
 
-            Dictionary<string, SessionStateProviderEntry> cachedProviders;
-            if (s_providerCache.Value.TryGetValue(assembly, out cachedProviders))
+            var cachedProviders = cached.Providers;
+            if (cachedProviders != null)
             {
-                providers = new Dictionary<string, SessionStateProviderEntry>(s_providerCache.Value.Count, StringComparer.OrdinalIgnoreCase);
+                providers = new Dictionary<string, SessionStateProviderEntry>(cachedProviders.Count, StringComparer.OrdinalIgnoreCase);
                 foreach (var pair in cachedProviders)
                 {
                     var key = pair.Key;
@@ -5197,7 +5199,7 @@ end {
             }
 
             string assemblyPath = assembly.Location;
-            if (cmdlets != null || providers != null)
+            if (analyzed)
             {
                 if (!s_assembliesWithModuleInitializerCache.Value.ContainsKey(assembly))
                 {
@@ -5281,9 +5283,10 @@ end {
             // across runspaces. When these entries are hit in the cache,
             // copies will be returned to ensure that the cache is never tied to a runspace.
 
+            Dictionary<string, Tuple<SessionStateCmdletEntry, List<SessionStateAliasEntry>>> cmdletsClone = null;
             if (cmdlets != null)
             {
-                var clone = new Dictionary<string, Tuple<SessionStateCmdletEntry, List<SessionStateAliasEntry>>>(cmdlets.Count, StringComparer.OrdinalIgnoreCase);
+                cmdletsClone = new Dictionary<string, Tuple<SessionStateCmdletEntry, List<SessionStateAliasEntry>>>(cmdlets.Count, StringComparer.OrdinalIgnoreCase);
                 List<SessionStateAliasEntry> aliasesCloneList = null;
 
                 foreach (var entry in cmdlets)
@@ -5298,22 +5301,21 @@ end {
                         }
                     }
 
-                    clone[entry.Key] = new Tuple<SessionStateCmdletEntry, List<SessionStateAliasEntry>>((SessionStateCmdletEntry)entry.Value.Clone(), aliasesCloneList);
+                    cmdletsClone[entry.Key] = new Tuple<SessionStateCmdletEntry, List<SessionStateAliasEntry>>((SessionStateCmdletEntry)entry.Value.Clone(), aliasesCloneList);
                 }
-
-                s_cmdletCache.Value[assembly] = clone;
             }
 
+            Dictionary<string, SessionStateProviderEntry> providersClone = null;
             if (providers != null)
             {
-                var clone = new Dictionary<string, SessionStateProviderEntry>(providers.Count, StringComparer.OrdinalIgnoreCase);
+                providersClone = new Dictionary<string, SessionStateProviderEntry>(providers.Count, StringComparer.OrdinalIgnoreCase);
                 foreach (var entry in providers)
                 {
-                    clone[entry.Key] = (SessionStateProviderEntry)entry.Value.Clone();
+                    providersClone[entry.Key] = (SessionStateProviderEntry)entry.Value.Clone();
                 }
-
-                s_providerCache.Value[assembly] = clone;
             }
+
+            s_analysisCache.Value[assembly] = (cmdletsClone, providersClone);
         }
 
         private static void AnalyzeModuleAssemblyWithReflection(
@@ -5582,12 +5584,10 @@ end {
             }
         }
 
-        // cmdletCache holds the list of cmdlets along with its aliases per each assembly.
-        private static readonly Lazy<ConcurrentDictionary<Assembly, Dictionary<string, Tuple<SessionStateCmdletEntry, List<SessionStateAliasEntry>>>>> s_cmdletCache =
-            new Lazy<ConcurrentDictionary<Assembly, Dictionary<string, Tuple<SessionStateCmdletEntry, List<SessionStateAliasEntry>>>>>();
-
-        private static readonly Lazy<ConcurrentDictionary<Assembly, Dictionary<string, SessionStateProviderEntry>>> s_providerCache =
-            new Lazy<ConcurrentDictionary<Assembly, Dictionary<string, SessionStateProviderEntry>>>();
+        // analysisCache holds the cmdlets (with their aliases) and providers per assembly,
+        // published together so a concurrent reader never sees one without the other.
+        private static readonly Lazy<ConcurrentDictionary<Assembly, (Dictionary<string, Tuple<SessionStateCmdletEntry, List<SessionStateAliasEntry>>> Cmdlets, Dictionary<string, SessionStateProviderEntry> Providers)>> s_analysisCache =
+            new();
 
         // Using a ConcurrentDictionary for this so that we can avoid having a private lock variable. We use only the keys for checking.
         private static readonly Lazy<ConcurrentDictionary<Assembly, bool>> s_assembliesWithModuleInitializerCache = new Lazy<ConcurrentDictionary<Assembly, bool>>();
