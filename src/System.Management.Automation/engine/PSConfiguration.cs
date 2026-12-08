@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Management.Automation.Internal;
+using System.Security;
 using System.Text;
 using System.Threading;
 
@@ -70,7 +71,7 @@ namespace System.Management.Automation.Configuration
         // They are used as a cache to avoid hitting the disk for every read operation.
         private readonly JObject[] configRoots;
         private readonly JObject emptyConfig;
-        private readonly JsonSerializer serializer;
+        private readonly Lazy<JsonSerializer> serializer;
 
         /// <summary>
         /// Lock used to enable multiple concurrent readers and singular write locks within a single process.
@@ -96,7 +97,12 @@ namespace System.Management.Automation.Configuration
 
             emptyConfig = new JObject();
             configRoots = new JObject[2];
-            serializer = JsonSerializer.Create(new JsonSerializerSettings { TypeNameHandling = TypeNameHandling.None, MaxDepth = 10 });
+
+            // The default powershell.config.json has no keys whose values are needed for "-NoProfile -Command" startup.
+            // Loading the DOM and looking up missing keys do not require a serializer, so we defer its creation until
+            // an existing key's value needs to be read/converted.
+            serializer = new Lazy<JsonSerializer>(
+                () => JsonSerializer.Create(new JsonSerializerSettings { TypeNameHandling = TypeNameHandling.None, MaxDepth = 10 }));
 
             fileLock = new ReaderWriterLockSlim();
         }
@@ -104,6 +110,23 @@ namespace System.Management.Automation.Configuration
         private string GetConfigFilePath(ConfigScope scope)
         {
             return (scope == ConfigScope.CurrentUser) ? perUserConfigFile : systemWideConfigFile;
+        }
+
+        /// <summary>
+        /// Load the DOM directly to avoid serializer contract discovery during startup.
+        /// </summary>
+        private static JObject ReadConfigRoot(JsonReader reader)
+        {
+            reader.MaxDepth = 10;
+            while (reader.TokenType is JsonToken.None or JsonToken.Comment)
+            {
+                if (!reader.Read())
+                {
+                    return null;
+                }
+            }
+
+            return reader.TokenType == JsonToken.Null ? null : JObject.Load(reader);
         }
 
         /// <summary>
@@ -409,7 +432,24 @@ namespace System.Management.Automation.Configuration
                         using var stream = OpenFileStreamWithRetry(fileName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
                         using var jsonReader = new JsonTextReader(new StreamReader(stream));
 
-                        configData = serializer.Deserialize<JObject>(jsonReader) ?? emptyConfig;
+                        configData = ReadConfigRoot(jsonReader) ?? emptyConfig;
+                    }
+                    catch (Exception exc) when (
+                        scope == ConfigScope.CurrentUser &&
+                        (exc is IOException || exc is UnauthorizedAccessException || exc is SecurityException || exc is JsonException))
+                    {
+                        // The per-user configuration file is unreadable (e.g. OneDrive cloud file provider
+                        // not running, permission denied, ACL denied, or corrupt/malformed JSON). Rather
+                        // than failing pwsh startup, fall back to defaults and emit a warning so the user
+                        // knows the file was skipped. See https://github.com/PowerShell/PowerShell/issues/27370.
+                        //
+                        // We intentionally do NOT apply this fallback to ConfigScope.AllUsers: that file is
+                        // admin-owned and on non-Windows platforms is the only source for security-relevant
+                        // policies (ScriptBlockLogging, Transcription, ConsoleSessionConfiguration, etc.).
+                        // If we cannot prove the admin's intent we must fail closed.
+                        TryWriteConfigWarning(StringUtil.Format(PSConfigurationStrings.CanNotReadConfigurationFile, fileName, exc.Message));
+
+                        configData = emptyConfig;
                     }
                     catch (Exception exc)
                     {
@@ -435,10 +475,45 @@ namespace System.Management.Automation.Configuration
 
             if (configData != emptyConfig && configData.TryGetValue(key, StringComparison.OrdinalIgnoreCase, out JToken jToken))
             {
-                return jToken.ToObject<T>(serializer) ?? defaultValue;
+                try
+                {
+                    return jToken.ToObject<T>(serializer.Value) ?? defaultValue;
+                }
+                catch (JsonException exc) when (scope == ConfigScope.CurrentUser)
+                {
+                    // The per-user JSON parsed successfully, but the value at <key> can't be
+                    // materialized as T (wrong type, malformed sub-document, etc.). Fall back
+                    // to the caller's default for this setting and emit a warning, mirroring
+                    // the file-level fallback above. AllUsers stays fail-closed for
+                    // security-relevant policies.
+                    // See https://github.com/PowerShell/PowerShell/issues/27370.
+                    TryWriteConfigWarning(StringUtil.Format(PSConfigurationStrings.CanNotReadConfigurationValue, key, fileName, exc.Message));
+                    return defaultValue;
+                }
             }
 
             return defaultValue;
+        }
+
+        /// <summary>
+        /// Best-effort emission of a warning when the per-user configuration file (or one of its
+        /// values) can't be read. <see cref="ReadValueFromFile"/> is invoked very early in pwsh
+        /// startup -- before any host, runspace, or PowerShell warning stream exists -- so we
+        /// write directly to <see cref="Console.Error"/>. This matches existing startup-time
+        /// stderr writes in ConsoleHost (e.g. CannotLoadPSReadline). Centralizing this here
+        /// keeps formatting consistent and gives future hosts a single seam to swap the channel.
+        /// Failures inside the writer itself are swallowed so logging issues never block startup.
+        /// </summary>
+        private static void TryWriteConfigWarning(string message)
+        {
+            try
+            {
+                Console.Error.WriteLine("WARNING: " + message);
+            }
+            catch
+            {
+                // Best-effort warning; never let logging failures block startup.
+            }
         }
 
         private static FileStream OpenFileStreamWithRetry(string fullPath, FileMode mode, FileAccess access, FileShare share)
@@ -492,12 +567,9 @@ namespace System.Management.Automation.Configuration
                 using (StreamReader streamRdr = new StreamReader(fs, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, bufferSize: 1024, leaveOpen: true))
                 using (JsonTextReader jsonReader = new JsonTextReader(streamRdr))
                 {
-                    // Safely determines whether there is content to read from the file
-                    bool isReadSuccess = jsonReader.Read();
-                    if (isReadSuccess)
+                    jsonObject = ReadConfigRoot(jsonReader);
+                    if (jsonObject != null)
                     {
-                        // Read the stream into a root JObject for manipulation
-                        jsonObject = serializer.Deserialize<JObject>(jsonReader);
                         JProperty propertyToModify = jsonObject.Property(key);
 
                         if (propertyToModify == null)
@@ -524,9 +596,7 @@ namespace System.Management.Automation.Configuration
                     }
                     else
                     {
-                        // The file doesn't already exist and we want to write to it or it exists with no content.
-                        // A new file will be created that contains only this value.
-                        // If the file doesn't exist and a we don't want to write to it, no action is needed.
+                        // Treat empty, comment-only, and JSON null files as empty configurations.
                         if (addValue)
                         {
                             jsonObject = new JObject(new JProperty(key, value));

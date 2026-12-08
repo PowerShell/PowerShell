@@ -2484,15 +2484,9 @@ namespace System.Management.Automation
                 else
                 {
                     pattern = PSObject.ToStringParser(context, condition);
-                    m = Regex.Match(str, pattern, options);
 
-                    if (m.Success && m.Groups.Count > 0)
-                    {
-                        // We used the static regex method for it's caching ability, but
-                        // we need the group names now.  Fortunately constructing another regex
-                        // isn't slow because it should be in the cache still.
-                        regex = new Regex(pattern, options);
-                    }
+                    regex = ParserOps.NewRegex(pattern, options);
+                    m = regex.Match(str);
                 }
 
                 if (m.Success)
@@ -3102,6 +3096,30 @@ namespace System.Management.Automation
                             else
                             {
                                 var property = member as PSPropertyInfo;
+                                if (languageMode == PSLanguageMode.ConstrainedLanguage
+                                    && numArgs != 0
+                                    && !CoreTypes.Contains(basedCurrent.GetType()))
+                                {
+                                    if (SystemPolicy.GetSystemLockdownPolicy() != SystemEnforcementMode.Audit)
+                                    {
+                                        throw InterpreterError.NewInterpreterException(
+                                            current,
+                                            typeof(PSInvalidOperationException),
+                                            null,
+                                            "PropertySetterNotSupportedInConstrainedLanguage",
+                                            ParserStrings.PropertySetConstrainedLanguage);
+                                    }
+
+                                    SystemPolicy.LogWDACAuditMessage(
+                                        context: context,
+                                        title: ParameterBinderStrings.WDACBinderInvocationLogTitle,
+                                        message: StringUtil.Format(
+                                            ParameterBinderStrings.WDACBinderInvocationLogMessage,
+                                            name,
+                                            basedCurrent.GetType().FullName ?? string.Empty),
+                                        fqid: "MethodOrPropertyInvocationNotAllowed",
+                                        dropIntoDebugger: true);
+                                }
 
                                 switch (numArgs)
                                 {

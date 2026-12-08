@@ -10,6 +10,7 @@ using System.Reflection;
 using System.Threading;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
+using Newtonsoft.Json.Serialization;
 using PSTests.Internal;
 using Xunit;
 
@@ -382,6 +383,28 @@ namespace PSTests.Sequential
             CreateBrokenConfigFile(currentUserConfigFile);
         }
 
+        public void SetupBrokenCurrentUserConfigOnly()
+        {
+            CleanupConfigFiles();
+
+            // Only the per-user config file is broken; the system-wide file is absent.
+            // Used to verify the #27370 fail-open path for ConfigScope.CurrentUser.
+            CreateBrokenConfigFile(currentUserConfigFile);
+        }
+
+        public void SetupTypeMismatchedCurrentUserConfig()
+        {
+            CleanupConfigFiles();
+
+            // Per-user config is syntactically valid JSON, but PowerShellPolicies has the
+            // wrong nested shape: ScriptExecution should be an object but is a string.
+            // This triggers JsonSerializationException inside jToken.ToObject<T>() and
+            // exercises the per-key fail-open path for #27370.
+            File.WriteAllText(
+                currentUserConfigFile,
+                "{ \"PowerShellPolicies\": { \"ScriptExecution\": \"not-an-object\" } }");
+        }
+
         private static void CreateBrokenConfigFile(string fileName)
         {
             File.WriteAllText(fileName, "[abbra");
@@ -397,6 +420,199 @@ namespace PSTests.Sequential
         }
 
         #endregion
+    }
+
+    public sealed class PowerShellConfigReadTests : IDisposable
+    {
+        private readonly string configFile = Path.GetTempFileName();
+        private readonly PowerShellConfig config;
+
+        public PowerShellConfigReadTests()
+        {
+            // Use a separate instance so these tests never modify the real configuration or its cache.
+            config = (PowerShellConfig)Activator.CreateInstance(typeof(PowerShellConfig), nonPublic: true);
+            config.SetSystemConfigFilePath(configFile);
+        }
+
+        public void Dispose()
+        {
+            File.Delete(configFile);
+        }
+
+        [Fact]
+        public void ReadingRootDoesNotResolveSerializerContracts()
+        {
+            File.WriteAllText(configFile, "{\"PSModulePath\":\"modules\"}");
+            var serializerField = typeof(PowerShellConfig).GetField("serializer", BindingFlags.NonPublic | BindingFlags.Instance);
+            var serializer = ((Lazy<JsonSerializer>)serializerField.GetValue(config)).Value;
+            serializer.ContractResolver = new RejectingContractResolver();
+
+            Assert.Null(config.GetPowerShellPolicies(ConfigScope.AllUsers));
+        }
+
+        [Fact]
+        public void SerializerIsCreatedOnlyWhenReadingAnExistingSetting()
+        {
+            File.WriteAllText(configFile, "{\"PSModulePath\":\"modules\"}");
+            var serializerField = typeof(PowerShellConfig).GetField("serializer", BindingFlags.NonPublic | BindingFlags.Instance);
+            var serializer = (Lazy<JsonSerializer>)serializerField.GetValue(config);
+
+            Assert.False(serializer.IsValueCreated);
+
+            Assert.Null(config.GetPowerShellPolicies(ConfigScope.AllUsers));
+            Assert.False(serializer.IsValueCreated);
+
+            Assert.Equal("modules", config.GetModulePath(ConfigScope.AllUsers));
+            Assert.True(serializer.IsValueCreated);
+        }
+
+        [Theory]
+        [InlineData("")]
+        [InlineData(" \r\n\t")]
+        [InlineData("/* comment */ // another comment")]
+        [InlineData("null")]
+        [InlineData("/* comment */ null")]
+        public void EmptyConfigurationReturnsDefaults(string json)
+        {
+            File.WriteAllText(configFile, json);
+
+            Assert.Null(config.GetModulePath(ConfigScope.AllUsers));
+            Assert.Null(config.GetPowerShellPolicies(ConfigScope.AllUsers));
+        }
+
+        [Theory]
+        [InlineData("")]
+        [InlineData(" \r\n\t")]
+        [InlineData("/* comment */ // another comment")]
+        [InlineData("null")]
+        [InlineData("/* comment */ null")]
+        public void AddingSettingToEmptyConfigurationCreatesObject(string json)
+        {
+            File.WriteAllText(configFile, json);
+            Assert.Null(config.GetExecutionPolicy(ConfigScope.AllUsers, "Microsoft.PowerShell"));
+
+            config.SetExecutionPolicy(ConfigScope.AllUsers, "Microsoft.PowerShell", "RemoteSigned");
+
+            Assert.Equal("RemoteSigned", config.GetExecutionPolicy(ConfigScope.AllUsers, "Microsoft.PowerShell"));
+            JObject writtenConfig = JObject.Parse(File.ReadAllText(configFile));
+            Assert.Equal("RemoteSigned", (string)writtenConfig["Microsoft.PowerShell:ExecutionPolicy"]);
+        }
+
+        [Theory]
+        [InlineData("")]
+        [InlineData(" \r\n\t")]
+        [InlineData("/* comment */ // another comment")]
+        [InlineData("null")]
+        [InlineData("/* comment */ null")]
+        public void RemovingSettingFromEmptyConfigurationLeavesFileUnchanged(string json)
+        {
+            File.WriteAllText(configFile, json);
+
+            config.RemoveExecutionPolicy(ConfigScope.AllUsers, "Microsoft.PowerShell");
+
+            Assert.Equal(json, File.ReadAllText(configFile));
+            Assert.Null(config.GetExecutionPolicy(ConfigScope.AllUsers, "Microsoft.PowerShell"));
+        }
+
+        [Fact]
+        public void ReadingSettingsPreservesJsonSyntaxAndTypedConversion()
+        {
+            File.WriteAllText(configFile, """
+                /* leading comment */
+                {
+                    'psmodulepath': 'first',
+                    'psmodulepath': 'second',
+                    'PowerShellPolicies': {
+                        'ScriptExecution': {
+                            'ExecutionPolicy': 'RemoteSigned',
+                            'EnableScripts': true,
+                        },
+                        'ModuleLogging': {
+                            'ModuleNames': ['One', 'Two'],
+                        },
+                    },
+                }
+                """);
+
+            Assert.Equal("second", config.GetModulePath(ConfigScope.AllUsers));
+            PowerShellPolicies policies = config.GetPowerShellPolicies(ConfigScope.AllUsers);
+            Assert.Equal("RemoteSigned", policies.ScriptExecution.ExecutionPolicy);
+            Assert.True(policies.ScriptExecution.EnableScripts);
+            Assert.Equal(new[] { "One", "Two" }, policies.ModuleLogging.ModuleNames);
+            Assert.Null(policies.ModuleLogging.EnableModuleLogging);
+        }
+
+        [Theory]
+        [InlineData("[]")]
+        [InlineData("42")]
+        [InlineData("true")]
+        [InlineData("\"text\"")]
+        [InlineData("undefined")]
+        [InlineData("{\"PSModulePath\":")]
+        public void InvalidSystemConfigurationStillThrows(string json)
+        {
+            File.WriteAllText(configFile, json);
+
+            var exception = Assert.Throws<PSInvalidOperationException>(() => config.GetModulePath(ConfigScope.AllUsers));
+            Assert.IsAssignableFrom<JsonException>(exception.InnerException);
+        }
+
+        [Theory]
+        [InlineData("[]")]
+        [InlineData("{\"PSModulePath\":")]
+        public void InvalidUserConfigurationStillWarnsAndReturnsDefaults(string json)
+        {
+            File.WriteAllText(configFile, json);
+            typeof(PowerShellConfig).GetField("perUserConfigFile", BindingFlags.NonPublic | BindingFlags.Instance)
+                .SetValue(config, configFile);
+
+            using var captured = new StringWriter();
+            TextWriter originalError = Console.Error;
+            try
+            {
+                Console.SetError(captured);
+                Assert.Null(config.GetModulePath(ConfigScope.CurrentUser));
+            }
+            finally
+            {
+                Console.SetError(originalError);
+            }
+
+            Assert.Contains("WARNING:", captured.ToString());
+            Assert.Contains("Falling back to default settings", captured.ToString());
+        }
+
+        [Theory]
+        [InlineData(10, true)]
+        [InlineData(11, false)]
+        public void ConfigurationDepthLimitIsPreserved(int depth, bool accepted)
+        {
+            string json = "0";
+            for (int i = 0; i < depth; i++)
+            {
+                json = "{\"nested\":" + json + "}";
+            }
+
+            File.WriteAllText(configFile, json);
+
+            if (accepted)
+            {
+                Assert.Null(config.GetModulePath(ConfigScope.AllUsers));
+            }
+            else
+            {
+                var exception = Assert.Throws<PSInvalidOperationException>(() => config.GetModulePath(ConfigScope.AllUsers));
+                Assert.IsAssignableFrom<JsonException>(exception.InnerException);
+            }
+        }
+
+        private sealed class RejectingContractResolver : DefaultContractResolver
+        {
+            public override JsonContract ResolveContract(Type type)
+            {
+                throw new InvalidOperationException("Reading the configuration DOM must not resolve serializer contracts.");
+            }
+        }
     }
 
     public class PowerShellPolicyTests : IClassFixture<PowerShellPolicyFixture>
@@ -978,14 +1194,105 @@ namespace PSTests.Sequential
             fixture.CompareConsoleSessionConfiguration(consoleSessionConfiguration, null);
         }
 
-        [Fact, Priority(11)]
-        public void PowerShellConfig_GetPowerShellPolicies_BrokenSystemConfig()
+        [Fact]
+        [Priority(11)]
+        public void PowerShellConfig_BrokenSystemConfig_Throws_BrokenCurrentUserConfig_FallsBack()
         {
             fixture.SetupConfigFile5();
             fixture.ForceReadingFromFile();
 
+            // Broken system-wide config still hard-fails (admin-owned, security-relevant).
             Assert.Throws<System.Management.Automation.PSInvalidOperationException>(() => PowerShellConfig.Instance.GetPowerShellPolicies(ConfigScope.AllUsers));
-            Assert.Throws<System.Management.Automation.PSInvalidOperationException>(() => PowerShellConfig.Instance.GetPowerShellPolicies(ConfigScope.CurrentUser));
+
+            // Broken per-user config falls back to defaults (#27370).
+            PowerShellPolicies currentUserPolicies = PowerShellConfig.Instance.GetPowerShellPolicies(ConfigScope.CurrentUser);
+            Assert.Null(currentUserPolicies);
+        }
+
+        [Fact]
+        [Priority(12)]
+        public void PowerShellConfig_BrokenCurrentUserConfig_FallsBackToDefaults()
+        {
+            fixture.SetupBrokenCurrentUserConfigOnly();
+            fixture.ForceReadingFromFile();
+
+            // ExecutionPolicy returns null (caller falls back to GP / registry / Restricted).
+            string execPolicy = PowerShellConfig.Instance.GetExecutionPolicy(ConfigScope.CurrentUser, "Microsoft.PowerShell");
+            Assert.Null(execPolicy);
+
+            // Module path returns null (caller uses built-in defaults).
+            string modulePath = PowerShellConfig.Instance.GetModulePath(ConfigScope.CurrentUser);
+            Assert.Null(modulePath);
+
+            // Experimental features list is empty.
+            string[] features = PowerShellConfig.Instance.GetExperimentalFeatures();
+            Assert.Empty(features);
+        }
+
+        [Fact]
+        [Priority(13)]
+        public void PowerShellConfig_TypeMismatchInCurrentUserConfig_FallsBackToDefaults()
+        {
+            // Verifies the per-key fail-open path: the file parses as JSON, but a value
+            // can't be materialized as its target type. Without this fallback the
+            // JsonSerializationException would propagate out of GetPolicySetting and
+            // crash startup just like #27370.
+            fixture.SetupTypeMismatchedCurrentUserConfig();
+            fixture.ForceReadingFromFile();
+
+            PowerShellPolicies policies = PowerShellConfig.Instance.GetPowerShellPolicies(ConfigScope.CurrentUser);
+            Assert.Null(policies);
+        }
+
+        [Fact]
+        [Priority(14)]
+        public void PowerShellConfig_BrokenCurrentUserConfig_EmitsWarningToStderr()
+        {
+            // A regression in the warning path would still let startup succeed (this is the
+            // whole point of the fail-open) -- but the user would silently lose their config
+            // with no indication. This test pins the user-visible warning so that doesn't
+            // happen quietly.
+            fixture.SetupBrokenCurrentUserConfigOnly();
+            fixture.ForceReadingFromFile();
+
+            string stderr = CaptureStderr(() =>
+                PowerShellConfig.Instance.GetExecutionPolicy(ConfigScope.CurrentUser, "Microsoft.PowerShell"));
+
+            Assert.Contains("WARNING:", stderr);
+            Assert.Contains("Falling back to default settings", stderr);
+        }
+
+        [Fact]
+        [Priority(15)]
+        public void PowerShellConfig_TypeMismatchInCurrentUserConfig_EmitsWarningToStderr()
+        {
+            // Pin the user-visible warning for the per-key fail-open path as well.
+            fixture.SetupTypeMismatchedCurrentUserConfig();
+            fixture.ForceReadingFromFile();
+
+            string stderr = CaptureStderr(() =>
+                PowerShellConfig.Instance.GetPowerShellPolicies(ConfigScope.CurrentUser));
+
+            Assert.Contains("WARNING:", stderr);
+            Assert.Contains("PowerShellPolicies", stderr);
+            Assert.Contains("Falling back to default for this setting", stderr);
+        }
+
+        private static string CaptureStderr(Action action)
+        {
+            var captured = new StringWriter();
+            TextWriter originalError = Console.Error;
+            try
+            {
+                Console.SetError(captured);
+                action();
+            }
+            finally
+            {
+                Console.SetError(originalError);
+            }
+
+            return captured.ToString();
         }
     }
 }
