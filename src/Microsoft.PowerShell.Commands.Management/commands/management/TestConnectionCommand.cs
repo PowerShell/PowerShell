@@ -485,8 +485,8 @@ namespace Microsoft.PowerShell.Commands
                                     ? reply.RoundtripTime
                                     : timer.ElapsedMilliseconds,
 
-                                // If we use the empty buffer for default size, we want to show
-                                // the requested BufferSize (32) instead of the actual buffer length (0).
+                                // The underlying send buffer can be empty (e.g., default buffer size on Unix, or explicit -BufferSize 0).
+                                // Always report the user-requested BufferSize rather than the underlying send buffer length.
                                 BufferSize,
                                 pingNum: i);
                             WriteObject(new TraceStatus(
