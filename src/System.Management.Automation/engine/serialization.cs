@@ -2155,59 +2155,66 @@ namespace System.Management.Automation
             IDictionaryEnumerator dictionaryEnum = null;
             try
             {
-                dictionaryEnum = dictionary.GetEnumerator();
-            }
-            catch (Exception exception) // ignore non-severe exceptions
-            {
-                // Catch-all OK. This is a third-party call-out.
-                PSEtwLog.LogAnalyticWarning(
-                    PSEventId.Serializer_EnumerationFailed, PSOpcode.Exception, PSTask.Serialization,
-                    PSKeyword.Serializer | PSKeyword.UseAlwaysAnalytic,
-                    dictionary.GetType().AssemblyQualifiedName,
-                    exception.ToString());
-            }
-
-            if (dictionaryEnum != null)
-            {
-                while (true)
+                try
                 {
-                    object key = null;
-                    object value = null;
-                    try
+                    dictionaryEnum = dictionary.GetEnumerator();
+                }
+                catch (Exception exception) // ignore non-severe exceptions
+                {
+                    // Catch-all OK. This is a third-party call-out.
+                    PSEtwLog.LogAnalyticWarning(
+                        PSEventId.Serializer_EnumerationFailed, PSOpcode.Exception, PSTask.Serialization,
+                        PSKeyword.Serializer | PSKeyword.UseAlwaysAnalytic,
+                        dictionary.GetType().AssemblyQualifiedName,
+                        exception.ToString());
+                }
+
+                if (dictionaryEnum != null)
+                {
+                    while (true)
                     {
-                        if (!dictionaryEnum.MoveNext())
+                        object key = null;
+                        object value = null;
+                        try
+                        {
+                            if (!dictionaryEnum.MoveNext())
+                            {
+                                break;
+                            }
+                            else
+                            {
+                                key = dictionaryEnum.Key;
+                                value = dictionaryEnum.Value;
+                            }
+                        }
+                        catch (Exception exception)
+                        {
+                            // Catch-all OK. This is a third-party call-out.
+                            PSEtwLog.LogAnalyticWarning(
+                                PSEventId.Serializer_EnumerationFailed, PSOpcode.Exception, PSTask.Serialization,
+                                PSKeyword.Serializer | PSKeyword.UseAlwaysAnalytic,
+                                dictionary.GetType().AssemblyQualifiedName,
+                                exception.ToString());
+
+                            break;
+                        }
+
+                        Dbg.Assert(key != null, "Dictionary keys should never be null");
+                        if (key == null)
                         {
                             break;
                         }
-                        else
-                        {
-                            key = dictionaryEnum.Key;
-                            value = dictionaryEnum.Value;
-                        }
-                    }
-                    catch (Exception exception)
-                    {
-                        // Catch-all OK. This is a third-party call-out.
-                        PSEtwLog.LogAnalyticWarning(
-                            PSEventId.Serializer_EnumerationFailed, PSOpcode.Exception, PSTask.Serialization,
-                            PSKeyword.Serializer | PSKeyword.UseAlwaysAnalytic,
-                            dictionary.GetType().AssemblyQualifiedName,
-                            exception.ToString());
 
-                        break;
+                        WriteStartElement(SerializationStrings.DictionaryEntryTag);
+                        WriteOneObject(key, null, SerializationStrings.DictionaryKey, depth);
+                        WriteOneObject(value, null, SerializationStrings.DictionaryValue, depth);
+                        _writer.WriteEndElement();
                     }
-
-                    Dbg.Assert(key != null, "Dictionary keys should never be null");
-                    if (key == null)
-                    {
-                        break;
-                    }
-
-                    WriteStartElement(SerializationStrings.DictionaryEntryTag);
-                    WriteOneObject(key, null, SerializationStrings.DictionaryKey, depth);
-                    WriteOneObject(value, null, SerializationStrings.DictionaryValue, depth);
-                    _writer.WriteEndElement();
                 }
+            }
+            finally
+            {
+                (dictionaryEnum as IDisposable)?.Dispose();
             }
 
             // End element
