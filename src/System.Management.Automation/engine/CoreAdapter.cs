@@ -1212,15 +1212,14 @@ namespace System.Management.Automation
             // will have no method target type.
 
             var methodDeclaringType = method.method.DeclaringType;
-            if (invocationConstraints == null || invocationConstraints.MethodTargetType == null)
+            Type targetType = GetMethodTargetType(invocationConstraints);
+            if (invocationConstraints == null || targetType == null)
             {
                 // If no method target type is specified, we say the constraint is matched as long as the method is not an interface.
                 // This behavior matches V2 - our candidate sets never included methods with declaring type as an interface in V2.
 
                 return !methodDeclaringType.IsInterface;
             }
-
-            var targetType = invocationConstraints.MethodTargetType;
             if (targetType.IsInterface)
             {
                 // If targetType is an interface, types must match exactly.  This is how we can call method impls.
@@ -1355,16 +1354,17 @@ namespace System.Management.Automation
             // }
             //
             // If we have such information in invocationConstraints then we should call method on the baseClass.
+            Type methodTargetType = GetMethodTargetType(invocationConstraints);
             if (invocationConstraints != null &&
-                invocationConstraints.MethodTargetType != null &&
+                methodTargetType != null &&
                 methodInfo.method != null &&
                 methodInfo.method.DeclaringType != null)
             {
                 Type targetType = methodInfo.method.DeclaringType;
-                if (targetType != invocationConstraints.MethodTargetType && targetType.IsSubclassOf(invocationConstraints.MethodTargetType))
+                if (targetType != methodTargetType && targetType.IsSubclassOf(methodTargetType))
                 {
                     var parameterTypes = methodInfo.method.GetParameters().Select(static parameter => parameter.ParameterType).ToArray();
-                    var targetTypeMethod = invocationConstraints.MethodTargetType.GetMethod(methodInfo.method.Name, BindingFlags.IgnoreCase | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance, null, parameterTypes, null);
+                    var targetTypeMethod = methodTargetType.GetMethod(methodInfo.method.Name, BindingFlags.IgnoreCase | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance, null, parameterTypes, null);
 
                     if (targetTypeMethod != null && (targetTypeMethod.IsPublic || targetTypeMethod.IsFamily || targetTypeMethod.IsFamilyOrAssembly))
                     {
@@ -1375,6 +1375,23 @@ namespace System.Management.Automation
             }
 
             return methodInfo;
+        }
+
+        private static Type GetMethodTargetType(PSMethodInvocationConstraints invocationConstraints)
+        {
+            if (invocationConstraints == null)
+            {
+                return null;
+            }
+
+            if (invocationConstraints.MethodTargetType != null)
+            {
+                return invocationConstraints.MethodTargetType;
+            }
+
+            // The cast type was not loaded when the script was compiled, which is what happens when
+            // Add-Type and the cast are in the same script. Resolve it now that the script is running.
+            return invocationConstraints.UnresolvedMethodTargetType?.GetReflectionType();
         }
 
         private static Type[] ResolveGenericTypeParameters(object[] genericTypeParameters)
