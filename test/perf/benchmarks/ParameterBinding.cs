@@ -79,7 +79,7 @@ namespace Engine
                 "BooleanArray" => "Invoke-BooleanArray -Value $numbers",
                 "PipelineByPropertyName" => "$records | Invoke-Pipeline",
                 "Defaults" => "$defaults | Invoke-Default",
-                _ => throw new InvalidOperationException($"Unknown scenario: {Scenario}")
+                _ => throw new InvalidOperationException($"Unknown scenario: {Scenario}"),
             };
             scriptBlock = ScriptBlock.Create($"for ($i = 0; $i -lt 100; $i++) {{ {invocation} }}");
             var results = Invoke();
@@ -93,9 +93,9 @@ namespace Engine
             {
                 int expected = Scenario switch
                 {
-                    "PipelineByPropertyName" => i % 2 + 1,
+                    "PipelineByPropertyName" => (i % 2) + 1,
                     "Defaults" => i % 2 == 0 ? 1 : 7,
-                    _ => 3
+                    _ => 3,
                 };
                 if (!Equals(expected, results[i].BaseObject))
                 {
