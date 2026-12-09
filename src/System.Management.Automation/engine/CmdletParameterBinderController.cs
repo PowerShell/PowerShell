@@ -300,6 +300,12 @@ namespace System.Management.Automation
                     continue;
                 }
 
+                // Skip parameters outside the current parameter sets before allocating the metadata iterator.
+                if ((parameter.Parameter.ParameterSetFlags & _currentParameterSetFlag) == 0 && !parameter.Parameter.IsInAllSets)
+                {
+                    continue;
+                }
+
                 var matchingParameterSetMetadata =
                     parameter.Parameter.GetMatchingParameterSetData(_currentParameterSetFlag);
 
@@ -398,8 +404,7 @@ namespace System.Management.Automation
 
                 try
                 {
-                    ScriptBlock scriptBlockArg = argumentValue as ScriptBlock;
-                    if (scriptBlockArg != null)
+                    if (argumentValue is ScriptBlock scriptBlockArg)
                     {
                         // Get the current binding state, and pass it to the ScriptBlock as the argument
                         // The 'arg' includes HashSet properties 'BoundParameters', 'BoundPositionalParameters',
@@ -1603,9 +1608,7 @@ namespace System.Management.Automation
                 {
                     s_tracer.WriteLine("The Cmdlet supports the dynamic parameter interface");
 
-                    IDynamicParameters dynamicParameterCmdlet = this.Command as IDynamicParameters;
-
-                    if (dynamicParameterCmdlet != null)
+                    if (this.Command is IDynamicParameters dynamicParameterCmdlet)
                     {
                         if (_dynamicParameterBinder == null)
                         {
@@ -1653,8 +1656,7 @@ namespace System.Management.Automation
 
                                 InternalParameterMetadata dynamicParameterMetadata;
 
-                                RuntimeDefinedParameterDictionary runtimeParamDictionary = dynamicParamBindableObject as RuntimeDefinedParameterDictionary;
-                                if (runtimeParamDictionary != null)
+                                if (dynamicParamBindableObject is RuntimeDefinedParameterDictionary runtimeParamDictionary)
                                 {
                                     // Generate the type metadata for the runtime-defined parameters
                                     dynamicParameterMetadata =
@@ -1773,6 +1775,12 @@ namespace System.Management.Automation
             {
                 // If a parameter is never mandatory, we can skip lots of work here.
                 if (!parameter.Parameter.IsMandatoryInSomeParameterSet)
+                {
+                    continue;
+                }
+
+                // If the parameter is not in any of the current parameter sets, no parameter set data can match.
+                if ((parameter.Parameter.ParameterSetFlags & _currentParameterSetFlag) == 0 && !parameter.Parameter.IsInAllSets)
                 {
                     continue;
                 }
@@ -4322,8 +4330,7 @@ namespace System.Management.Automation
 
             foreach (DictionaryEntry entry in dictionary)
             {
-                var entryKey = entry.Key as string;
-                if (entryKey != null)
+                if (entry.Key is string entryKey)
                 {
                     string key = entryKey.Trim();
                     string cmdletName = null;
