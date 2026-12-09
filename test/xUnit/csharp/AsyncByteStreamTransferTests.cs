@@ -63,23 +63,7 @@ namespace PSTests.Parallel
         }
 
         [Fact]
-        public static async Task CancelsPendingWriteAndClosesDestination()
-        {
-            using var source = new ShortReadStream(new byte[] { 42 });
-            using var destination = new PendingWriteStream();
-            using var transfer = new AsyncByteStreamTransfer(new TestBytePipe(source), new TestBytePipe(destination));
-
-            transfer.BeginReadChunks();
-            await destination.Started.Task.WaitAsync(TimeSpan.FromSeconds(30));
-            transfer.Dispose();
-            await transfer.EOF.WaitAsync(TimeSpan.FromSeconds(30));
-
-            Assert.False(destination.CanWrite);
-            Assert.Empty(destination.ToArray());
-        }
-
-        [Fact]
-        public static async Task StopsCopyingWhenDestinationCloses()
+        public static async Task DrainsSourceWhenDestinationCloses()
         {
             byte[] expected = new byte[65539];
             using var source = new ShortReadStream(expected);
@@ -89,7 +73,24 @@ namespace PSTests.Parallel
             transfer.BeginReadChunks();
             await transfer.EOF.WaitAsync(TimeSpan.FromSeconds(30));
 
-            Assert.InRange(source.Position, 1, expected.Length - 1);
+            Assert.Equal(expected.Length, source.Position);
+            Assert.Equal(1, destination.WriteCount);
+            Assert.False(destination.CanWrite);
+        }
+
+        [Fact]
+        public static async Task CancelsDrainingAfterDestinationCloses()
+        {
+            using var source = new PendingReadStream(provideInitialByte: true);
+            using var destination = new ClosedWriteStream();
+            using var transfer = new AsyncByteStreamTransfer(new TestBytePipe(source), new TestBytePipe(destination));
+
+            transfer.BeginReadChunks();
+            await source.Started.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            transfer.Dispose();
+            await transfer.EOF.WaitAsync(TimeSpan.FromSeconds(30));
+
+            Assert.Equal(1, destination.WriteCount);
             Assert.False(destination.CanWrite);
         }
 
@@ -115,31 +116,39 @@ namespace PSTests.Parallel
 
         private sealed class PendingReadStream : MemoryStream
         {
+            private bool _provideInitialByte;
+
+            internal PendingReadStream(bool provideInitialByte = false)
+            {
+                _provideInitialByte = provideInitialByte;
+            }
+
             internal TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
             public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
             {
+                if (_provideInitialByte)
+                {
+                    _provideInitialByte = false;
+                    buffer.Span[0] = 42;
+                    return 1;
+                }
+
                 Started.SetResult();
                 await Task.Delay(Timeout.Infinite, cancellationToken);
                 return 0;
             }
         }
 
-        private sealed class PendingWriteStream : MemoryStream
-        {
-            internal TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-            public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
-            {
-                Started.SetResult();
-                await Task.Delay(Timeout.Infinite, cancellationToken);
-            }
-        }
-
         private sealed class ClosedWriteStream : MemoryStream
         {
-            public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
-                => ValueTask.FromException(new IOException("The destination pipe is closed."));
+            internal int WriteCount { get; private set; }
+
+            public override void Write(ReadOnlySpan<byte> buffer)
+            {
+                WriteCount++;
+                throw new IOException("The destination pipe is closed.");
+            }
         }
     }
 }

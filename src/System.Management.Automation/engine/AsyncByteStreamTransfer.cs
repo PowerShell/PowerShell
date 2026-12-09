@@ -3,6 +3,7 @@
 
 #nullable enable
 
+using System.Buffers;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -15,7 +16,7 @@ namespace System.Management.Automation;
 /// </summary>
 internal sealed class AsyncByteStreamTransfer : IDisposable
 {
-    private const int DefaultBufferSize = 64 * 1024;
+    private const int DefaultBufferSize = 16 * 1024;
 
     private readonly BytePipe _bytePipe;
 
@@ -46,12 +47,38 @@ internal sealed class AsyncByteStreamTransfer : IDisposable
     {
         Stream stream;
         Stream? destinationStream = null;
+        byte[]? buffer = null;
         try
         {
             stream = await _bytePipe.GetStream(_cts.Token);
             destinationStream = await _destinationPipe.GetStream(_cts.Token);
+            buffer = ArrayPool<byte>.Shared.Rent(DefaultBufferSize);
 
-            await stream.CopyToAsync(destinationStream, DefaultBufferSize, _cts.Token);
+            bool destinationClosed = false;
+            while (true)
+            {
+                int bytesRead = await stream.ReadAsync(buffer.AsMemory(0, DefaultBufferSize), _cts.Token);
+                if (bytesRead is 0)
+                {
+                    break;
+                }
+
+                if (destinationClosed)
+                {
+                    continue;
+                }
+
+                try
+                {
+                    // Keep writes synchronous so an early-exiting native consumer reports a broken pipe.
+                    destinationStream.Write(buffer.AsSpan(0, bytesRead));
+                }
+                catch (IOException)
+                {
+                    // Drain remaining output so the producer can exit without blocking on its stdout pipe.
+                    destinationClosed = true;
+                }
+            }
         }
         catch (IOException)
         {
@@ -63,6 +90,11 @@ internal sealed class AsyncByteStreamTransfer : IDisposable
         }
         finally
         {
+            if (buffer is not null)
+            {
+                ArrayPool<byte>.Shared.Return(buffer);
+            }
+
             destinationStream?.Close();
         }
     }
