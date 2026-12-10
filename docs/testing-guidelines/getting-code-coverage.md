@@ -61,8 +61,11 @@ is not a coverage delta, and a single run cannot isolate the causal effect of
 changed PowerShell code or tests on existing C# coverage.
 
 The diff uses immutable base/head commit IDs from the PR event. For a synthetic
-merge it compares the event base to the tested merge commit, so line annotations
-match the tested source and changes already pulled from the base are excluded.
+merge it compares the tested merge's first parent to the tested merge commit, so
+line annotations match the tested source and upstream changes are excluded even
+when the event base predates the merge. The merge must have exactly two parents,
+its second parent must be the event head, and its first parent must descend from
+the event base; unrelated merge commits are rejected.
 For a head checkout it uses the merge base, which also handles rebases.
 Artifacts are scoped to the same workflow run and tested commit; missing or failed
 suites produce an explicitly incomplete report and fail the aggregate job.

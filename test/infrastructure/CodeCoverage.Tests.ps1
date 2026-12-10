@@ -472,11 +472,12 @@ Describe 'CI .NET code coverage' {
                 $change.ChangedFile | Should -Not -Contain 'README.md'
             }
 
-            It 'maps the diff to merged line numbers when upstream was not pulled into the PR' {
+            It 'maps the tested merge diff when upstream advances beyond the event base' {
                 Start-NativeExecution { git checkout --quiet main } | Out-Null
                 $original = @(1..20 | ForEach-Object { "line $_" })
                 $original | Set-Content -LiteralPath 'src/Sample.cs'
                 Start-NativeExecution { git add -- .; git commit --quiet -m seed; git checkout --quiet feature; git rebase --quiet main } | Out-Null
+                $eventBase = Start-NativeExecution { git rev-parse HEAD }
                 $modified = @($original)
                 $modified[19] = 'feature change'
                 $modified | Set-Content -LiteralPath 'src/Sample.cs'
@@ -488,9 +489,12 @@ Describe 'CI .NET code coverage' {
                 $newBase = Start-NativeExecution { git rev-parse HEAD }
                 Start-NativeExecution { git merge --quiet --no-ff --no-edit feature } | Out-Null
                 $env:GITHUB_SHA = Start-NativeExecution { git rev-parse HEAD }
-                @{ pull_request = @{ base = @{ sha = $newBase }; head = @{ sha = $head } } } |
+                @{ pull_request = @{ base = @{ sha = $eventBase }; head = @{ sha = $head } } } |
                     ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $eventPath
                 $change = Get-CodeCoverageChange -EventPath $eventPath
+                $change.BaseCommit | Should -Be $eventBase
+                $change.DiffBase | Should -Be $newBase
+                $change.ChangedFile | Should -Be @('src/Sample.cs')
                 $inputPath = Join-Path $TestDrive 'merged-input'
                 $outputPath = Join-Path $TestDrive 'merged-report'
                 $null = New-Item -ItemType Directory -Path $inputPath -Force
@@ -503,6 +507,25 @@ Describe 'CI .NET code coverage' {
                 $html = Get-Content -LiteralPath (Join-Path $outputPath 'index.html') -Raw
                 $html | Should -Match 'class="covered">22\s+covered\s+\+feature change'
                 $html | Should -Not -Match '\+upstream'
+            }
+
+            It 'rejects a tested merge with a different PR head or unrelated event base' {
+                'feature' | Set-Content -LiteralPath feature.ps1
+                Start-NativeExecution { git add -- .; git commit --quiet -m feature } | Out-Null
+                $head = Start-NativeExecution { git rev-parse HEAD }
+                Start-NativeExecution { git checkout --quiet main; git merge --quiet --no-ff --no-edit feature } | Out-Null
+                $env:GITHUB_SHA = Start-NativeExecution { git rev-parse HEAD }
+                @{ pull_request = @{ base = @{ sha = $baseCommit }; head = @{ sha = $baseCommit } } } |
+                    ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $eventPath
+                { Get-CodeCoverageChange -EventPath $eventPath } | Should -Throw '*event head commit*'
+
+                Start-NativeExecution { git checkout --quiet feature } | Out-Null
+                'unrelated' | Set-Content -LiteralPath unrelated.ps1
+                Start-NativeExecution { git add -- .; git commit --quiet -m unrelated } | Out-Null
+                $unrelatedBase = Start-NativeExecution { git rev-parse HEAD }
+                @{ pull_request = @{ base = @{ sha = $unrelatedBase }; head = @{ sha = $head } } } |
+                    ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $eventPath
+                { Get-CodeCoverageChange -EventPath $eventPath } | Should -Throw '*does not descend from the event base*'
             }
 
             It 'writes an incomplete report when all suites are missing' {

@@ -9,7 +9,8 @@ function Get-CodeCoverageChange {
         Determines the PR range for .NET coverage reporting.
     .DESCRIPTION
         Uses event commit IDs, not the previous push or a fixed number of commits.
-        A synthetic PR merge is compared to its base so diff lines match tested code.
+        A synthetic PR merge is compared to its actual base parent so diff lines
+        match tested code even when the event base predates the merge.
     .PARAMETER EventPath
         GitHub event JSON file.
     #>
@@ -36,11 +37,17 @@ function Get-CodeCoverageChange {
     $diffBase = $mergeBase
     if ($testCommit -ne $headCommit) {
         $parents = (Start-NativeExecution { git rev-list --parents -n 1 $testCommit }) -split ' '
-        if ($parents.Count -ne 3 -or $parents[1] -ne $baseCommit -or $parents[2] -ne $headCommit) {
-            throw 'The tested commit is not the merge of the event base and head commits.'
+        if ($parents.Count -ne 3 -or $parents[2] -ne $headCommit) {
+            throw 'The tested commit is not a two-parent merge of the event head commit.'
         }
 
-        $diffBase = $baseCommit
+        $testedBase = $parents[1]
+        $baseAncestor = Start-NativeExecution { git merge-base $baseCommit $testedBase }
+        if ($baseAncestor -ne $baseCommit) {
+            throw 'The tested merge base does not descend from the event base commit.'
+        }
+
+        $diffBase = $testedBase
     }
 
     $changedFile = @(Start-NativeExecution {
