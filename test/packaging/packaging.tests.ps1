@@ -341,4 +341,24 @@ Describe "Packaging Module Functions" {
             $result.PackageIdentifier | Should -Be "com.microsoft.powershell-preview"
         }
     }
+
+    Context "Windows configuration runtime detection" {
+        It "Should return <Expected> for runtime <Runtime> on Windows host <IsWindowsHost>" -TestCases @(
+            @{ Runtime = "win-x64"; IsWindowsHost = $true; Expected = $true }
+            @{ Runtime = "win-x86"; IsWindowsHost = $true; Expected = $true }
+            @{ Runtime = "win-arm64"; IsWindowsHost = $true; Expected = $true }
+            @{ Runtime = "fxdependent"; IsWindowsHost = $true; Expected = $true }
+            @{ Runtime = "fxdependent"; IsWindowsHost = $false; Expected = $false }
+            @{ Runtime = "fxdependent-win-desktop"; IsWindowsHost = $true; Expected = $true }
+            @{ Runtime = "fxdependent-linux-x64"; IsWindowsHost = $false; Expected = $false }
+            @{ Runtime = "fxdependent-linux-x64"; IsWindowsHost = $true; Expected = $false }
+            @{ Runtime = "linux-x64"; IsWindowsHost = $false; Expected = $false }
+            @{ Runtime = "osx-arm64"; IsWindowsHost = $false; Expected = $false }
+        ) {
+            param($Runtime, $IsWindowsHost, $Expected)
+
+            Test-IsWindowsConfigurationRuntime -Runtime $Runtime -IsWindowsHost $IsWindowsHost |
+                Should -Be $Expected
+        }
+    }
 }
