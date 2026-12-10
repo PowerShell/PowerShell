@@ -13,6 +13,8 @@ jobs:
       - input: pipelineArtifact
         pipeline: PSPackagesOfficial
         artifactName: drop_store_package_CreateStorePackage
+      - input: pipelineArtifact
+        artifactName: drop_setReleaseTagAndChangelog_SetTagAndChangelog
   variables:
     - group: 'Store Publish Variables'
     - name: LTS
@@ -42,17 +44,13 @@ jobs:
           Write-Error "ReleaseTag is not set. Cannot proceed with publishing to the Store."
           exit 1
         }
-        $middleURL = ''
         $tagString = "$(ReleaseTag)"
-        if ($tagString -match '-preview') {
-          $middleURL = "preview"
-        }
-        elseif ($tagString -match '(\d+\.\d+)') {
-          $middleURL = $matches[1]
+        $storeReleaseNotesPath = "$(Pipeline.Workspace)\CHANGELOG\store-release-notes.txt"
+        $storeReleaseNotes = Get-Content -LiteralPath $storeReleaseNotesPath -Raw -Encoding utf8
+        if ([string]::IsNullOrWhiteSpace($storeReleaseNotes) -or $storeReleaseNotes.Length -gt 1500) {
+          throw "Store release notes in '$storeReleaseNotesPath' must contain between 1 and 1,500 characters."
         }
 
-        $endURL = $tagString -replace '^v','' -replace '\.',''
-        $changelogLink = "https://github.com/PowerShell/PowerShell/blob/master/CHANGELOG/$middleURL.md#$endURL"
         Write-Verbose -Verbose "Release Notes for the Store:"
         $jsonPath = "$(Pipeline.Workspace)\SBOutDir\PowerShellStorePackage.json"
         $json = Get-Content $jsonPath -Raw | ConvertFrom-Json
@@ -90,7 +88,8 @@ jobs:
           if (-not $releaseNotes.Contains('___CHANGELOGLINK___')) {
             throw "Store release notes for '$language' do not contain the required placeholder '___CHANGELOGLINK___'."
           }
-          $baseListing.releaseNotes = $releaseNotes.Replace('___CHANGELOGLINK___', $changelogLink)
+          # Release highlights are generated in English for every listing language.
+          $baseListing.releaseNotes = $storeReleaseNotes
 
           Write-Verbose -Verbose "Release notes for '$language':"
           Write-Verbose -Verbose $baseListing.releaseNotes
