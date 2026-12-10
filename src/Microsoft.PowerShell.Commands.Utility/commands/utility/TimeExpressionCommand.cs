@@ -9,6 +9,8 @@ using System.Management.Automation.Internal;
 
 #endregion
 
+using AutomationNull = System.Management.Automation.AutomationNull;
+
 namespace Microsoft.PowerShell.Commands
 {
     /// <summary>

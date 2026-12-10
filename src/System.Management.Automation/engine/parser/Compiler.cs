@@ -5707,7 +5707,9 @@ namespace System.Management.Automation.Language
                     if (rhs is ConstantExpression && rhs.Type == typeof(Type))
                     {
                         var isType = (Type)((ConstantExpression)rhs).Value;
-                        if (isType != typeof(PSCustomObject) && isType != typeof(PSObject))
+                        if (isType != typeof(PSCustomObject) &&
+                            isType != typeof(PSObject) &&
+                            isType != typeof(AutomationNull))
                         {
                             lhs = lhs.Type.IsValueType ? lhs : Expression.Call(CachedReflectionInfo.PSObject_Base, lhs);
                             if (binaryExpressionAst.Operator == TokenKind.Is)

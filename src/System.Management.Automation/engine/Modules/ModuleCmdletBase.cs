@@ -29,6 +29,8 @@ using Dbg = System.Management.Automation.Diagnostics;
 // Now define the set of commands for manipulating modules.
 //
 
+using AutomationNull = System.Management.Automation.AutomationNull;
+
 namespace Microsoft.PowerShell.Commands
 {
     #region ModuleCmdletBase class
