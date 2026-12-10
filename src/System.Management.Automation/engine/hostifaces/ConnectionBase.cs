@@ -1094,9 +1094,16 @@ namespace System.Management.Automation.Runspaces
             }
         }
 
-        internal bool IsPulsePipelineOrNestedInPulse(Pipeline pipeline)
+        internal bool TryGetRunningPipelineState(out Pipeline currentPipeline, out bool isPulsePipeline)
         {
-            return pipeline != null && (pipeline == PulsePipeline || (pipeline.IsNested && IsPulsePipelineRunning()));
+            lock (_pipelineListLock)
+            {
+                currentPipeline = _currentlyRunningPipeline;
+                isPulsePipeline = currentPipeline != null &&
+                    (currentPipeline == _pulsePipeline ||
+                     (currentPipeline.IsNested && RunningPipelines.Count > 0 && ((PipelineBase)RunningPipelines[0]).IsPulsePipeline));
+                return currentPipeline != null;
+            }
         }
 
         internal Action OnWaitingForPulsePipeline { get; set; }
@@ -1121,8 +1128,8 @@ namespace System.Management.Automation.Runspaces
                         return;
                     }
 
-                    Pipeline currentPipeline = GetCurrentlyRunningPipeline();
-                    if (PulsePipeline != null && (currentPipeline == null || IsPulsePipelineRunning()))
+                    TryGetRunningPipelineState(out Pipeline currentPipeline, out bool isPulsePipeline);
+                    if (PulsePipeline != null && (currentPipeline == null || isPulsePipeline))
                     {
                         // Another thread has already created a pulse pipeline that has not yet
                         // started, is currently running, or has not yet finished cleaning up.
@@ -1226,7 +1233,13 @@ namespace System.Management.Automation.Runspaces
             }
         }
 
-        internal PipelineBase PulsePipeline { get; private set; }
+        private volatile PipelineBase _pulsePipeline;
+
+        internal PipelineBase PulsePipeline
+        {
+            get => _pulsePipeline;
+            private set => _pulsePipeline = value;
+        }
 
         #endregion running pipeline management
 
@@ -1263,12 +1276,11 @@ namespace System.Management.Automation.Runspaces
                     throw PSTraceSource.NewInvalidOperationException(RunspaceStrings.AnotherSessionStateProxyInProgress);
                 }
 
-                Pipeline runningPipeline = GetCurrentlyRunningPipeline();
-                if (runningPipeline != null)
+                if (TryGetRunningPipelineState(out _, out bool isPulsePipeline))
                 {
                     // Detect if we're running an engine pulse, or we're running a nested pipeline
                     // from an engine pulse
-                    if (IsPulsePipelineOrNestedInPulse(runningPipeline))
+                    if (isPulsePipeline)
                     {
                         // If so, wait and try again
                         // Release the lock before we wait for the pulse pipelines

@@ -309,8 +309,8 @@ namespace PSTests.Sequential
 
                 using var firstHandlerEntered = new ManualResetEventSlim(false);
                 using var releaseFirstHandler = new ManualResetEventSlim(false);
-                using var secondEventProcessed = new ManualResetEventSlim(false);
-                int callCount = 0;
+                using var firstHandlerCompleted = new ManualResetEventSlim(false);
+                bool firstHandlerReleasedInTime = false;
 
                 PSEventSubscriber subscriber = runspace.Events.SubscribeEvent(
                     source: null,
@@ -319,16 +319,9 @@ namespace PSTests.Sequential
                     data: null,
                     handlerDelegate: (_, _) =>
                     {
-                        int count = Interlocked.Increment(ref callCount);
-                        if (count == 1)
-                        {
-                            firstHandlerEntered.Set();
-                            releaseFirstHandler.Wait(waitTimeout);
-                        }
-                        else if (count == 2)
-                        {
-                            secondEventProcessed.Set();
-                        }
+                        firstHandlerEntered.Set();
+                        firstHandlerReleasedInTime = releaseFirstHandler.Wait(waitTimeout);
+                        firstHandlerCompleted.Set();
                     },
                     supportEvent: false,
                     forwardEvent: false,
@@ -346,27 +339,109 @@ namespace PSTests.Sequential
 
                     Assert.True(firstHandlerEntered.Wait(waitTimeout), "Timed out waiting for first pulse event handler.");
 
-                    // Enqueue a second event and also call Pulse() directly while PulsePipeline is active.
-                    // Both must return promptly (setting _rePulseRequested) without blocking or throwing.
+                    // Calling Pulse() while the pulse pipeline is actively running must set _rePulseRequested
+                    // and return promptly without blocking or throwing.
+                    Task concurrentPulse = Task.Run(() => runspace.Pulse());
+                    Assert.True(concurrentPulse.Wait(waitTimeout), "Concurrent Pulse() blocked while PulsePipeline was active.");
+
+                    releaseFirstHandler.Set();
+
+                    Assert.True(firstHandlerCompleted.Wait(waitTimeout), "Timed out waiting for first pulse event handler to complete.");
+                    Assert.True(firstHandlerReleasedInTime, "First pulse handler timed out before releaseFirstHandler was signaled.");
+                    Assert.True(SpinWait.SpinUntil(() => runspace.PulsePipeline == null, waitTimeout), "Timed out waiting for PulsePipeline to clear.");
+                }
+                finally
+                {
+                    releaseFirstHandler.Set();
+                    runspace.Events.UnsubscribeEvent(subscriber);
+                    runspace.Close();
+                }
+            }
+        }
+
+        [Fact]
+        public void TestPulseAfterFinalEventDrainTriggersFollowUpPulse()
+        {
+            TimeSpan waitTimeout = TimeSpan.FromSeconds(15);
+
+            using (var runspace = (RunspaceBase)RunspaceFactory.CreateRunspace())
+            {
+                runspace.Open();
+
+                using var firstEventProcessed = new ManualResetEventSlim(false);
+                using var postDrainHookFinished = new ManualResetEventSlim(false);
+                using var secondEventProcessed = new ManualResetEventSlim(false);
+                int processedCount = 0;
+
+                PSEventSubscriber subscriber = runspace.Events.SubscribeEvent(
+                    source: null,
+                    eventName: null,
+                    sourceIdentifier: "PostDrainRePulseTest",
+                    data: null,
+                    handlerDelegate: (_, _) =>
+                    {
+                        int count = Interlocked.Increment(ref processedCount);
+                        if (count == 1)
+                        {
+                            firstEventProcessed.Set();
+                        }
+                        else if (count == 2)
+                        {
+                            secondEventProcessed.Set();
+                        }
+                    },
+                    supportEvent: false,
+                    forwardEvent: false,
+                    shouldQueueAndProcessInExecutionThread: true);
+
+                int hookedPostDrain = 0;
+                bool postDrainQueued = false;
+                EventHandler<RunspaceAvailabilityEventArgs> onAvailabilityChanged = (_, args) =>
+                {
+                    // When the first pulse completes, RaisePipelineStateEvents fires AvailabilityChanged
+                    // after ProcessPendingActions() has already drained, while PulsePipeline is still
+                    // non-null prior to Pulse()'s finally block. Queuing an event here can only be
+                    // processed if Pulse() honors _rePulseRequested and runs a follow-up pulse.
+                    if (args.RunspaceAvailability == RunspaceAvailability.Available &&
+                        firstEventProcessed.IsSet &&
+                        Interlocked.CompareExchange(ref hookedPostDrain, 1, 0) == 0)
+                    {
+                        Task queueOnOtherThread = Task.Run(
+                            () =>
+                            {
+                                runspace.Events.GenerateEvent(
+                                    "PostDrainRePulseTest",
+                                    sender: null,
+                                    args: Array.Empty<object>(),
+                                    extraData: null,
+                                    processInCurrentThread: true,
+                                    waitForCompletionInCurrentThread: false);
+                            });
+                        postDrainQueued = queueOnOtherThread.Wait(waitTimeout);
+                        postDrainHookFinished.Set();
+                    }
+                };
+
+                runspace.AvailabilityChanged += onAvailabilityChanged;
+                try
+                {
                     runspace.Events.GenerateEvent(
-                        "ActivePulseRePulseTest",
+                        "PostDrainRePulseTest",
                         sender: null,
                         args: Array.Empty<object>(),
                         extraData: null,
                         processInCurrentThread: false,
                         waitForCompletionInCurrentThread: false);
 
-                    Task concurrentPulse = Task.Run(() => runspace.Pulse());
-                    Assert.True(concurrentPulse.Wait(waitTimeout), "Concurrent Pulse() blocked while PulsePipeline was active.");
-
-                    releaseFirstHandler.Set();
-
-                    Assert.True(secondEventProcessed.Wait(waitTimeout), "Timed out waiting for second event after active-pulse re-pulse.");
+                    Assert.True(firstEventProcessed.Wait(waitTimeout), "Timed out waiting for first event.");
+                    Assert.True(postDrainHookFinished.Wait(waitTimeout), "Timed out waiting for post-drain hook.");
+                    Assert.True(postDrainQueued, "Timed out queuing post-drain event.");
+                    Assert.True(secondEventProcessed.Wait(waitTimeout), "Timed out waiting for post-drain follow-up pulse to process second event.");
                     Assert.True(SpinWait.SpinUntil(() => runspace.PulsePipeline == null, waitTimeout), "Timed out waiting for PulsePipeline to clear.");
                 }
                 finally
                 {
-                    releaseFirstHandler.Set();
+                    runspace.AvailabilityChanged -= onAvailabilityChanged;
                     runspace.Events.UnsubscribeEvent(subscriber);
                     runspace.Close();
                 }
