@@ -1094,6 +1094,13 @@ namespace System.Management.Automation.Runspaces
             }
         }
 
+        internal bool IsPulsePipelineOrNestedInPulse(Pipeline pipeline)
+        {
+            return pipeline != null && (pipeline == PulsePipeline || (pipeline.IsNested && IsPulsePipelineRunning()));
+        }
+
+        internal Action OnWaitingForPulsePipeline { get; set; }
+
         private bool _rePulseRequested;
 
         // PowerShell support for async notifications happen through the
@@ -1261,8 +1268,7 @@ namespace System.Management.Automation.Runspaces
                 {
                     // Detect if we're running an engine pulse, or we're running a nested pipeline
                     // from an engine pulse
-                    if (runningPipeline == PulsePipeline ||
-                        (runningPipeline.IsNested && IsPulsePipelineRunning()))
+                    if (IsPulsePipelineOrNestedInPulse(runningPipeline))
                     {
                         // If so, wait and try again
                         // Release the lock before we wait for the pulse pipelines
@@ -1270,6 +1276,7 @@ namespace System.Management.Automation.Runspaces
 
                         try
                         {
+                            OnWaitingForPulsePipeline?.Invoke();
                             WaitForFinishofPipelines();
                         }
                         finally

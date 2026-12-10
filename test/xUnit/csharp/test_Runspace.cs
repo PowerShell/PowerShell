@@ -413,6 +413,7 @@ namespace PSTests.Sequential
                 }
 
                 // Now verify a nested pipeline inside a pulse IS classified as pulse-owned.
+                bool nestedReleasedInTime = false;
                 PSEventSubscriber subscriber = runspace.Events.SubscribeEvent(
                     source: null,
                     eventName: null,
@@ -426,7 +427,7 @@ namespace PSTests.Sequential
                             if (runspace.IsPulsePipelineRunning())
                             {
                                 pulseNestedEntered.Set();
-                                releasePulseNested.Wait(waitTimeout);
+                                nestedReleasedInTime = releasePulseNested.Wait(waitTimeout);
                             }
                         };
                         var cmd = new Command("param($fn) $fn.Invoke()", isScript: true);
@@ -441,6 +442,9 @@ namespace PSTests.Sequential
 
                 try
                 {
+                    using var waitingForPulse = new ManualResetEventSlim(false);
+                    runspace.OnWaitingForPulsePipeline = () => waitingForPulse.Set();
+
                     runspace.Events.GenerateEvent(
                         "NestedPulseHook",
                         sender: null,
@@ -451,35 +455,28 @@ namespace PSTests.Sequential
 
                     Assert.True(pulseNestedEntered.Wait(waitTimeout), "Timed out waiting for pulse nested pipeline.");
 
-                    using var topLevelInvoking = new ManualResetEventSlim(false);
-                    Thread foregroundThread = null;
                     Task foregroundTask = Task.Factory.StartNew(() =>
                     {
-                        foregroundThread = Thread.CurrentThread;
                         using var topLevel = runspace.CreatePipeline("1");
-                        topLevelInvoking.Set();
                         topLevel.Invoke();
                         topLevelCompletedAfterPulse = true;
                     }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
 
-                    // Wait deterministically until foregroundThread reaches topLevel.Invoke() and enters
-                    // WaitForFinishofPipelines() (WaitSleepJoin) rather than failing with ConcurrentInvokeNotAllowed.
-                    Assert.True(topLevelInvoking.Wait(waitTimeout), "Timed out waiting for top-level thread to start.");
-                    Assert.True(
-                        SpinWait.SpinUntil(
-                            () => (foregroundThread.ThreadState & ThreadState.WaitSleepJoin) != 0 || foregroundTask.IsCompleted,
-                            waitTimeout),
-                        "Timed out waiting for top-level pipeline to block on pulse pipeline.");
+                    // Wait deterministically until topLevel.Invoke() classifies the nested pipeline
+                    // as pulse-owned and reaches WaitForFinishofPipelines().
+                    Assert.True(waitingForPulse.Wait(waitTimeout), "Timed out waiting for top-level pipeline to enter pulse wait.");
                     Assert.False(foregroundTask.IsCompleted);
 
                     releasePulseNested.Set();
                     Assert.True(foregroundTask.Wait(waitTimeout), "Timed out waiting for top-level pipeline after pulse release.");
+                    Assert.True(nestedReleasedInTime, "Nested pulse handler timed out before releasePulseNested was signaled.");
                     Assert.True(topLevelCompletedAfterPulse);
                     Assert.True(pulseNestedObserved);
                     Assert.False(runspace.IsPulsePipelineRunning());
                 }
                 finally
                 {
+                    runspace.OnWaitingForPulsePipeline = null;
                     releasePulseNested.Set();
                     runspace.Events.UnsubscribeEvent(subscriber);
                     runspace.Close();
