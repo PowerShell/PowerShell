@@ -1,0 +1,95 @@
+# Copyright (c) Microsoft Corporation.
+# Licensed under the MIT License.
+
+# Queue manually after creating an ARM workload-identity service connection.
+# Grant its identity Cognitive Services OpenAI User on the target AI resource,
+# then authorize only this pipeline to use the connection.
+# This tests sample rewrites only; it does not publish to the Store.
+trigger: none
+pr: none
+
+name: ai-smoke-test-$(Build.BuildId)
+
+parameters:
+  - name: AzureServiceConnection
+    displayName: ARM workload-identity service connection (required)
+    type: string
+    default: ' '
+  - name: Endpoint
+    displayName: Azure OpenAI v1 base URL
+    type: string
+    default: https://powershell-release-ai.openai.azure.com/openai/v1
+  - name: DeploymentName
+    displayName: Model deployment name
+    type: string
+    default: gpt-5.4-mini
+  - name: AgentPool
+    displayName: Existing agent pool (network access must be configured separately)
+    type: string
+    default: PowerShell1ES
+  - name: AgentImage
+    displayName: Windows image alias
+    type: string
+    default: MMS2022
+
+resources:
+  repositories:
+    - repository: 1ESPipelineTemplates
+      type: git
+      name: 1ESPipelineTemplates/1ESPipelineTemplates
+      ref: refs/tags/release
+
+extends:
+  template: v1/1ES.Unofficial.PipelineTemplate.yml@1ESPipelineTemplates
+  parameters:
+    pool:
+      name: ${{ parameters.AgentPool }}
+      image: ${{ parameters.AgentImage }}
+      os: windows
+    stages:
+      - stage: TestAI
+        displayName: Test Azure OpenAI sample rewrites
+        jobs:
+          - job: RewriteSample
+            timeoutInMinutes: 15
+            templateContext:
+              outputs:
+                - output: pipelineArtifact
+                  targetPath: $(Build.ArtifactStagingDirectory)\ai-smoke-test
+                  artifactName: ai-smoke-test
+            steps:
+              - checkout: self
+                clean: true
+                persistCredentials: false
+                fetchDepth: 1
+              - task: AzureCLI@2
+                displayName: Authenticate and validate sample rewrites
+                inputs:
+                  azureSubscription: ${{ parameters.AzureServiceConnection }}
+                  scriptType: pscore
+                  scriptLocation: inlineScript
+                  visibleAzLogin: false
+                  inlineScript: |
+                    $ErrorActionPreference = 'Stop'
+                    . '$(Build.SourcesDirectory)\tools\buildCommon\startNativeExecution.ps1'
+                    $accessToken = Start-NativeExecution {
+                        az account get-access-token --resource https://cognitiveservices.azure.com/ --query accessToken --output tsv
+                    }
+                    if ([string]::IsNullOrWhiteSpace($accessToken)) {
+                        throw 'Azure CLI did not return a Cognitive Services access token.'
+                    }
+                    Write-Host "##vso[task.setsecret]$accessToken"
+                    $secureToken = ConvertTo-SecureString -String $accessToken -AsPlainText -Force
+                    Remove-Variable accessToken
+                    try {
+                        & '$(Build.SourcesDirectory)\.pipelines\store\Test-StoreReleaseNotesAI.ps1' `
+                            -Endpoint $env:AI_ENDPOINT `
+                            -DeploymentName $env:AI_DEPLOYMENT `
+                            -AccessToken $secureToken `
+                            -OutputDirectory '$(Build.ArtifactStagingDirectory)\ai-smoke-test'
+                    } finally {
+                        $secureToken.Dispose()
+                    }
+                env:
+                  AI_ENDPOINT: ${{ parameters.Endpoint }}
+                  AI_DEPLOYMENT: ${{ parameters.DeploymentName }}
