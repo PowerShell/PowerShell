@@ -170,3 +170,224 @@ public class TestClassCstorWithOptional
         $actual | Should -Be $expected
     }
 }
+
+Describe ".NET Interface Property Binding Tests" -tags CI {
+    BeforeAll {
+        Add-Type -TypeDefinition @'
+using System.Collections;
+
+namespace CLRBindingTests;
+
+public interface IPropBase
+{
+    int BaseOnly { get; }
+    int Shadowed { get; }
+    int ReadOnlyProp { get; }
+}
+
+public interface IPropMid : IPropBase
+{
+    new int Shadowed { get; }
+}
+
+public interface IPropLeaf : IPropMid
+{
+    int ReadWriteProp { get; set; }
+}
+
+public interface IPropOther
+{
+    int Shared { get; }
+}
+
+public interface IPropGeneric<T>
+{
+    T Value { get; set; }
+}
+
+public class PropImpl : IPropLeaf, IPropOther, IPropGeneric<string>
+{
+    private int _readWrite = 20;
+    private string _genericValue = "interface";
+
+    public int BaseOnly => 1;
+    public int Shadowed => 1;
+    public int ReadOnlyProp { get; set; } = 1;
+    public int ReadWriteProp { get; set; } = 10;
+    public int Shared => 1;
+    public int OnlyOnClass => 99;
+    public string Value { get; set; } = "class";
+
+    int IPropBase.BaseOnly => 2;
+    int IPropBase.Shadowed => 2;
+    int IPropBase.ReadOnlyProp => 2;
+    int IPropMid.Shadowed => 3;
+    int IPropLeaf.ReadWriteProp
+    {
+        get => _readWrite;
+        set => _readWrite = value;
+    }
+    int IPropOther.Shared => 4;
+    string IPropGeneric<string>.Value
+    {
+        get => _genericValue;
+        set => _genericValue = value;
+    }
+}
+
+public struct StructPropImpl : IPropBase
+{
+    public int BaseOnly => 1;
+    public int Shadowed => 1;
+    public int ReadOnlyProp => 1;
+
+    int IPropBase.BaseOnly => 2;
+    int IPropBase.Shadowed => 3;
+    int IPropBase.ReadOnlyProp => 4;
+}
+
+public class DictPropImpl : Hashtable, IPropLeaf
+{
+    private int _readWrite = 50;
+
+    int IPropBase.BaseOnly => 2;
+    int IPropBase.Shadowed => 3;
+    int IPropBase.ReadOnlyProp => 4;
+    int IPropMid.Shadowed => 5;
+    int IPropLeaf.ReadWriteProp
+    {
+        get => _readWrite;
+        set => _readWrite = value;
+    }
+}
+'@
+    }
+
+    It "Binds explicit interface property getter when cast to interface" {
+        $obj = [CLRBindingTests.PropImpl]::new()
+        $propName = 'BaseOnly'
+
+        $obj.BaseOnly | Should -Be 1
+        ([CLRBindingTests.IPropBase]$obj).BaseOnly | Should -Be 2
+        ([CLRBindingTests.IPropBase]$obj).baseonly | Should -Be 2
+        ([CLRBindingTests.IPropBase]$obj)?.BaseOnly | Should -Be 2
+        ([CLRBindingTests.IPropBase]$obj).$propName | Should -Be 2
+        ([CLRBindingTests.IPropOther]$obj).Shared | Should -Be 4
+        ([CLRBindingTests.IPropBase]$obj).OnlyOnClass | Should -Be 99
+    }
+
+    It "Resolves inherited and shadowed interface properties" {
+        $obj = [CLRBindingTests.PropImpl]::new()
+
+        $obj.Shadowed | Should -Be 1
+        ([CLRBindingTests.IPropBase]$obj).Shadowed | Should -Be 2
+        ([CLRBindingTests.IPropMid]$obj).Shadowed | Should -Be 3
+        ([CLRBindingTests.IPropLeaf]$obj).Shadowed | Should -Be 3
+        ([CLRBindingTests.IPropLeaf]$obj).BaseOnly | Should -Be 2
+    }
+
+    It "Binds explicit interface property setter and compound assignment" {
+        $obj = [CLRBindingTests.PropImpl]::new()
+        $propName = 'ReadWriteProp'
+
+        ([CLRBindingTests.IPropLeaf]$obj).ReadWriteProp | Should -Be 20
+        ([CLRBindingTests.IPropLeaf]$obj).ReadWriteProp = 42
+        ([CLRBindingTests.IPropLeaf]$obj).ReadWriteProp | Should -Be 42
+        $obj.ReadWriteProp | Should -Be 10
+
+        ([CLRBindingTests.IPropLeaf]$obj).ReadWriteProp += 8
+        ([CLRBindingTests.IPropLeaf]$obj).ReadWriteProp | Should -Be 50
+        $obj.ReadWriteProp | Should -Be 10
+
+        ([CLRBindingTests.IPropLeaf]$obj).$propName = 77
+        ([CLRBindingTests.IPropLeaf]$obj).$propName | Should -Be 77
+        $obj.ReadWriteProp | Should -Be 10
+    }
+
+    It "Enforces read-only interface property even when class property is settable" {
+        $obj = [CLRBindingTests.PropImpl]::new()
+
+        $obj.ReadOnlyProp = 5
+        $obj.ReadOnlyProp | Should -Be 5
+        ([CLRBindingTests.IPropBase]$obj).ReadOnlyProp | Should -Be 2
+        { ([CLRBindingTests.IPropBase]$obj).ReadOnlyProp = 6 } | Should -Throw -ErrorId 'PropertyAssignmentException'
+    }
+
+    It "Binds explicit interface properties on structs, generic interfaces, and dictionaries" {
+        $s = [CLRBindingTests.StructPropImpl]::new()
+        $s.BaseOnly | Should -Be 1
+        ([CLRBindingTests.IPropBase]$s).BaseOnly | Should -Be 2
+
+        $obj = [CLRBindingTests.PropImpl]::new()
+        $obj.Value | Should -Be 'class'
+        ([CLRBindingTests.IPropGeneric[string]]$obj).Value | Should -Be 'interface'
+        ([CLRBindingTests.IPropGeneric[string]]$obj).Value = 'updated'
+        ([CLRBindingTests.IPropGeneric[string]]$obj).Value | Should -Be 'updated'
+        $obj.Value | Should -Be 'class'
+
+        $dict = [CLRBindingTests.DictPropImpl]::new()
+        $dict['ReadWriteProp'] = 999
+        $dict.ReadWriteProp | Should -Be 999
+        ([CLRBindingTests.IPropLeaf]$dict).ReadWriteProp | Should -Be 50
+        ([CLRBindingTests.IPropLeaf]$dict).ReadWriteProp = 60
+        ([CLRBindingTests.IPropLeaf]$dict).ReadWriteProp | Should -Be 60
+        $dict['ReadWriteProp'] | Should -Be 999
+    }
+
+    It "Binds an explicit interface property when Add-Type and the cast are in the same script" {
+        $result = Invoke-Expression @'
+Add-Type -TypeDefinition @"
+public interface ISameBatchProp28617 {
+    int Prop { get; set; }
+}
+public class SameBatchProp28617 : ISameBatchProp28617 {
+    private int _prop = 2;
+    public int Prop { get; set; } = 1;
+    int ISameBatchProp28617.Prop { get => _prop; set => _prop = value; }
+}
+"@
+$obj = [SameBatchProp28617]::new()
+$before = @($obj.Prop, ([ISameBatchProp28617]$obj).Prop)
+([ISameBatchProp28617]$obj).Prop = 7
+$after = @($obj.Prop, ([ISameBatchProp28617]$obj).Prop)
+@($before, $after)
+'@
+        $result[0][0] | Should -Be 1
+        $result[0][1] | Should -Be 2
+        $result[1][0] | Should -Be 1
+        $result[1][1] | Should -Be 7
+    }
+
+    It "Binds the same short interface name under different namespaces to each interface property" {
+        $firstPath = Join-Path $TestDrive 'ns-a-prop-28617.ps1'
+        $secondPath = Join-Path $TestDrive 'ns-b-prop-28617.ps1'
+        Set-Content -LiteralPath $firstPath -Value @'
+using namespace NsAProp28617
+Add-Type -TypeDefinition @"
+namespace NsAProp28617 {
+    public interface IFaceProp28617 { int Prop { get; } }
+    public class ImplA28617 : IFaceProp28617 {
+        public int Prop => 1;
+        int IFaceProp28617.Prop => 2;
+    }
+}
+"@
+([IFaceProp28617][ImplA28617]::new()).Prop
+'@
+        Set-Content -LiteralPath $secondPath -Value @'
+using namespace NsBProp28617
+Add-Type -TypeDefinition @"
+namespace NsBProp28617 {
+    public interface IFaceProp28617 { int Prop { get; } }
+    public class ImplB28617 : IFaceProp28617 {
+        public int Prop => 3;
+        int IFaceProp28617.Prop => 4;
+    }
+}
+"@
+([IFaceProp28617][ImplB28617]::new()).Prop
+'@
+        & $firstPath | Should -Be 2
+        & $secondPath | Should -Be 4
+    }
+}
