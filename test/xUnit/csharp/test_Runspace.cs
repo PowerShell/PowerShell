@@ -376,21 +376,40 @@ namespace PSTests.Sequential
                 bool pulseNestedObserved = false;
                 bool topLevelCompletedAfterPulse = false;
 
-                // First verify a foreground pipeline + nested pipeline is not classified as a pulse pipeline.
+                // First verify a foreground pipeline + nested pipeline is not classified as a pulse pipeline
+                // and rejects concurrent top-level invocations.
                 bool foregroundNestedObserved = true;
+                PSInvalidOperationException concurrentInvokeEx = null;
                 using (var foreground = runspace.CreatePipeline())
                 {
+                    Action checkInsideNested = () =>
+                    {
+                        foregroundNestedObserved = runspace.IsPulsePipelineRunning();
+                        Task concurrentTask = Task.Run(() =>
+                        {
+                            using var concurrent = runspace.CreatePipeline("1");
+                            concurrent.Invoke();
+                        });
+                        Assert.True(
+                            SpinWait.SpinUntil(() => concurrentTask.IsCompleted, waitTimeout),
+                            "Timed out waiting for concurrent invocation to fail.");
+                        var aggEx = Assert.Throws<AggregateException>(() => concurrentTask.Wait());
+                        concurrentInvokeEx = Assert.IsType<PSInvalidOperationException>(aggEx.InnerException);
+                    };
                     Action checkForegroundNested = () =>
                     {
-                        using var nested = runspace.CreateNestedPipeline("1", addToHistory: false);
+                        using var nested = runspace.CreateNestedPipeline();
+                        var nestedCmd = new Command("param($fn) $fn.Invoke()", isScript: true);
+                        nestedCmd.Parameters.Add(null, checkInsideNested);
+                        nested.Commands.Add(nestedCmd);
                         nested.Invoke();
-                        foregroundNestedObserved = runspace.IsPulsePipelineRunning();
                     };
                     var cmd = new Command("param($fn) $fn.Invoke()", isScript: true);
                     cmd.Parameters.Add(null, checkForegroundNested);
                     foreground.Commands.Add(cmd);
                     foreground.Invoke();
                     Assert.False(foregroundNestedObserved);
+                    Assert.NotNull(concurrentInvokeEx);
                 }
 
                 // Now verify a nested pipeline inside a pulse IS classified as pulse-owned.
@@ -432,15 +451,27 @@ namespace PSTests.Sequential
 
                     Assert.True(pulseNestedEntered.Wait(waitTimeout), "Timed out waiting for pulse nested pipeline.");
 
-                    Task foregroundTask = Task.Run(() =>
+                    using var topLevelInvoking = new ManualResetEventSlim(false);
+                    Thread foregroundThread = null;
+                    Task foregroundTask = Task.Factory.StartNew(() =>
                     {
+                        foregroundThread = Thread.CurrentThread;
                         using var topLevel = runspace.CreatePipeline("1");
+                        topLevelInvoking.Set();
                         topLevel.Invoke();
                         topLevelCompletedAfterPulse = true;
-                    });
+                    }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
 
-                    // Top-level Invoke must wait on the pulse-owned nested pipeline rather than throwing ConcurrentInvokeNotAllowed.
-                    Assert.False(foregroundTask.Wait(TimeSpan.FromMilliseconds(150)));
+                    // Wait deterministically until foregroundThread reaches topLevel.Invoke() and enters
+                    // WaitForFinishofPipelines() (WaitSleepJoin) rather than failing with ConcurrentInvokeNotAllowed.
+                    Assert.True(topLevelInvoking.Wait(waitTimeout), "Timed out waiting for top-level thread to start.");
+                    Assert.True(
+                        SpinWait.SpinUntil(
+                            () => (foregroundThread.ThreadState & ThreadState.WaitSleepJoin) != 0 || foregroundTask.IsCompleted,
+                            waitTimeout),
+                        "Timed out waiting for top-level pipeline to block on pulse pipeline.");
+                    Assert.False(foregroundTask.IsCompleted);
+
                     releasePulseNested.Set();
                     Assert.True(foregroundTask.Wait(waitTimeout), "Timed out waiting for top-level pipeline after pulse release.");
                     Assert.True(topLevelCompletedAfterPulse);
