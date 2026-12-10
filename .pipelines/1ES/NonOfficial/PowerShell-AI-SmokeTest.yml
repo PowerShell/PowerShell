@@ -12,9 +12,9 @@ name: ai-smoke-test-$(Build.BuildId)
 
 parameters:
   - name: AzureServiceConnection
-    displayName: ARM workload-identity service connection (required)
+    displayName: ARM workload-identity service connection
     type: string
-    default: ' '
+    default: powershell-release-ai
   - name: Endpoint
     displayName: Azure OpenAI v1 base URL
     type: string
