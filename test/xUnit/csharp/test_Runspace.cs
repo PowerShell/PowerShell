@@ -149,21 +149,25 @@ namespace PSTests.Sequential
                 var tasks = new Task[threadCount];
                 for (int i = 0; i < threadCount; i++)
                 {
-                    tasks[i] = Task.Factory.StartNew(() =>
-                    {
-                        for (int iteration = 0; iteration < iterations; iteration++)
+                    tasks[i] = Task.Factory.StartNew(
+                        () =>
                         {
-                            Assert.True(barrier.SignalAndWait(waitTimeout), "Timed out waiting at pulse barrier.");
-                            try
+                            for (int iteration = 0; iteration < iterations; iteration++)
                             {
-                                runspace.Pulse();
+                                Assert.True(barrier.SignalAndWait(waitTimeout), "Timed out waiting at pulse barrier.");
+                                try
+                                {
+                                    runspace.Pulse();
+                                }
+                                catch (Exception ex)
+                                {
+                                    exceptions.Enqueue(ex);
+                                }
                             }
-                            catch (Exception ex)
-                            {
-                                exceptions.Enqueue(ex);
-                            }
-                        }
-                    }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+                        },
+                        CancellationToken.None,
+                        TaskCreationOptions.LongRunning,
+                        TaskScheduler.Default);
                 }
 
                 Assert.True(Task.WaitAll(tasks, waitTimeout), $"Timed out waiting for pulse tasks; exceptions: {exceptions.Count}");
@@ -203,20 +207,24 @@ namespace PSTests.Sequential
                     var tasks = new Task[threadCount];
                     for (int i = 0; i < threadCount; i++)
                     {
-                        tasks[i] = Task.Factory.StartNew(() =>
-                        {
-                            Assert.True(barrier.SignalAndWait(waitTimeout), "Timed out waiting at event-generation barrier.");
-                            for (int j = 0; j < eventsPerThread; j++)
+                        tasks[i] = Task.Factory.StartNew(
+                            () =>
                             {
-                                runspace.Events.GenerateEvent(
-                                    "ConcurrentPulseTest",
-                                    sender: null,
-                                    args: Array.Empty<object>(),
-                                    extraData: null,
-                                    processInCurrentThread: false,
-                                    waitForCompletionInCurrentThread: false);
-                            }
-                        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+                                Assert.True(barrier.SignalAndWait(waitTimeout), "Timed out waiting at event-generation barrier.");
+                                for (int j = 0; j < eventsPerThread; j++)
+                                {
+                                    runspace.Events.GenerateEvent(
+                                        "ConcurrentPulseTest",
+                                        sender: null,
+                                        args: Array.Empty<object>(),
+                                        extraData: null,
+                                        processInCurrentThread: false,
+                                        waitForCompletionInCurrentThread: false);
+                                }
+                            },
+                            CancellationToken.None,
+                            TaskCreationOptions.LongRunning,
+                            TaskScheduler.Default);
                     }
 
                     Assert.True(Task.WaitAll(tasks, waitTimeout), "Timed out waiting for event-generation tasks.");
@@ -249,20 +257,24 @@ namespace PSTests.Sequential
                 var pulseTasks = new Task[pulseThreads];
                 for (int i = 0; i < pulseThreads; i++)
                 {
-                    pulseTasks[i] = Task.Factory.StartNew(() =>
-                    {
-                        while (!stopSignal.IsSet)
+                    pulseTasks[i] = Task.Factory.StartNew(
+                        () =>
                         {
-                            try
+                            while (!stopSignal.IsSet)
                             {
-                                runspace.Pulse();
+                                try
+                                {
+                                    runspace.Pulse();
+                                }
+                                catch (Exception ex)
+                                {
+                                    exceptions.Enqueue(ex);
+                                }
                             }
-                            catch (Exception ex)
-                            {
-                                exceptions.Enqueue(ex);
-                            }
-                        }
-                    }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+                        },
+                        CancellationToken.None,
+                        TaskCreationOptions.LongRunning,
+                        TaskScheduler.Default);
                 }
 
                 try
@@ -454,12 +466,16 @@ namespace PSTests.Sequential
 
                     Assert.True(pulseNestedEntered.Wait(waitTimeout), "Timed out waiting for pulse nested pipeline.");
 
-                    Task foregroundTask = Task.Factory.StartNew(() =>
-                    {
-                        using var topLevel = runspace.CreatePipeline("1");
-                        topLevel.Invoke();
-                        topLevelCompletedAfterPulse = true;
-                    }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+                    Task foregroundTask = Task.Factory.StartNew(
+                        () =>
+                        {
+                            using var topLevel = runspace.CreatePipeline("1");
+                            topLevel.Invoke();
+                            topLevelCompletedAfterPulse = true;
+                        },
+                        CancellationToken.None,
+                        TaskCreationOptions.LongRunning,
+                        TaskScheduler.Default);
 
                     // Wait deterministically until topLevel.Invoke() classifies the nested pipeline
                     // as pulse-owned and reaches WaitForFinishofPipelines().
