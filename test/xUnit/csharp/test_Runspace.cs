@@ -2,9 +2,12 @@
 // Licensed under the MIT License.
 
 using System;
+using System.Collections.Concurrent;
 using System.Management.Automation;
 using System.Management.Automation.Runspaces;
 using System.Reflection;
+using System.Threading;
+using System.Threading.Tasks;
 using Xunit;
 
 namespace PSTests.Sequential
@@ -127,6 +130,150 @@ namespace PSTests.Sequential
             eventHandler = (EventHandler)field.GetValue(null);
             delegates = eventHandler.GetInvocationList();
             Assert.DoesNotContain(delegates, d => d.Method.Name == "CurrentDomain_ProcessExit");
+        }
+
+        [Fact]
+        public void TestConcurrentPulseDoesNotThrow()
+        {
+            const int threadCount = 8;
+            const int iterations = 50;
+
+            using (var runspace = (RunspaceBase)RunspaceFactory.CreateRunspace())
+            {
+                runspace.Open();
+
+                var exceptions = new ConcurrentQueue<Exception>();
+                using var barrier = new Barrier(threadCount);
+
+                var tasks = new Task[threadCount];
+                for (int i = 0; i < threadCount; i++)
+                {
+                    tasks[i] = Task.Run(() =>
+                    {
+                        for (int iteration = 0; iteration < iterations; iteration++)
+                        {
+                            barrier.SignalAndWait();
+                            try
+                            {
+                                runspace.Pulse();
+                            }
+                            catch (Exception ex)
+                            {
+                                exceptions.Enqueue(ex);
+                            }
+                        }
+                    });
+                }
+
+                Task.WaitAll(tasks);
+
+                Assert.Empty(exceptions);
+                Assert.Null(runspace.PulsePipeline);
+
+                runspace.Close();
+            }
+        }
+
+        [Fact]
+        public void TestConcurrentAsyncEventsProcessedWithoutCrash()
+        {
+            const int threadCount = 8;
+            const int eventsPerThread = 2;
+            const int totalEvents = threadCount * eventsPerThread;
+
+            using (var runspace = (RunspaceBase)RunspaceFactory.CreateRunspace())
+            {
+                runspace.Open();
+
+                using var processed = new CountdownEvent(totalEvents);
+                PSEventSubscriber subscriber = runspace.Events.SubscribeEvent(
+                    source: null,
+                    eventName: null,
+                    sourceIdentifier: "ConcurrentPulseTest",
+                    data: null,
+                    handlerDelegate: (_, _) => processed.Signal(),
+                    supportEvent: false,
+                    forwardEvent: false,
+                    shouldQueueAndProcessInExecutionThread: true);
+
+                try
+                {
+                    using var barrier = new Barrier(threadCount);
+                    var tasks = new Task[threadCount];
+                    for (int i = 0; i < threadCount; i++)
+                    {
+                        tasks[i] = Task.Run(() =>
+                        {
+                            barrier.SignalAndWait();
+                            for (int j = 0; j < eventsPerThread; j++)
+                            {
+                                runspace.Events.GenerateEvent(
+                                    "ConcurrentPulseTest",
+                                    sender: null,
+                                    args: Array.Empty<object>(),
+                                    extraData: null,
+                                    processInCurrentThread: false,
+                                    waitForCompletionInCurrentThread: false);
+                            }
+                        });
+                    }
+
+                    Task.WaitAll(tasks);
+                    Assert.True(processed.Wait(TimeSpan.FromSeconds(15)), $"Timed out waiting for events; remaining: {processed.CurrentCount}");
+                }
+                finally
+                {
+                    runspace.Events.UnsubscribeEvent(subscriber);
+                    runspace.Close();
+                }
+            }
+        }
+
+        [Fact]
+        public void TestConcurrentPulseWithForegroundPipelineAndClose()
+        {
+            const int pulseThreads = 4;
+            const int iterations = 25;
+
+            using (var runspace = (RunspaceBase)RunspaceFactory.CreateRunspace())
+            {
+                runspace.Open();
+
+                var exceptions = new ConcurrentQueue<Exception>();
+                using var stopSignal = new ManualResetEventSlim(false);
+
+                var pulseTasks = new Task[pulseThreads];
+                for (int i = 0; i < pulseThreads; i++)
+                {
+                    pulseTasks[i] = Task.Run(() =>
+                    {
+                        while (!stopSignal.IsSet)
+                        {
+                            try
+                            {
+                                runspace.Pulse();
+                            }
+                            catch (Exception ex)
+                            {
+                                exceptions.Enqueue(ex);
+                            }
+                        }
+                    });
+                }
+
+                for (int i = 0; i < iterations; i++)
+                {
+                    using var pipeline = runspace.CreatePipeline("1");
+                    pipeline.Invoke();
+                }
+
+                runspace.Close();
+                stopSignal.Set();
+                Task.WaitAll(pulseTasks);
+
+                Assert.Empty(exceptions);
+                Assert.Null(runspace.PulsePipeline);
+            }
         }
     }
 }
