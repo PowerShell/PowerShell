@@ -170,13 +170,13 @@ namespace System.Management.Automation
     #endregion Flow Control Exceptions
 
     /// <summary>
-    /// A enum corresponding to the options on the -split operator.
+    /// A enum corresponding to the options on the -split and -replace operators.
     /// </summary>
     [Flags]
     public enum SplitOptions
     {
         /// <summary>
-        /// Use simple string comparison when evaluating the delimiter.
+        /// Use simple string comparison when evaluating the delimiter or pattern.
         /// Cannot be used with RegexMatch.
         /// </summary>
         SimpleMatch = 0x01,
@@ -892,14 +892,15 @@ namespace System.Management.Automation
         {
             object pattern = string.Empty;
             object substitute = string.Empty;
+            SplitOptions options = 0;
 
             rval = PSObject.Base(rval);
             IList rList = rval as IList;
             if (rList != null)
             {
-                if (rList.Count > 2)
+                if (rList.Count > 3)
                 {
-                    // only allow 1 or 2 arguments to -replace
+                    // only allow 1, 2, or 3 arguments to -replace
                     throw InterpreterError.NewInterpreterException(rval, typeof(RuntimeException), errorPosition,
                         "BadReplaceArgument", ParserStrings.BadReplaceArgument, errorPosition.Text, rList.Count);
                 }
@@ -911,6 +912,21 @@ namespace System.Management.Automation
                     {
                         substitute = PSObject.Base(rList[1]);
                     }
+
+                    if (rList.Count > 2 && rList[2] != null)
+                    {
+                        string optionsAsString = rList[2] as string;
+                        if (optionsAsString == null || !string.IsNullOrEmpty(optionsAsString))
+                        {
+                            options = ConvertTo<SplitOptions>(rList[2], errorPosition);
+                            if ((options & SplitOptions.SimpleMatch) != 0 &&
+                                (options & ~(SplitOptions.SimpleMatch | SplitOptions.IgnoreCase)) != 0)
+                            {
+                                throw InterpreterError.NewInterpreterException(null, typeof(ParseException),
+                                    errorPosition, "InvalidReplaceOption", ParserStrings.InvalidReplaceOption);
+                            }
+                        }
+                    }
                 }
             }
             else
@@ -918,19 +934,32 @@ namespace System.Management.Automation
                 pattern = rval;
             }
 
-            RegexOptions rreOptions = RegexOptions.None;
+            // Default to Regex matching if no match specified.
+            if ((options & SplitOptions.SimpleMatch) == 0 &&
+                (options & SplitOptions.RegexMatch) == 0)
+            {
+                options |= SplitOptions.RegexMatch;
+            }
+
+            RegexOptions rreOptions = parseRegexOptions(options);
 
             if (ignoreCase)
             {
-                rreOptions = RegexOptions.IgnoreCase;
+                rreOptions |= RegexOptions.IgnoreCase;
             }
 
             Regex rr = pattern as Regex;
             if (rr == null)
             {
+                string patternString = PSObject.ToStringParser(context, pattern);
+                if ((options & SplitOptions.SimpleMatch) != 0)
+                {
+                    patternString = Regex.Escape(patternString);
+                }
+
                 try
                 {
-                    rr = NewRegex((string)PSObject.ToStringParser(context, pattern), rreOptions);
+                    rr = NewRegex(patternString, rreOptions);
                 }
                 catch (ArgumentException ae)
                 {
