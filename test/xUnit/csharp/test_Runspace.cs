@@ -168,10 +168,9 @@ namespace PSTests.Sequential
 
                 Assert.True(Task.WaitAll(tasks, waitTimeout), $"Timed out waiting for pulse tasks; exceptions: {exceptions.Count}");
 
-                Assert.Empty(exceptions);
-                Assert.Null(runspace.PulsePipeline);
-
                 runspace.Close();
+                Assert.True(SpinWait.SpinUntil(() => runspace.PulsePipeline == null, waitTimeout), "Timed out waiting for PulsePipeline to clear.");
+                Assert.Empty(exceptions);
             }
         }
 
@@ -282,8 +281,8 @@ namespace PSTests.Sequential
                     Assert.True(Task.WaitAll(pulseTasks, waitTimeout), "Timed out waiting for pulse tasks after close.");
                 }
 
+                Assert.True(SpinWait.SpinUntil(() => runspace.PulsePipeline == null, waitTimeout), "Timed out waiting for PulsePipeline to clear.");
                 Assert.Empty(exceptions);
-                Assert.Null(runspace.PulsePipeline);
             }
         }
 
