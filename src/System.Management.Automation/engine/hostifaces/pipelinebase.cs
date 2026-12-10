@@ -629,7 +629,7 @@ namespace System.Management.Automation.Runspaces
                     // Detect if we're running a pulse pipeline, or we're running a nested pipeline
                     // in a pulse pipeline
                     if (currentPipeline == RunspaceBase.PulsePipeline ||
-                        (currentPipeline.IsNested && RunspaceBase.PulsePipeline != null))
+                        (currentPipeline.IsNested && RunspaceBase.IsPulsePipelineRunning()))
                     {
                         // If so, wait and try again
                         if (isInLock)

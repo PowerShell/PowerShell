@@ -137,6 +137,7 @@ namespace PSTests.Sequential
         {
             const int threadCount = 8;
             const int iterations = 50;
+            TimeSpan waitTimeout = TimeSpan.FromSeconds(30);
 
             using (var runspace = (RunspaceBase)RunspaceFactory.CreateRunspace())
             {
@@ -148,11 +149,11 @@ namespace PSTests.Sequential
                 var tasks = new Task[threadCount];
                 for (int i = 0; i < threadCount; i++)
                 {
-                    tasks[i] = Task.Run(() =>
+                    tasks[i] = Task.Factory.StartNew(() =>
                     {
                         for (int iteration = 0; iteration < iterations; iteration++)
                         {
-                            barrier.SignalAndWait();
+                            Assert.True(barrier.SignalAndWait(waitTimeout), "Timed out waiting at pulse barrier.");
                             try
                             {
                                 runspace.Pulse();
@@ -162,10 +163,10 @@ namespace PSTests.Sequential
                                 exceptions.Enqueue(ex);
                             }
                         }
-                    });
+                    }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
                 }
 
-                Task.WaitAll(tasks);
+                Assert.True(Task.WaitAll(tasks, waitTimeout), $"Timed out waiting for pulse tasks; exceptions: {exceptions.Count}");
 
                 Assert.Empty(exceptions);
                 Assert.Null(runspace.PulsePipeline);
@@ -180,6 +181,7 @@ namespace PSTests.Sequential
             const int threadCount = 8;
             const int eventsPerThread = 2;
             const int totalEvents = threadCount * eventsPerThread;
+            TimeSpan waitTimeout = TimeSpan.FromSeconds(30);
 
             using (var runspace = (RunspaceBase)RunspaceFactory.CreateRunspace())
             {
@@ -202,9 +204,9 @@ namespace PSTests.Sequential
                     var tasks = new Task[threadCount];
                     for (int i = 0; i < threadCount; i++)
                     {
-                        tasks[i] = Task.Run(() =>
+                        tasks[i] = Task.Factory.StartNew(() =>
                         {
-                            barrier.SignalAndWait();
+                            Assert.True(barrier.SignalAndWait(waitTimeout), "Timed out waiting at event-generation barrier.");
                             for (int j = 0; j < eventsPerThread; j++)
                             {
                                 runspace.Events.GenerateEvent(
@@ -215,11 +217,13 @@ namespace PSTests.Sequential
                                     processInCurrentThread: false,
                                     waitForCompletionInCurrentThread: false);
                             }
-                        });
+                        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
                     }
 
-                    Task.WaitAll(tasks);
-                    Assert.True(processed.Wait(TimeSpan.FromSeconds(15)), $"Timed out waiting for events; remaining: {processed.CurrentCount}");
+                    Assert.True(Task.WaitAll(tasks, waitTimeout), "Timed out waiting for event-generation tasks.");
+                    Assert.True(
+                        processed.Wait(waitTimeout),
+                        $"Timed out waiting for events; remaining: {processed.CurrentCount}, runspaceState: {runspace.RunspaceStateInfo.State}");
                 }
                 finally
                 {
@@ -234,6 +238,7 @@ namespace PSTests.Sequential
         {
             const int pulseThreads = 4;
             const int iterations = 25;
+            TimeSpan waitTimeout = TimeSpan.FromSeconds(30);
 
             using (var runspace = (RunspaceBase)RunspaceFactory.CreateRunspace())
             {
@@ -245,7 +250,7 @@ namespace PSTests.Sequential
                 var pulseTasks = new Task[pulseThreads];
                 for (int i = 0; i < pulseThreads; i++)
                 {
-                    pulseTasks[i] = Task.Run(() =>
+                    pulseTasks[i] = Task.Factory.StartNew(() =>
                     {
                         while (!stopSignal.IsSet)
                         {
@@ -258,21 +263,196 @@ namespace PSTests.Sequential
                                 exceptions.Enqueue(ex);
                             }
                         }
-                    });
+                    }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
                 }
 
-                for (int i = 0; i < iterations; i++)
+                try
                 {
-                    using var pipeline = runspace.CreatePipeline("1");
-                    pipeline.Invoke();
-                }
+                    for (int i = 0; i < iterations; i++)
+                    {
+                        using var pipeline = runspace.CreatePipeline("1");
+                        pipeline.Invoke();
+                    }
 
-                runspace.Close();
-                stopSignal.Set();
-                Task.WaitAll(pulseTasks);
+                    runspace.Close();
+                }
+                finally
+                {
+                    stopSignal.Set();
+                    Assert.True(Task.WaitAll(pulseTasks, waitTimeout), "Timed out waiting for pulse tasks after close.");
+                }
 
                 Assert.Empty(exceptions);
                 Assert.Null(runspace.PulsePipeline);
+            }
+        }
+
+        [Fact]
+        public void TestPulseDuringActivePulseTriggersFollowUpPulseWithoutBlockingCaller()
+        {
+            TimeSpan waitTimeout = TimeSpan.FromSeconds(15);
+
+            using (var runspace = (RunspaceBase)RunspaceFactory.CreateRunspace())
+            {
+                runspace.Open();
+
+                using var firstHandlerEntered = new ManualResetEventSlim(false);
+                using var releaseFirstHandler = new ManualResetEventSlim(false);
+                using var secondEventProcessed = new ManualResetEventSlim(false);
+                int callCount = 0;
+
+                PSEventSubscriber subscriber = runspace.Events.SubscribeEvent(
+                    source: null,
+                    eventName: null,
+                    sourceIdentifier: "ActivePulseRePulseTest",
+                    data: null,
+                    handlerDelegate: (_, _) =>
+                    {
+                        int count = Interlocked.Increment(ref callCount);
+                        if (count == 1)
+                        {
+                            firstHandlerEntered.Set();
+                            releaseFirstHandler.Wait(waitTimeout);
+                        }
+                        else if (count == 2)
+                        {
+                            secondEventProcessed.Set();
+                        }
+                    },
+                    supportEvent: false,
+                    forwardEvent: false,
+                    shouldQueueAndProcessInExecutionThread: true);
+
+                try
+                {
+                    runspace.Events.GenerateEvent(
+                        "ActivePulseRePulseTest",
+                        sender: null,
+                        args: Array.Empty<object>(),
+                        extraData: null,
+                        processInCurrentThread: false,
+                        waitForCompletionInCurrentThread: false);
+
+                    Assert.True(firstHandlerEntered.Wait(waitTimeout), "Timed out waiting for first pulse event handler.");
+
+                    // Enqueue a second event and also call Pulse() directly while PulsePipeline is active.
+                    // Both must return promptly (setting _rePulseRequested) without blocking or throwing.
+                    runspace.Events.GenerateEvent(
+                        "ActivePulseRePulseTest",
+                        sender: null,
+                        args: Array.Empty<object>(),
+                        extraData: null,
+                        processInCurrentThread: false,
+                        waitForCompletionInCurrentThread: false);
+
+                    Task concurrentPulse = Task.Run(() => runspace.Pulse());
+                    Assert.True(concurrentPulse.Wait(waitTimeout), "Concurrent Pulse() blocked while PulsePipeline was active.");
+
+                    releaseFirstHandler.Set();
+
+                    Assert.True(secondEventProcessed.Wait(waitTimeout), "Timed out waiting for second event after active-pulse re-pulse.");
+                    Assert.True(SpinWait.SpinUntil(() => runspace.PulsePipeline == null, waitTimeout), "Timed out waiting for PulsePipeline to clear.");
+                }
+                finally
+                {
+                    releaseFirstHandler.Set();
+                    runspace.Events.UnsubscribeEvent(subscriber);
+                    runspace.Close();
+                }
+            }
+        }
+
+        [Fact]
+        public void TestPulseAndForegroundNestedPipelineClassification()
+        {
+            TimeSpan waitTimeout = TimeSpan.FromSeconds(15);
+
+            using (var runspace = (RunspaceBase)RunspaceFactory.CreateRunspace())
+            {
+                runspace.Open();
+
+                using var pulseNestedEntered = new ManualResetEventSlim(false);
+                using var releasePulseNested = new ManualResetEventSlim(false);
+                bool pulseNestedObserved = false;
+                bool topLevelCompletedAfterPulse = false;
+
+                // First verify a foreground pipeline + nested pipeline is not classified as a pulse pipeline.
+                bool foregroundNestedObserved = true;
+                using (var foreground = runspace.CreatePipeline())
+                {
+                    Action checkForegroundNested = () =>
+                    {
+                        using var nested = runspace.CreateNestedPipeline("1", addToHistory: false);
+                        nested.Invoke();
+                        foregroundNestedObserved = runspace.IsPulsePipelineRunning();
+                    };
+                    var cmd = new Command("param($fn) $fn.Invoke()", isScript: true);
+                    cmd.Parameters.Add(null, checkForegroundNested);
+                    foreground.Commands.Add(cmd);
+                    foreground.Invoke();
+                    Assert.False(foregroundNestedObserved);
+                }
+
+                // Now verify a nested pipeline inside a pulse IS classified as pulse-owned.
+                PSEventSubscriber subscriber = runspace.Events.SubscribeEvent(
+                    source: null,
+                    eventName: null,
+                    sourceIdentifier: "NestedPulseHook",
+                    data: null,
+                    handlerDelegate: (_, _) =>
+                    {
+                        using var nested = runspace.CreateNestedPipeline();
+                        Action waitInNested = () =>
+                        {
+                            if (runspace.IsPulsePipelineRunning())
+                            {
+                                pulseNestedEntered.Set();
+                                releasePulseNested.Wait(waitTimeout);
+                            }
+                        };
+                        var cmd = new Command("param($fn) $fn.Invoke()", isScript: true);
+                        cmd.Parameters.Add(null, waitInNested);
+                        nested.Commands.Add(cmd);
+                        nested.Invoke();
+                        pulseNestedObserved = true;
+                    },
+                    supportEvent: false,
+                    forwardEvent: false,
+                    shouldQueueAndProcessInExecutionThread: true);
+
+                try
+                {
+                    runspace.Events.GenerateEvent(
+                        "NestedPulseHook",
+                        sender: null,
+                        args: Array.Empty<object>(),
+                        extraData: null,
+                        processInCurrentThread: false,
+                        waitForCompletionInCurrentThread: false);
+
+                    Assert.True(pulseNestedEntered.Wait(waitTimeout), "Timed out waiting for pulse nested pipeline.");
+
+                    Task foregroundTask = Task.Run(() =>
+                    {
+                        using var topLevel = runspace.CreatePipeline("1");
+                        topLevel.Invoke();
+                        topLevelCompletedAfterPulse = true;
+                    });
+
+                    // Top-level Invoke must wait on the pulse-owned nested pipeline rather than throwing ConcurrentInvokeNotAllowed.
+                    Assert.False(foregroundTask.Wait(TimeSpan.FromMilliseconds(150)));
+                    releasePulseNested.Set();
+                    Assert.True(foregroundTask.Wait(waitTimeout), "Timed out waiting for top-level pipeline after pulse release.");
+                    Assert.True(topLevelCompletedAfterPulse);
+                    Assert.True(pulseNestedObserved);
+                    Assert.False(runspace.IsPulsePipelineRunning());
+                }
+                finally
+                {
+                    releasePulseNested.Set();
+                    runspace.Events.UnsubscribeEvent(subscriber);
+                    runspace.Close();
+                }
             }
         }
     }
