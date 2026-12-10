@@ -1500,7 +1500,8 @@ namespace System.Management.Automation.Language
                 Expression.Call(CachedReflectionInfo.String_Equals, Expression.Constant(memberName), bindingStrExpr, ExpressionCache.Ordinal)));
 
             Expression resultExpr;
-            if (target.Value is IDictionary && !PSGetMemberBinder.HasTargetInterfaceProperty(targetInterfaceType, PSObject.Base(target.Value), memberName))
+            if (target.Value is IDictionary &&
+                (memberNameValue is not string || !PSGetMemberBinder.HasTargetInterfaceProperty(targetInterfaceType, PSObject.Base(target.Value), memberName)))
             {
                 // We should first try:
                 //     $target[$arg[0]] = $arg[1]
@@ -5947,11 +5948,30 @@ namespace System.Management.Automation.Language
 
         private bool IsBoundToTargetInterfaceProperty(PSMemberInfo memberInfo)
         {
-            return _targetInterfaceType != null &&
-                memberInfo is PSProperty psProperty &&
-                psProperty.adapterData is DotNetAdapter.PropertyCacheEntry entry &&
-                entry.member.DeclaringType.IsInterface &&
-                entry.member.DeclaringType.IsAssignableFrom(_targetInterfaceType);
+            if (_targetInterfaceType == null ||
+                memberInfo is not PSProperty psProperty ||
+                psProperty.adapterData is not DotNetAdapter.PropertyCacheEntry entry ||
+                !entry.member.DeclaringType.IsInterface)
+            {
+                return false;
+            }
+
+            return entry.member.DeclaringType == _targetInterfaceType ||
+                IsInheritedInterface(entry.member.DeclaringType, _targetInterfaceType);
+        }
+
+        private static bool IsInheritedInterface(Type candidateBase, Type derivedInterface)
+        {
+            Type[] inherited = derivedInterface.GetInterfaces();
+            for (int i = 0; i < inherited.Length; i++)
+            {
+                if (inherited[i] == candidateBase)
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         internal static Type ResolveTargetInterfaceType(Type targetInterfaceType, ITypeName unresolvedTargetType)
@@ -6034,7 +6054,7 @@ namespace System.Management.Automation.Language
                 {
                     if (i != j &&
                         candidate.DeclaringType != candidates[j].DeclaringType &&
-                        candidate.DeclaringType.IsAssignableFrom(candidates[j].DeclaringType))
+                        IsInheritedInterface(candidate.DeclaringType, candidates[j].DeclaringType))
                     {
                         isHidden = true;
                         break;

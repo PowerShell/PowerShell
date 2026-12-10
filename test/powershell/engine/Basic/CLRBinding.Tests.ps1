@@ -260,6 +260,22 @@ public class DictPropImpl : Hashtable, IPropLeaf
         set => _readWrite = value;
     }
 }
+
+public interface ICovariantProp<out T>
+{
+    T Value { get; }
+}
+
+public interface ICombinedCovariantProp : ICovariantProp<object>, ICovariantProp<string>
+{
+}
+
+public class CombinedCovariantPropImpl : ICombinedCovariantProp
+{
+    public string Value => "class";
+    object ICovariantProp<object>.Value => "object";
+    string ICovariantProp<string>.Value => "string";
+}
 '@
     }
 
@@ -332,6 +348,22 @@ public class DictPropImpl : Hashtable, IPropLeaf
         ([CLRBindingTests.IPropLeaf]$dict).ReadWriteProp = 60
         ([CLRBindingTests.IPropLeaf]$dict).ReadWriteProp | Should -Be 60
         $dict['ReadWriteProp'] | Should -Be 999
+    }
+
+    It "Preserves dictionary indexing for non-string dynamic keys on interface-cast dictionaries" {
+        $h = @{}
+        $key = [System.Text.StringBuilder]::new('Count')
+        ([System.Collections.IDictionary]$h).$key = 42
+        $h[$key] | Should -Be 42
+        ([System.Collections.IDictionary]$h).$key | Should -Be 42
+    }
+
+    It "Treats covariant constructed base interfaces as ambiguous rather than hiding" {
+        $obj = [CLRBindingTests.CombinedCovariantPropImpl]::new()
+
+        ([CLRBindingTests.ICovariantProp[object]]$obj).Value | Should -Be 'object'
+        ([CLRBindingTests.ICovariantProp[string]]$obj).Value | Should -Be 'string'
+        ([CLRBindingTests.ICombinedCovariantProp]$obj).Value | Should -Be 'class'
     }
 
     It "Binds an explicit interface property when Add-Type and the cast are in the same script" {
