@@ -242,8 +242,7 @@ namespace System.Management.Automation.Internal.Host
             {
                 Pipeline currentlyRunningPipeline = this.Runspace.GetCurrentlyRunningPipeline();
 
-                if ((currentlyRunningPipeline != null) &&
-                    (currentlyRunningPipeline == localRunspace.PulsePipeline))
+                if (localRunspace.IsPulsePipelineOrNestedInPulse(currentlyRunningPipeline))
                     throw new InvalidOperationException();
             }
 
