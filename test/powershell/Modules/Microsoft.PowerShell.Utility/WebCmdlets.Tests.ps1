@@ -1516,6 +1516,38 @@ Describe "Invoke-WebRequest tests" -Tags "Feature", "RequireAdminOnWindows" {
         }
     }
 
+    Context "WebResponseObject ToString encoding tests" {
+        BeforeAll {
+                        # Non-ASCII text (accented Latin + Japanese) built from code points so the test file stays plain ASCII
+            $nonAsciiText = "H$([char]0x00E9)llo caf$([char]0x00E9) $([char]0x65E5)$([char]0x672C)$([char]0x8A9E)"
+        }
+
+        It "Verifies WebResponseObject.ToString() decodes non-text content as UTF-8 when no charset is specified" {
+            $query = @{
+                contenttype = 'application/octet-stream'
+                body        = $nonAsciiText
+            }
+            $uri = Get-WebListenerUrl -Test 'Response' -Query $query
+            $response = ExecuteWebRequest -Uri $uri
+
+            $response.Error | Should -BeNullOrEmpty
+            $response.Output.GetType().Name | Should -Be 'WebResponseObject'
+            $response.Output.ToString() | Should -BeExactly $nonAsciiText
+        }
+
+        It "Verifies WebResponseObject.RawContent preserves non-ASCII characters" {
+            $query = @{
+                contenttype = 'application/octet-stream'
+                body        = $nonAsciiText
+            }
+            $uri = Get-WebListenerUrl -Test 'Response' -Query $query
+            $response = ExecuteWebRequest -Uri $uri
+
+            $response.Error | Should -BeNullOrEmpty
+            $response.Output.RawContent | Should -Match ([regex]::Escape($nonAsciiText))
+        }
+    }
+
     #endregion charset encoding tests
 
     #region Content Header Inclusion

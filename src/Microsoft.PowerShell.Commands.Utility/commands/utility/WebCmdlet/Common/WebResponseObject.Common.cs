@@ -128,7 +128,7 @@ namespace Microsoft.PowerShell.Commands
         {
             StringBuilder raw = ContentHelper.GetRawContentHeader(baseResponse);
 
-            // Use ASCII encoding for the RawContent visual view of the content.
+           // Use the response encoding (or UTF-8) for the RawContent visual view of the content.
             if (Content?.Length > 0)
             {
                 raw.Append(ToString());
@@ -184,7 +184,9 @@ namespace Microsoft.PowerShell.Commands
                 return string.Empty;
             }
 
-            char[] stringContent = Encoding.ASCII.GetChars(Content);
+            // Use the charset from the Content-Type header if present, otherwise fall back to UTF-8.
+            StreamHelper.TryGetEncoding(WebResponseHelper.GetCharacterSet(BaseResponse), out Encoding encoding);
+            char[] stringContent = encoding.GetChars(Content);
             for (int counter = 0; counter < stringContent.Length; counter++)
             {
                 if (!IsPrintable(stringContent[counter]))
