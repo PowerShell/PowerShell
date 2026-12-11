@@ -368,16 +368,86 @@ namespace PSTests.Sequential
             {
                 runspace.Open();
 
+                using var pulseCyclesCompleted = new CountdownEvent(3);
+                int busyCount = 0;
+                int queuedPulseCalls = 0;
+                var exceptions = new ConcurrentQueue<Exception>();
+
+                EventHandler<RunspaceAvailabilityEventArgs> onAvailabilityChanged = (_, args) =>
+                {
+                    if (args.RunspaceAvailability == RunspaceAvailability.Busy)
+                    {
+                        // While pulse 1 (attempt 0) and pulse 2 (attempt 1) are actively running,
+                        // call Pulse() from another thread to set _rePulseRequested. Pulse 2 must
+                        // run inline (attempt 0 -> 1), and pulse 3 must run via the queued
+                        // ThreadPool follow-up without any further explicit Pulse() call.
+                        int cycle = Interlocked.Increment(ref busyCount);
+                        if (cycle <= 2)
+                        {
+                            Task pulseTask = Task.Run(
+                                () =>
+                                {
+                                    try
+                                    {
+                                        runspace.Pulse();
+                                    }
+                                    catch (Exception ex)
+                                    {
+                                        exceptions.Enqueue(ex);
+                                    }
+                                });
+                            if (pulseTask.Wait(waitTimeout))
+                            {
+                                Interlocked.Increment(ref queuedPulseCalls);
+                            }
+                        }
+                    }
+                    else if (args.RunspaceAvailability == RunspaceAvailability.Available &&
+                        pulseCyclesCompleted.CurrentCount > 0)
+                    {
+                        pulseCyclesCompleted.Signal();
+                    }
+                };
+
+                runspace.AvailabilityChanged += onAvailabilityChanged;
+                try
+                {
+                    runspace.Pulse();
+
+                    Assert.True(
+                        pulseCyclesCompleted.Wait(waitTimeout),
+                        $"Timed out waiting for 3 pulse cycles; remaining: {pulseCyclesCompleted.CurrentCount}, busyCount: {busyCount}");
+                    Assert.Equal(2, Volatile.Read(ref queuedPulseCalls));
+                    Assert.Empty(exceptions);
+                    Assert.True(SpinWait.SpinUntil(() => runspace.PulsePipeline == null, waitTimeout), "Timed out waiting for PulsePipeline to clear.");
+                }
+                finally
+                {
+                    runspace.AvailabilityChanged -= onAvailabilityChanged;
+                    runspace.Close();
+                }
+            }
+        }
+
+        [Fact]
+        public void TestAvailabilityChangedCallbackCanQueueAndWaitOnAsyncEventWithoutDeadlock()
+        {
+            TimeSpan waitTimeout = TimeSpan.FromSeconds(15);
+
+            using (var runspace = (RunspaceBase)RunspaceFactory.CreateRunspace())
+            {
+                runspace.Open();
+
                 using var firstEventProcessed = new ManualResetEventSlim(false);
                 using var secondEventProcessed = new ManualResetEventSlim(false);
-                using var thirdEventProcessed = new ManualResetEventSlim(false);
-                using var postDrainHooksFinished = new CountdownEvent(2);
+                using var callbackFinished = new ManualResetEventSlim(false);
                 int processedCount = 0;
+                bool secondEventProcessedInsideCallback = false;
 
                 PSEventSubscriber subscriber = runspace.Events.SubscribeEvent(
                     source: null,
                     eventName: null,
-                    sourceIdentifier: "PostDrainRePulseTest",
+                    sourceIdentifier: "AvailabilityCallbackDeadlockTest",
                     data: null,
                     handlerDelegate: (_, _) =>
                     {
@@ -390,49 +460,30 @@ namespace PSTests.Sequential
                         {
                             secondEventProcessed.Set();
                         }
-                        else if (count == 3)
-                        {
-                            thirdEventProcessed.Set();
-                        }
                     },
                     supportEvent: false,
                     forwardEvent: false,
                     shouldQueueAndProcessInExecutionThread: true);
 
-                int hookedPostDrain = 0;
-                int postDrainQueuedCount = 0;
+                int callbackTriggered = 0;
                 EventHandler<RunspaceAvailabilityEventArgs> onAvailabilityChanged = (_, args) =>
                 {
-                    // When a pulse completes, RaisePipelineStateEvents fires AvailabilityChanged
-                    // after ProcessPendingActions() has already drained, while PulsePipeline is still
-                    // non-null prior to Pulse()'s finally block. Injecting an event after the 1st pulse
-                    // exercises the inline retry (attempt == 0), and injecting another after the 2nd pulse
-                    // exercises the queued ThreadPool follow-up (attempt == 1).
                     if (args.RunspaceAvailability == RunspaceAvailability.Available &&
-                        ((Volatile.Read(ref hookedPostDrain) == 0 && firstEventProcessed.IsSet) ||
-                         (Volatile.Read(ref hookedPostDrain) == 1 && secondEventProcessed.IsSet)))
+                        firstEventProcessed.IsSet &&
+                        Interlocked.CompareExchange(ref callbackTriggered, 1, 0) == 0)
                     {
-                        int hookIndex = Interlocked.Increment(ref hookedPostDrain);
-                        if (hookIndex <= 2)
-                        {
-                            Task queueOnOtherThread = Task.Run(
-                                () =>
-                                {
-                                    runspace.Events.GenerateEvent(
-                                        "PostDrainRePulseTest",
-                                        sender: null,
-                                        args: Array.Empty<object>(),
-                                        extraData: null,
-                                        processInCurrentThread: true,
-                                        waitForCompletionInCurrentThread: false);
-                                });
-                            if (queueOnOtherThread.Wait(waitTimeout))
-                            {
-                                Interlocked.Increment(ref postDrainQueuedCount);
-                            }
+                        runspace.Events.GenerateEvent(
+                            "AvailabilityCallbackDeadlockTest",
+                            sender: null,
+                            args: Array.Empty<object>(),
+                            extraData: null,
+                            processInCurrentThread: false,
+                            waitForCompletionInCurrentThread: false);
 
-                            postDrainHooksFinished.Signal();
-                        }
+                        // PulsePipeline must already be released before AvailabilityChanged fires,
+                        // otherwise waiting here for the async event would deadlock.
+                        secondEventProcessedInsideCallback = secondEventProcessed.Wait(waitTimeout);
+                        callbackFinished.Set();
                     }
                 };
 
@@ -440,7 +491,7 @@ namespace PSTests.Sequential
                 try
                 {
                     runspace.Events.GenerateEvent(
-                        "PostDrainRePulseTest",
+                        "AvailabilityCallbackDeadlockTest",
                         sender: null,
                         args: Array.Empty<object>(),
                         extraData: null,
@@ -448,15 +499,125 @@ namespace PSTests.Sequential
                         waitForCompletionInCurrentThread: false);
 
                     Assert.True(firstEventProcessed.Wait(waitTimeout), "Timed out waiting for first event.");
-                    Assert.True(secondEventProcessed.Wait(waitTimeout), "Timed out waiting for inline follow-up pulse to process second event.");
-                    Assert.True(thirdEventProcessed.Wait(waitTimeout), "Timed out waiting for queued ThreadPool follow-up pulse to process third event.");
-                    Assert.True(postDrainHooksFinished.Wait(waitTimeout), "Timed out waiting for post-drain hooks.");
-                    Assert.Equal(2, postDrainQueuedCount);
+                    Assert.True(callbackFinished.Wait(waitTimeout), "Timed out waiting for AvailabilityChanged callback.");
+                    Assert.True(secondEventProcessedInsideCallback, "Second async event deadlocked inside AvailabilityChanged(Available) callback.");
                     Assert.True(SpinWait.SpinUntil(() => runspace.PulsePipeline == null, waitTimeout), "Timed out waiting for PulsePipeline to clear.");
                 }
                 finally
                 {
                     runspace.AvailabilityChanged -= onAvailabilityChanged;
+                    runspace.Events.UnsubscribeEvent(subscriber);
+                    runspace.Close();
+                }
+            }
+        }
+
+        [Fact]
+        public void TestSessionStateProxyRetryAcrossSuccessivePulsesDoesNotDeadlock()
+        {
+            TimeSpan waitTimeout = TimeSpan.FromSeconds(15);
+
+            using (var runspace = (RunspaceBase)RunspaceFactory.CreateRunspace())
+            {
+                runspace.Open();
+                runspace.SessionStateProxy.SetVariable("proxyCheck", 42);
+
+                bool syncRootHeldDuringWait = false;
+                runspace.OnWaitingForPulsePipeline = () =>
+                {
+                    if (Monitor.IsEntered(runspace.SyncRoot))
+                    {
+                        syncRootHeldDuringWait = true;
+                    }
+                };
+
+                using var stopPulses = new ManualResetEventSlim(false);
+                var exceptions = new ConcurrentQueue<Exception>();
+
+                PSEventSubscriber subscriber = runspace.Events.SubscribeEvent(
+                    source: null,
+                    eventName: null,
+                    sourceIdentifier: "ProxyRetryPulseTest",
+                    data: null,
+                    handlerDelegate: (_, _) =>
+                    {
+                        // Synchronously generate a follow-up event while inside a pulse so Pulse()
+                        // acquires SyncRoot on the pulse thread.
+                        runspace.Events.GenerateEvent(
+                            "ProxyRetryPulseInner",
+                            sender: null,
+                            args: Array.Empty<object>(),
+                            extraData: null,
+                            processInCurrentThread: true,
+                            waitForCompletionInCurrentThread: false);
+                        Thread.Sleep(5);
+                    },
+                    supportEvent: false,
+                    forwardEvent: false,
+                    shouldQueueAndProcessInExecutionThread: true);
+
+                PSEventSubscriber innerSubscriber = runspace.Events.SubscribeEvent(
+                    source: null,
+                    eventName: null,
+                    sourceIdentifier: "ProxyRetryPulseInner",
+                    data: null,
+                    handlerDelegate: (_, _) => { },
+                    supportEvent: false,
+                    forwardEvent: false,
+                    shouldQueueAndProcessInExecutionThread: true);
+
+                Task pulseDriver = Task.Factory.StartNew(
+                    () =>
+                    {
+                        while (!stopPulses.IsSet)
+                        {
+                            try
+                            {
+                                runspace.Events.GenerateEvent(
+                                    "ProxyRetryPulseTest",
+                                    sender: null,
+                                    args: Array.Empty<object>(),
+                                    extraData: null,
+                                    processInCurrentThread: false,
+                                    waitForCompletionInCurrentThread: false);
+                                runspace.Pulse();
+                                Thread.Sleep(1);
+                            }
+                            catch (Exception ex)
+                            {
+                                exceptions.Enqueue(ex);
+                            }
+                        }
+                    },
+                    CancellationToken.None,
+                    TaskCreationOptions.LongRunning,
+                    TaskScheduler.Default);
+
+                Task proxyTask = Task.Factory.StartNew(
+                    () =>
+                    {
+                        for (int i = 0; i < 20; i++)
+                        {
+                            object value = runspace.SessionStateProxy.GetVariable("proxyCheck");
+                            Assert.Equal(42, value);
+                        }
+                    },
+                    CancellationToken.None,
+                    TaskCreationOptions.LongRunning,
+                    TaskScheduler.Default);
+
+                try
+                {
+                    Assert.True(proxyTask.Wait(waitTimeout), "SessionStateProxy.GetVariable deadlocked across successive pulses.");
+                    Assert.False(syncRootHeldDuringWait, "SyncRoot remained held when waiting for a pulse pipeline.");
+                    Assert.Empty(exceptions);
+                }
+                finally
+                {
+                    stopPulses.Set();
+                    Assert.True(pulseDriver.Wait(waitTimeout), "Timed out waiting for pulse driver task.");
+                    runspace.OnWaitingForPulsePipeline = null;
+                    runspace.Events.UnsubscribeEvent(innerSubscriber);
                     runspace.Events.UnsubscribeEvent(subscriber);
                     runspace.Close();
                 }
@@ -475,21 +636,19 @@ namespace PSTests.Sequential
                 using var foregroundEntered = new ManualResetEventSlim(false);
                 using var releaseForeground = new ManualResetEventSlim(false);
                 bool foregroundReleasedInTime = false;
+                using var foreground = runspace.CreatePipeline();
+
+                Action holdForeground = () =>
+                {
+                    foregroundEntered.Set();
+                    foregroundReleasedInTime = releaseForeground.Wait(waitTimeout);
+                };
+                var cmd = new Command("param($fn) $fn.Invoke()", isScript: true);
+                cmd.Parameters.Add(null, holdForeground);
+                foreground.Commands.Add(cmd);
 
                 Task foregroundTask = Task.Factory.StartNew(
-                    () =>
-                    {
-                        using var foreground = runspace.CreatePipeline();
-                        Action holdForeground = () =>
-                        {
-                            foregroundEntered.Set();
-                            foregroundReleasedInTime = releaseForeground.Wait(waitTimeout);
-                        };
-                        var cmd = new Command("param($fn) $fn.Invoke()", isScript: true);
-                        cmd.Parameters.Add(null, holdForeground);
-                        foreground.Commands.Add(cmd);
-                        foreground.Invoke();
-                    },
+                    () => foreground.Invoke(),
                     CancellationToken.None,
                     TaskCreationOptions.LongRunning,
                     TaskScheduler.Default);
@@ -499,11 +658,20 @@ namespace PSTests.Sequential
                     Assert.True(foregroundEntered.Wait(waitTimeout), "Timed out waiting for foreground pipeline.");
                     Assert.Equal(RunspaceAvailability.Busy, runspace.RunspaceAvailability);
 
+                    // Transition the foreground pipeline to Stopping while its handler remains blocked.
+                    // In Stopping state, calling Stop() on an unused pulse pipeline would wrongly
+                    // transition RunspaceAvailability to Available.
+                    foreground.StopAsync();
+                    Assert.True(
+                        SpinWait.SpinUntil(() => foreground.PipelineStateInfo.State == PipelineState.Stopping, waitTimeout),
+                        "Timed out waiting for foreground pipeline to enter Stopping state.");
+                    Assert.Equal(RunspaceAvailability.Busy, runspace.RunspaceAvailability);
+
                     var neverStartedPulse = (PipelineBase)runspace.CreatePipeline("0");
                     neverStartedPulse.IsPulsePipeline = true;
                     neverStartedPulse.Dispose();
 
-                    // Disposing a never-started pulse pipeline must not alter the foreground pipeline's availability.
+                    // Disposing a never-started pulse pipeline must not alter the stopping foreground pipeline's availability.
                     Assert.Equal(RunspaceAvailability.Busy, runspace.RunspaceAvailability);
 
                     releaseForeground.Set();

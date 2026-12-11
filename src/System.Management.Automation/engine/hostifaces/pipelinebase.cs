@@ -387,6 +387,14 @@ namespace System.Management.Automation.Runspaces
             // Wait for pipeline to finish execution
             PipelineFinishedEvent.WaitOne();
 
+            if (IsPulsePipeline)
+            {
+                // Release pulse ownership before firing completion callbacks (such as
+                // AvailabilityChanged) so handlers that queue and wait on async events
+                // do not deadlock waiting for this pulse to finish.
+                RunspaceBase.ReleasePulsePipeline(this);
+            }
+
             if (SyncInvokeCall)
             {
                 // Raise the pipeline completion events. These events are set in
