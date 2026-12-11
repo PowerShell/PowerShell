@@ -1098,6 +1098,17 @@ namespace System.Management.Automation.Runspaces
             }
         }
 
+        internal void ReleasePulsePipeline(PipelineBase pulsePipeline)
+        {
+            lock (SyncRoot)
+            {
+                if (PulsePipeline == pulsePipeline)
+                {
+                    PulsePipeline = null;
+                }
+            }
+        }
+
         internal Action OnWaitingForPulsePipeline { get; set; }
 
         private bool _rePulseRequested;
@@ -1143,6 +1154,7 @@ namespace System.Management.Automation.Runspaces
                     // (as opposed to ignoring) is 1.6x slower.
                     try
                     {
+                        _rePulseRequested = false;
                         pulsePipeline = (PipelineBase)CreatePipeline("0");
                         pulsePipeline.IsPulsePipeline = true;
                         PulsePipeline = pulsePipeline;
@@ -1195,7 +1207,7 @@ namespace System.Management.Automation.Runspaces
                             PulsePipeline = null;
                         }
 
-                        if (_rePulseRequested)
+                        if (_rePulseRequested && PulsePipeline == null)
                         {
                             _rePulseRequested = false;
                             if (attempt == 0)
@@ -1251,55 +1263,58 @@ namespace System.Management.Automation.Runspaces
         {
             lock (SyncRoot)
             {
-                if (RunspaceState != RunspaceState.Opened)
+                while (true)
                 {
-                    InvalidRunspaceStateException e =
-                        new InvalidRunspaceStateException
-                        (
-                            StringUtil.Format(RunspaceStrings.RunspaceNotInOpenedState, RunspaceState.ToString()),
-                            RunspaceState,
-                            RunspaceState.Opened
-                        );
-                    throw e;
-                }
-
-                if (_bSessionStateProxyCallInProgress)
-                {
-                    throw PSTraceSource.NewInvalidOperationException(RunspaceStrings.AnotherSessionStateProxyInProgress);
-                }
-
-                if (TryGetRunningPipelineState(out _, out bool isPulsePipeline))
-                {
-                    // Detect if we're running an engine pulse, or we're running a nested pipeline
-                    // from an engine pulse
-                    if (isPulsePipeline)
+                    if (RunspaceState != RunspaceState.Opened)
                     {
-                        // If so, wait and try again
-                        // Release the lock before we wait for the pulse pipelines
-                        Monitor.Exit(SyncRoot);
-
-                        try
-                        {
-                            OnWaitingForPulsePipeline?.Invoke();
-                            WaitForFinishofPipelines();
-                        }
-                        finally
-                        {
-                            // Acquire the lock before we carry on with the rest operations
-                            Monitor.Enter(SyncRoot);
-                        }
-
-                        DoConcurrentCheckAndMarkSessionStateProxyCallInProgress();
-                        return;
+                        InvalidRunspaceStateException e =
+                            new InvalidRunspaceStateException
+                            (
+                                StringUtil.Format(RunspaceStrings.RunspaceNotInOpenedState, RunspaceState.ToString()),
+                                RunspaceState,
+                                RunspaceState.Opened
+                            );
+                        throw e;
                     }
-                    else
+
+                    if (_bSessionStateProxyCallInProgress)
                     {
-                        throw PSTraceSource.NewInvalidOperationException(RunspaceStrings.NoSessionStateProxyWhenPipelineInProgress);
+                        throw PSTraceSource.NewInvalidOperationException(RunspaceStrings.AnotherSessionStateProxyInProgress);
                     }
-                }
 
-                // Now we can invoke session state proxy
-                _bSessionStateProxyCallInProgress = true;
+                    if (TryGetRunningPipelineState(out _, out bool isPulsePipeline))
+                    {
+                        // Detect if we're running an engine pulse, or we're running a nested pipeline
+                        // from an engine pulse
+                        if (isPulsePipeline)
+                        {
+                            // If so, wait and try again
+                            // Release the lock before we wait for the pulse pipelines
+                            Monitor.Exit(SyncRoot);
+
+                            try
+                            {
+                                OnWaitingForPulsePipeline?.Invoke();
+                                WaitForFinishofPipelines();
+                            }
+                            finally
+                            {
+                                // Acquire the lock before we carry on with the rest operations
+                                Monitor.Enter(SyncRoot);
+                            }
+
+                            continue;
+                        }
+                        else
+                        {
+                            throw PSTraceSource.NewInvalidOperationException(RunspaceStrings.NoSessionStateProxyWhenPipelineInProgress);
+                        }
+                    }
+
+                    // Now we can invoke session state proxy
+                    _bSessionStateProxyCallInProgress = true;
+                    return;
+                }
             }
         }
 
