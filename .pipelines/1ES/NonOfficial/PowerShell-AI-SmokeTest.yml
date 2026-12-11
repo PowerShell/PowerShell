@@ -57,6 +57,10 @@ extends:
                 - output: pipelineArtifact
                   targetPath: $(Build.ArtifactStagingDirectory)\ai-smoke-test
                   artifactName: ai-smoke-test
+                - output: pipelineArtifact
+                  targetPath: $(Build.ArtifactStagingDirectory)\ai-smoke-diagnostics
+                  artifactName: ai-smoke-diagnostics
+                  condition: succeededOrFailed()
             steps:
               - checkout: self
                 clean: true
@@ -86,7 +90,8 @@ extends:
                             -Endpoint $env:AI_ENDPOINT `
                             -DeploymentName $env:AI_DEPLOYMENT `
                             -AccessToken $secureToken `
-                            -OutputDirectory '$(Build.ArtifactStagingDirectory)\ai-smoke-test'
+                            -OutputDirectory '$(Build.ArtifactStagingDirectory)\ai-smoke-test' `
+                            -DiagnosticDirectory '$(Build.ArtifactStagingDirectory)\ai-smoke-diagnostics'
                     } finally {
                         $secureToken.Dispose()
                     }

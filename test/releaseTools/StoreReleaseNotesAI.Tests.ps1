@@ -119,6 +119,8 @@ Describe 'Store release notes AI smoke test' {
         $payload.locale | Should -BeExactly 'zh-Hant'
         $payload.languageName | Should -Match 'Traditional'
         $payload.source.locale | Should -BeExactly 'en-US'
+        $payload.protectedIdentifiers | Should -Contain 'Test-Json'
+        $payload.protectedIdentifiers | Should -Contain '-FetchExternalReference'
         $payload.source.items[0].text | Should -BeExactly $source.items[0].text
         $comparison = Get-Content -LiteralPath (Join-Path $outputDirectory 'comparison.txt') -Raw
         $comparison | Should -Match 'Language: fr'
@@ -245,6 +247,19 @@ Describe 'Store release notes AI smoke test' {
         $translationResponse['zh-Hant'].choices[0].finish_reason = 'content_filter'
         { & $smokeTest @callParameter } | Should -Throw '*complete response*'
         $outputDirectory | Should -Not -Exist
+    }
+
+    It 'saves rejected compound-name responses only as credential-free diagnostics' {
+        $callParameter.DiagnosticDirectory = Join-Path $TestDrive ([guid]::NewGuid().ToString())
+        $content = $translationResponse.fr.choices[0].message.content | ConvertFrom-Json
+        $content.items[1].text = 'Require -FetchExternalReference for Test-Json-Schemas'
+        $translationResponse.fr.choices[0].message.content = $content | ConvertTo-Json -Depth 5
+        { & $smokeTest @callParameter } | Should -Throw "*technical identifier 'Test-Json'*"
+        $outputDirectory | Should -Not -Exist
+        $diagnostic = Get-Content -LiteralPath (Join-Path $callParameter.DiagnosticDirectory 'store_release_notes_fr.response.json') -Raw | ConvertFrom-Json
+        $diagnostic.choices[0].message.content | Should -Match 'Test-Json-Schemas'
+        Get-ChildItem -LiteralPath $callParameter.DiagnosticDirectory -File | Get-Content -Raw |
+            Should -Not -Match 'test-token-not-a-credential'
     }
 
     It 'does not send credentials to an unapproved endpoint' {

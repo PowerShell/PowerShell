@@ -8,6 +8,7 @@ Tests Azure OpenAI changelog rewriting and translation into the Store listing la
 Rewrites two fixed, public-text samples, then translates complete sample notes into
 every language with a PDP.xml under PdpRoot. Saves validated UTF-8 notes, requests,
 and a plain-text comparison for human review. Does not modify PDPs or publish notes.
+DiagnosticDirectory optionally saves unvalidated model responses separately.
 Requires PowerShell 7 and a Cognitive Services Entra access token.
 #>
 [CmdletBinding()]
@@ -27,16 +28,22 @@ param(
     [ValidateNotNullOrEmpty()]
     [string]$OutputDirectory,
 
-    [string]$PdpRoot = (Join-Path $PSScriptRoot 'PDPs\PDP')
+    [string]$PdpRoot = (Join-Path $PSScriptRoot 'PDPs\PDP'),
+
+    [string]$DiagnosticDirectory
 )
 
 $ErrorActionPreference = 'Stop'
+if (-not [string]::IsNullOrEmpty($DiagnosticDirectory)) {
+    $null = New-Item -ItemType Directory -Path $DiagnosticDirectory -Force
+}
 
 function Invoke-StoreNotesModel {
     param(
         [string]$Endpoint,
         [string]$DeploymentName,
         [securestring]$AccessToken,
+        [string]$DiagnosticDirectory,
         [string]$Instruction,
         [object]$Content,
         [hashtable]$ResponseSchema,
@@ -60,9 +67,16 @@ function Invoke-StoreNotesModel {
         }
     } | ConvertTo-Json -Depth 12
 
+    if (-not [string]::IsNullOrEmpty($DiagnosticDirectory)) {
+        $request | Set-Content -LiteralPath (Join-Path $DiagnosticDirectory "$SchemaName.request.json") -Encoding utf8
+    }
     $response = Invoke-RestMethod -Uri "$($Endpoint.TrimEnd('/'))/chat/completions" `
         -Method Post -Authentication Bearer -Token $AccessToken -ContentType 'application/json; charset=utf-8' `
         -Body ([System.Text.Encoding]::UTF8.GetBytes($request)) -TimeoutSec 120 -MaximumRedirection 0 -ErrorAction Stop
+    if (-not [string]::IsNullOrEmpty($DiagnosticDirectory)) {
+        $response | ConvertTo-Json -Depth 12 |
+            Set-Content -LiteralPath (Join-Path $DiagnosticDirectory "$SchemaName.response.json") -Encoding utf8
+    }
 
     $choices = @($response.choices)
     if ($choices.Count -ne 1 -or $null -eq $choices[0] -or $choices[0].finish_reason -cne 'stop') {
@@ -108,7 +122,7 @@ function Test-StoreNotesItem {
             # Non-Latin particles may directly follow an unchanged technical name.
             $identifierPattern = '(?<![a-zA-Z0-9_-])' + [regex]::Escape($identifier.Groups[1].Value) + '(?![a-zA-Z0-9_-])'
             if (-not [regex]::IsMatch($text, $identifierPattern)) {
-                throw "Entry '$($original.id)' changed a technical identifier."
+                throw "Entry '$($original.id)' changed technical identifier '$($identifier.Groups[1].Value)'."
             }
         }
         foreach ($pattern in @('\(Thanks @[^)]+\)', '@[a-zA-Z0-9-]+')) {
@@ -198,7 +212,12 @@ $schema = @{
     required = @('items')
     additionalProperties = $false
 }
-$modelParameter = @{ Endpoint = $Endpoint; DeploymentName = $DeploymentName; AccessToken = $AccessToken }
+$modelParameter = @{
+    Endpoint = $Endpoint
+    DeploymentName = $DeploymentName
+    AccessToken = $AccessToken
+    DiagnosticDirectory = $DiagnosticDirectory
+}
 $rewriteResult = Invoke-StoreNotesModel @modelParameter -Instruction $instructions -Content $sample `
     -ResponseSchema $schema -SchemaName 'store_release_notes_rewrite'
 $rewritten = $rewriteResult.Content
@@ -228,6 +247,9 @@ Use languageName to distinguish regional and script variants, especially zh-Hans
 Translate versionLabel, each item's natural-language text, security, and footer.
 Preserve the exact meaning, scope, limitations, and caveats. Do not invent claims.
 Keep all cmdlet, parameter, API, and feature names unchanged.
+Preserve every protectedIdentifiers string exactly. Do not join technical names to
+hyphens, suffixes, or compound words: write "Schemas fuer Test-Json", not
+"Test-Json-Schemas". Rephrase the surrounding language instead.
 Preserve contributor acknowledgments exactly, including their English Thanks text
 and @usernames; do not translate, remove, or add contributor acknowledgments.
 Return exactly one item per source item, in the same order, with unchanged ids.
@@ -239,6 +261,8 @@ Return only JSON with locale, versionLabel, items, security, and footer.
 '@
 $translations = [System.Collections.Generic.List[object]]::new()
 $translationRequests = @{}
+$protectedIdentifiers = @([regex]::Matches(($sample.items.text -join "`n"), '`([^`]+)`') |
+    ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
 foreach ($locale in $locales) {
     Write-Verbose -Verbose -Message "Preparing sample release notes for $locale ($($languages[$locale]))."
     if ($locale -ceq 'en-US') {
@@ -259,6 +283,7 @@ foreach ($locale in $locales) {
         $translationResult = Invoke-StoreNotesModel @modelParameter -Instruction $translationInstruction -Content @{
             locale = $locale
             languageName = $languages[$locale]
+            protectedIdentifiers = $protectedIdentifiers
             source = $source
         } -ResponseSchema $translationSchema -SchemaName "store_release_notes_$locale"
         $textPart = $translationResult.Content
