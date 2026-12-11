@@ -146,18 +146,20 @@ namespace Microsoft.PowerShell.Commands
                 //     - If the attempt fails due to a PrivilegeNotHeld exception, try again with
                 //       an estimate of the minimum required subset. This is an estimate, since the
                 //       ACL object doesn't tell you exactly what's changed.
-                //           - If their ACL doesn't include any audit rules, don't try to set the
-                //             audit section. If it does contain Audit rules, continue to try and
-                //             set the section, so they get an appropriate error message.
+                //           - If the descriptor does not include a SACL, don't try to set the
+                //             audit section. A present SACL is still a change when it has no ACEs
+                //             (clearing audit entries, or changing only the SACL protection flag),
+                //             so keep trying to set it and surface the privilege error.
                 //           - If their ACL has the same Owner / Group as the destination file,
                 //             also don't try to set those sections.
-                //       If they added audit rules, or made changes to the Owner / Group, they will
+                //       If they included a SACL, or made changes to the Owner / Group, they will
                 //       still get an error message.
                 //
-                // We can't roll the two steps into one, as the second step can't handle the
-                // situation where an admin wants to _clear_ the audit entries. It would be nice to
-                // detect a difference in audit entries (like we do with Owner and Group,) but
-                // retrieving the Audit entries requires SeSecurityPrivilege as well.
+                // The SACL protection flag must not be compared with the destination DACL
+                // protection flag. Those flags are independent: that comparison rejects a
+                // descriptor with no SACL when the file's DACL is protected, and it silently
+                // drops an explicit empty SACL when the two flags happen to match.
+                // Reading the destination SACL for a real comparison requires SeSecurityPrivilege.
 
                 try
                 {
@@ -174,11 +176,11 @@ namespace Microsoft.PowerShell.Commands
 
                     AccessControlSections sections = AccessControlSections.All;
 
-                    // If they didn't modify any audit information, don't try to set
-                    // the audit section.
-                    int auditRuleCount = sd.GetAuditRules(true, true, identityType).Count;
-                    if ((auditRuleCount == 0) &&
-                        (sd.AreAuditRulesProtected == existingDescriptor.AreAccessRulesProtected))
+                    // SystemAclPresent is set for an explicit SACL, including an empty one
+                    // ("S:" or "S:P"). Audit-rule count cannot tell those apart from a
+                    // descriptor that simply has no SACL section.
+                    RawSecurityDescriptor rawDescriptor = new RawSecurityDescriptor(sd.GetSecurityDescriptorBinaryForm(), 0);
+                    if ((rawDescriptor.ControlFlags & ControlFlags.SystemAclPresent) == 0)
                     {
                         sections &= ~AccessControlSections.Audit;
                     }

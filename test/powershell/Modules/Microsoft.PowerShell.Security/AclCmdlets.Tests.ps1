@@ -1,5 +1,8 @@
 # Copyright (c) Microsoft Corporation.
 # Licensed under the MIT License.
+
+Import-Module HelpersCommon
+
 Describe "Acl cmdlets are available and operate properly" -Tag CI {
     Context "Windows ACL test" {
         BeforeAll {
@@ -101,6 +104,61 @@ Describe "Acl cmdlets are available and operate properly" -Tag CI {
             $actual = Get-Acl -Path $testFile
             $actualGroup = $actual.GetGroup([System.Security.Principal.SecurityIdentifier])
             $actualGroup | Should -Be $currentUserSid
+        }
+
+        It "Set-Acl without SeSecurityPrivilege follows whether a SACL is present" {
+            if (Test-IsElevated) {
+                Set-ItResult -Skipped -Because "SeSecurityPrivilege is held, so SACL writes succeed"
+            }
+
+            $root = Join-Path $TestDrive "sacl-presence"
+            New-Item -ItemType Directory -Path $root | Out-Null
+
+            function New-CaseFile {
+                param(
+                    [string]$Name,
+                    [bool]$ProtectDacl
+                )
+
+                $path = Join-Path $root $Name
+                New-Item -ItemType File -Path $path | Out-Null
+                if ($ProtectDacl) {
+                    $current = Get-Acl -LiteralPath $path
+                    $current.SetAccessRuleProtection($true, $true)
+                    Set-Acl -LiteralPath $path -AclObject $current
+                }
+
+                return $path
+            }
+
+            function Set-CaseSddl {
+                param(
+                    [string]$Path,
+                    [string]$Sddl
+                )
+
+                $acl = [System.Security.AccessControl.FileSecurity]::new()
+                $acl.SetSecurityDescriptorSddlForm($Sddl)
+                Set-Acl -LiteralPath $Path -AclObject $acl -ErrorAction Stop
+            }
+
+            $privilegeErrorId = 'System.Security.AccessControl.PrivilegeNotHeldException,Microsoft.PowerShell.Commands.SetAclCommand'
+
+            # No SACL section: the DACL update succeeds even when the file DACL is protected.
+            $protectedUnspecified = New-CaseFile 'protected-unspecified' $true
+            { Set-CaseSddl $protectedUnspecified 'D:AI(A;;FA;;;WD)' } | Should -Not -Throw
+            (Get-Acl -LiteralPath $protectedUnspecified).AreAccessRulesProtected | Should -BeFalse
+
+            # An explicit SACL with no ACEs is still a SACL change.
+            $plainEmpty = New-CaseFile 'plain-empty' $false
+            { Set-CaseSddl $plainEmpty 'D:AI(A;;FA;;;WD)S:' } | Should -Throw -ErrorId $privilegeErrorId
+
+            $protectedEmpty = New-CaseFile 'protected-empty' $true
+            { Set-CaseSddl $protectedEmpty 'D:PAI(A;;FA;;;WD)S:P' } | Should -Throw -ErrorId $privilegeErrorId
+            (Get-Acl -LiteralPath $protectedEmpty).AreAccessRulesProtected | Should -BeTrue
+
+            $plainRule = New-CaseFile 'plain-rule' $false
+            { Set-CaseSddl $plainRule 'D:AI(A;;FA;;;WD)S:(AU;SA;FA;;;WD)' } | Should -Throw -ErrorId $privilegeErrorId
         }
 
         AfterAll {
