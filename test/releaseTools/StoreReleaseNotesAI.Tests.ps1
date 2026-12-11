@@ -244,6 +244,31 @@ Describe 'Store release notes AI smoke test' {
         $outputDirectory | Should -Not -Exist
     }
 
+    It 'rejects a changed parameter prefix rather than treating it as prose' {
+        $content = $mockResponse.choices[0].message.content | ConvertFrom-Json
+        $content.items[1].text = 'Require --FetchExternalReference for external Test-Json schema references'
+        $mockResponse.choices[0].message.content = $content | ConvertTo-Json -Depth 5
+        { & $smokeTest @callParameter } | Should -Throw "*technical identifier '-FetchExternalReference'*"
+        $outputDirectory | Should -Not -Exist
+    }
+
+    It 'accepts unchanged technical names in German hyphenated compound nouns' {
+        '<ProductDescription language="en-us" />' | Set-Content -LiteralPath (Join-Path $pdpRoot 'de\PDP.xml')
+        $content = $translationResponse.fr.choices[0].message.content | ConvertFrom-Json
+        $content.locale = 'de'
+        $content.items[0].text = 'Clear-Host fuer eine Remotesitzung unter Windows von einer Nicht-Windows-Plattform aus korrigieren'
+        $content.items[1].text = '-FetchExternalReference erforderlich machen, um externe Test-Json-Schemareferenzen aufzuloesen'
+        $content.security = 'Die neuesten Sicherheitskorrekturen'
+        $content.footer = 'Weitere Details finden Sie im vollstaendigen Aenderungsprotokoll:'
+        $translationResponse.de = @{
+            choices = @(@{ finish_reason = 'stop'; message = @{ content = ($content | ConvertTo-Json -Depth 5) } })
+        }
+        & $smokeTest @callParameter
+        $notes = Get-Content -LiteralPath (Join-Path $outputDirectory 'translations\de.txt') -Raw
+        $notes | Should -Match 'Test-Json-Schemareferenzen'
+        $notes | Should -Match '\(Thanks @jborean93!\)'
+    }
+
     It 'rejects invalid translated fields: <Field>' -TestCases @(
         @{ Field = 'locale'; Text = 'de'; ExpectedError = '*JSON*' }
         @{ Field = 'security'; Text = ''; ExpectedError = '*unsupported formatting*' }
@@ -330,15 +355,15 @@ Describe 'Store release notes AI smoke test' {
         $outputDirectory | Should -Not -Exist
     }
 
-    It 'saves rejected compound-name responses only as credential-free diagnostics' {
+    It 'saves rejected technical-name responses only as credential-free diagnostics' {
         $callParameter.DiagnosticDirectory = Join-Path $TestDrive ([guid]::NewGuid().ToString())
         $content = $translationResponse.fr.choices[0].message.content | ConvertFrom-Json
-        $content.items[1].text = 'Require -FetchExternalReference for Test-Json-Schemas'
+        $content.items[1].text = 'Require -FetchExternalReference for Test-Jsonn schemas'
         $translationResponse.fr.choices[0].message.content = $content | ConvertTo-Json -Depth 5
         { & $smokeTest @callParameter } | Should -Throw "*technical identifier 'Test-Json'*"
         $outputDirectory | Should -Not -Exist
         $diagnostic = Get-Content -LiteralPath (Join-Path $callParameter.DiagnosticDirectory 'store_release_notes_fr.response.json') -Raw | ConvertFrom-Json
-        $diagnostic.choices[0].message.content | Should -Match 'Test-Json-Schemas'
+        $diagnostic.choices[0].message.content | Should -Match 'Test-Jsonn'
         Get-ChildItem -LiteralPath $callParameter.DiagnosticDirectory -File | Get-Content -Raw |
             Should -Not -Match 'test-token-not-a-credential'
     }

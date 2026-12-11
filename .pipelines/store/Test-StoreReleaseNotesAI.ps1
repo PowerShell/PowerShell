@@ -126,8 +126,8 @@ function Test-StoreNotesItem {
         $text = $rewrittenItem.text
         Test-StoreNotesText -Text $text -Label "Entry '$($original.id)'"
         foreach ($identifier in [regex]::Matches($original.text, '`([^`]+)`')) {
-            # Non-Latin particles may directly follow an unchanged technical name.
-            $identifierPattern = '(?<![a-zA-Z0-9_-])' + [regex]::Escape($identifier.Groups[1].Value) + '(?![a-zA-Z0-9_-])'
+            # Non-Latin particles and hyphenated prose may follow an unchanged name.
+            $identifierPattern = '(?<![a-zA-Z0-9_-])' + [regex]::Escape($identifier.Groups[1].Value) + '(?![a-zA-Z0-9_])'
             if (-not [regex]::IsMatch($text, $identifierPattern)) {
                 throw "Entry '$($original.id)' changed technical identifier '$($identifier.Groups[1].Value)'."
             }
@@ -288,9 +288,7 @@ Use languageName to distinguish regional and script variants, especially zh-Hans
 Translate versionLabel, each item's natural-language text, security, and footer.
 Preserve the exact meaning, scope, limitations, and caveats. Do not invent claims.
 Keep all cmdlet, parameter, API, and feature names unchanged.
-Preserve every protectedIdentifiers string exactly. Do not join technical names to
-hyphens, suffixes, or compound words: write "Schemas fuer Test-Json", not
-"Test-Json-Schemas". Rephrase the surrounding language instead.
+Preserve every protectedIdentifiers string exactly, even when surrounding grammar changes.
 Contributor credits are omitted from source and restored by the caller afterward.
 Do not add contributor acknowledgments or @usernames.
 Return exactly one item per source item, in the same order, with unchanged ids.
