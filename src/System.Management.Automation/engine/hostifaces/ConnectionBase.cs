@@ -1100,12 +1100,23 @@ namespace System.Management.Automation.Runspaces
 
         internal void ReleasePulsePipeline(PipelineBase pulsePipeline)
         {
+            bool queueFollowUpPulse = false;
             lock (SyncRoot)
             {
                 if (PulsePipeline == pulsePipeline)
                 {
                     PulsePipeline = null;
+                    if (_rePulseRequested)
+                    {
+                        _rePulseRequested = false;
+                        queueFollowUpPulse = RunspaceState == RunspaceState.Opened && GetCurrentlyRunningPipeline() == null;
+                    }
                 }
+            }
+
+            if (queueFollowUpPulse)
+            {
+                ThreadPool.QueueUserWorkItem(static state => ((RunspaceBase)state).Pulse(), this);
             }
         }
 
@@ -1120,120 +1131,83 @@ namespace System.Management.Automation.Runspaces
         // can be processed when the engine is idle.
         internal void Pulse()
         {
-            for (int attempt = 0; attempt < 2; attempt++)
+            // Fast path: if a pipeline is already running, it will drain pending events
+            // before completing, so avoid acquiring SyncRoot unnecessarily.
+            if (GetCurrentlyRunningPipeline() != null)
             {
-                // If we don't already have a pipeline running, pulse the engine.
-                PipelineBase pulsePipeline = null;
-                lock (SyncRoot)
+                return;
+            }
+
+            // If we don't already have a pipeline running, pulse the engine.
+            PipelineBase pulsePipeline = null;
+            lock (SyncRoot)
+            {
+                if (RunspaceState != RunspaceState.Opened || GetCurrentlyRunningPipeline() != null)
                 {
-                    if (RunspaceState != RunspaceState.Opened)
-                    {
-                        return;
-                    }
-
-                    TryGetRunningPipelineState(out Pipeline currentPipeline, out bool isPulsePipeline);
-                    if (PulsePipeline != null && (currentPipeline == null || isPulsePipeline))
-                    {
-                        // Another thread has already created a pulse pipeline that has not yet
-                        // started, is currently running, or has not yet finished cleaning up.
-                        // Request a re-pulse so pending events are not missed.
-                        _rePulseRequested = true;
-                        return;
-                    }
-
-                    if (currentPipeline != null)
-                    {
-                        // A non-pulse pipeline is running and will drain pending events
-                        // before completing.
-                        return;
-                    }
-
-                    // This is a pipeline that does the least amount possible.
-                    // It evaluates a constant, and results in the execution of only two parse tree nodes.
-                    // We don't need to void it, as we aren't using the results. In addition, voiding
-                    // (as opposed to ignoring) is 1.6x slower.
-                    try
-                    {
-                        _rePulseRequested = false;
-                        pulsePipeline = (PipelineBase)CreatePipeline("0");
-                        pulsePipeline.IsPulsePipeline = true;
-                        PulsePipeline = pulsePipeline;
-                    }
-                    catch (ObjectDisposedException)
-                    {
-                        // Ignore. The runspace is closing. The event was not processed,
-                        // but this should not crash PowerShell.
-                        return;
-                    }
+                    return;
                 }
 
-                // Invoke pipeline outside the runspace lock.
-                // A concurrency check will be made on the runspace before this
-                // pipeline is invoked.
-                bool shouldRePulse = false;
-                bool queueFollowUpPulse = false;
+                if (PulsePipeline != null)
+                {
+                    // Another thread has already created a pulse pipeline that has not yet
+                    // entered RunningPipelines or has not yet released pulse ownership.
+                    // Request a follow-up pulse so pending events are not missed.
+                    _rePulseRequested = true;
+                    return;
+                }
+
+                // This is a pipeline that does the least amount possible.
+                // It evaluates a constant, and results in the execution of only two parse tree nodes.
+                // We don't need to void it, as we aren't using the results. In addition, voiding
+                // (as opposed to ignoring) is 1.6x slower.
                 try
                 {
-                    pulsePipeline.Invoke();
-                }
-                catch (PSInvalidOperationException)
-                {
-                    // Ignore. A pipeline was created between the time
-                    // we checked for it, and when we invoked the pipeline.
-                    // This is unlikely, but taking a lock on the runspace
-                    // means that OUR invoke will not be able to run.
-                }
-                catch (InvalidPipelineStateException)
-                {
-                    // Ignore. The pipeline state transitioned concurrently (e.g., runspace closing).
-                    // The event was not processed, but this should not crash PowerShell.
-                }
-                catch (InvalidRunspaceStateException)
-                {
-                    // Ignore. The runspace is closing. The event was not processed,
-                    // but this should not crash PowerShell.
+                    _rePulseRequested = false;
+                    pulsePipeline = (PipelineBase)CreatePipeline("0");
+                    pulsePipeline.IsPulsePipeline = true;
+                    PulsePipeline = pulsePipeline;
                 }
                 catch (ObjectDisposedException)
                 {
                     // Ignore. The runspace is closing. The event was not processed,
                     // but this should not crash PowerShell.
-                }
-                finally
-                {
-                    lock (SyncRoot)
-                    {
-                        if (PulsePipeline == pulsePipeline)
-                        {
-                            PulsePipeline = null;
-                        }
-
-                        if (_rePulseRequested && PulsePipeline == null)
-                        {
-                            _rePulseRequested = false;
-                            if (attempt == 0)
-                            {
-                                shouldRePulse = true;
-                            }
-                            else if (RunspaceState == RunspaceState.Opened)
-                            {
-                                queueFollowUpPulse = true;
-                            }
-                        }
-                    }
-
-                    pulsePipeline.Dispose();
-                }
-
-                if (queueFollowUpPulse)
-                {
-                    ThreadPool.QueueUserWorkItem(static state => ((RunspaceBase)state).Pulse(), this);
                     return;
                 }
+            }
 
-                if (!shouldRePulse)
-                {
-                    return;
-                }
+            // Invoke pipeline outside the runspace lock.
+            // A concurrency check will be made on the runspace before this
+            // pipeline is invoked.
+            try
+            {
+                pulsePipeline.Invoke();
+            }
+            catch (PSInvalidOperationException)
+            {
+                // Ignore. A pipeline was created between the time
+                // we checked for it, and when we invoked the pipeline.
+                // This is unlikely, but taking a lock on the runspace
+                // means that OUR invoke will not be able to run.
+            }
+            catch (InvalidPipelineStateException)
+            {
+                // Ignore. The pipeline state transitioned concurrently (e.g., runspace closing).
+                // The event was not processed, but this should not crash PowerShell.
+            }
+            catch (InvalidRunspaceStateException)
+            {
+                // Ignore. The runspace is closing. The event was not processed,
+                // but this should not crash PowerShell.
+            }
+            catch (ObjectDisposedException)
+            {
+                // Ignore. The runspace is closing. The event was not processed,
+                // but this should not crash PowerShell.
+            }
+            finally
+            {
+                ReleasePulsePipeline(pulsePipeline);
+                pulsePipeline.Dispose();
             }
         }
 
