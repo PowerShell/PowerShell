@@ -4,13 +4,25 @@
 # Queue manually after creating an ARM workload-identity service connection.
 # Grant its identity Cognitive Services OpenAI User on the target AI resource,
 # then authorize only this pipeline to use the connection.
-# Tests sample rewrites and translations for all PDP languages; no Store publishing.
+# Tests a pinned changelog and translations for all PDP languages; no Store publishing.
 trigger: none
 pr: none
 
 name: ai-smoke-test-$(Build.BuildId)
 
 parameters:
+  - name: ChangelogCommit
+    displayName: PowerShell changelog commit SHA (default is PR 28180)
+    type: string
+    default: 7064b798571de39f25818aee60dfa19d2ba0a17c
+  - name: ChangelogPath
+    displayName: Repository changelog path
+    type: string
+    default: CHANGELOG/preview.md
+  - name: ReleaseTag
+    displayName: Release to curate and translate
+    type: string
+    default: v7.7.0-rc.1
   - name: AzureServiceConnection
     displayName: ARM workload-identity service connection
     type: string
@@ -48,7 +60,7 @@ extends:
       os: windows
     stages:
       - stage: TestAI
-        displayName: Test Azure OpenAI rewrites and PDP language translations
+        displayName: Test full changelog rewrites and PDP language translations
         jobs:
           - job: RewriteSample
             timeoutInMinutes: 30
@@ -75,6 +87,13 @@ extends:
                   visibleAzLogin: false
                   inlineScript: |
                     $ErrorActionPreference = 'Stop'
+                    if ($env:AI_CHANGELOG_COMMIT -notmatch '^[0-9a-fA-F]{40}$' -or
+                        $env:AI_CHANGELOG_PATH -notmatch '^CHANGELOG/(?:preview|\d+\.\d+)\.md$') {
+                        throw 'Specify a full commit SHA and a CHANGELOG/preview.md or CHANGELOG/major.minor.md path.'
+                    }
+                    $changelogPath = Join-Path '$(Agent.TempDirectory)' 'store-ai-changelog.md'
+                    $changelogUri = "https://raw.githubusercontent.com/PowerShell/PowerShell/$env:AI_CHANGELOG_COMMIT/$env:AI_CHANGELOG_PATH"
+                    Invoke-WebRequest -Uri $changelogUri -OutFile $changelogPath -MaximumRedirection 0 -ErrorAction Stop
                     . '$(Build.SourcesDirectory)\tools\buildCommon\startNativeExecution.ps1'
                     $accessToken = Start-NativeExecution {
                         az account get-access-token --resource https://cognitiveservices.azure.com/ --query accessToken --output tsv
@@ -91,10 +110,15 @@ extends:
                             -DeploymentName $env:AI_DEPLOYMENT `
                             -AccessToken $secureToken `
                             -OutputDirectory '$(Build.ArtifactStagingDirectory)\ai-smoke-test' `
-                            -DiagnosticDirectory '$(Build.ArtifactStagingDirectory)\ai-smoke-diagnostics'
+                            -DiagnosticDirectory '$(Build.ArtifactStagingDirectory)\ai-smoke-diagnostics' `
+                            -ChangelogPath $changelogPath `
+                            -ReleaseTag $env:AI_RELEASE_TAG
                     } finally {
                         $secureToken.Dispose()
                     }
                 env:
                   AI_ENDPOINT: ${{ parameters.Endpoint }}
                   AI_DEPLOYMENT: ${{ parameters.DeploymentName }}
+                  AI_CHANGELOG_COMMIT: ${{ parameters.ChangelogCommit }}
+                  AI_CHANGELOG_PATH: ${{ parameters.ChangelogPath }}
+                  AI_RELEASE_TAG: ${{ parameters.ReleaseTag }}

@@ -134,6 +134,54 @@ Describe 'Store release notes AI smoke test' {
         Should -Invoke Invoke-RestMethod -Times 0
     }
 
+    It 'curates a complete requested release before rewriting and records its source and correct changelog link' {
+        $callParameter.ChangelogPath = Join-Path $TestDrive 'release.md'
+        $callParameter.ReleaseTag = 'v7.7.0-rc.1'
+        @'
+## [7.7.0-rc.1]
+### Engine Updates and Fixes
+- Require `-FetchExternalReference` to resolve external `Test-Json` schema references (#28205)
+### General Cmdlet Updates and Fixes
+- Fix `Clear-Host` for remote Windows session from a non-Windows platform (#28116) (Thanks @jborean93!)
+### Tests
+- Excluded test-only change (#9) (Thanks @test-author!)
+### Build and Packaging Improvements
+- Excluded packaging change (#10)
+### Code Cleanup
+- Excluded cleanup change (#11)
+## [7.7.0-preview.5]
+### General Cmdlet Updates and Fixes
+- Excluded older release (#12)
+'@ | Set-Content -LiteralPath $callParameter.ChangelogPath
+        & $smokeTest @callParameter
+
+        $request = Get-Content -LiteralPath (Join-Path $outputDirectory 'request.json') -Raw | ConvertFrom-Json
+        $inputEntries = ($request.messages[1].content | ConvertFrom-Json).items
+        $inputEntries.Count | Should -Be 2
+        $inputEntries[0].text | Should -Match 'Clear-Host.*Thanks @jborean93'
+        $inputEntries[1].text | Should -Match 'FetchExternalReference'
+        $request.messages[1].content | Should -Not -Match 'Excluded'
+        $translations = Get-Content -LiteralPath (Join-Path $outputDirectory 'translations.json') -Raw | ConvertFrom-Json
+        foreach ($translation in $translations) {
+            $translation.releaseNotes | Should -Match 'v7\.7\.0-rc\.1'
+            $translation.releaseNotes | Should -BeLike '*CHANGELOG/preview.md#770-rc1'
+            ($translation.includedIds -join ',') | Should -BeExactly 'entry-1,entry-2'
+            $translation.omittedIds.Count | Should -Be 0
+        }
+        $source = Get-Content -LiteralPath (Join-Path $outputDirectory 'source.json') -Raw | ConvertFrom-Json
+        $source.eligibleEntryCount | Should -Be 2
+        $source.changelogSha256 | Should -BeExactly (Get-FileHash -LiteralPath $callParameter.ChangelogPath -Algorithm SHA256).Hash
+        Get-Content -LiteralPath (Join-Path $outputDirectory 'source-changelog.md') -Raw |
+            Should -BeExactly (Get-Content -LiteralPath $callParameter.ChangelogPath -Raw)
+    }
+
+    It 'fails before inference when a release has no eligible sections' {
+        $callParameter.ChangelogPath = Join-Path $TestDrive 'empty-release.md'
+        "## [7.7.1]`n### Tests`n- Excluded test" | Set-Content -LiteralPath $callParameter.ChangelogPath
+        { & $smokeTest @callParameter } | Should -Throw '*no eligible changelog entries*'
+        Should -Invoke Invoke-RestMethod -Times 0
+    }
+
     It 'rejects incomplete or filtered completions: <Reason>' -TestCases @(
         @{ Reason = 'length' }
         @{ Reason = 'content_filter' }
@@ -234,11 +282,43 @@ Describe 'Store release notes AI smoke test' {
         $notes | Should -BeLike '*CHANGELOG/7.7.md#771'
     }
 
-    It 'rejects translation expansion beyond the Store limit without truncation or partial artifacts' {
+    It 'omits whole lower-priority bullets when translation expands to 1501 characters' {
         $content = $translationResponse.fr.choices[0].message.content | ConvertFrom-Json
         $baseline = "$($content.versionLabel): v7.7.1`n`n- $($content.items[0].text) (Thanks @jborean93!)`n- $($content.items[1].text)" +
             "`n- $($content.security)`n`n$($content.footer)`nhttps://github.com/PowerShell/PowerShell/blob/master/CHANGELOG/7.7.md#771"
         $content.items[0].text += 'x' * (1501 - $baseline.Length)
+        $translationResponse.fr.choices[0].message.content = $content | ConvertTo-Json -Depth 5
+        & $smokeTest @callParameter -WarningVariable omissions -WarningAction SilentlyContinue
+        $translations = Get-Content -LiteralPath (Join-Path $outputDirectory 'translations.json') -Raw | ConvertFrom-Json
+        $french = $translations | Where-Object locale -EQ 'fr'
+        ($french.includedIds -join ',') | Should -BeExactly 'entry-1'
+        ($french.omittedIds -join ',') | Should -BeExactly 'entry-2'
+        $french.releaseNotes | Should -BeLike "*$($content.items[0].text) (Thanks @jborean93!)*"
+        $french.releaseNotes | Should -Not -Match 'FetchExternalReference'
+        $french.releaseNotes.Length | Should -BeLessOrEqual 1500
+        $french.releaseNotes | Should -BeLike '*CHANGELOG/7.7.md#771'
+        $omissions.Count | Should -Be 1
+        "$omissions" | Should -BeLike "*entry-2*fr*1,500*"
+    }
+
+    It 'skips an individually oversized translation but keeps shorter later bullets and the fixed footer' {
+        $content = $translationResponse.fr.choices[0].message.content | ConvertFrom-Json
+        $content.items[0].text += 'x' * 1500
+        $translationResponse.fr.choices[0].message.content = $content | ConvertTo-Json -Depth 5
+        & $smokeTest @callParameter -WarningAction SilentlyContinue
+        $translations = Get-Content -LiteralPath (Join-Path $outputDirectory 'translations.json') -Raw | ConvertFrom-Json
+        $french = $translations | Where-Object locale -EQ 'fr'
+        ($french.includedIds -join ',') | Should -BeExactly 'entry-2'
+        ($french.omittedIds -join ',') | Should -BeExactly 'entry-1'
+        $french.releaseNotes | Should -Not -Match 'Clear-Host'
+        $french.releaseNotes | Should -Match 'FetchExternalReference'
+        $french.releaseNotes | Should -BeLike '*CHANGELOG/7.7.md#771'
+        $french.characterCount | Should -BeLessOrEqual 1500
+    }
+
+    It 'fails without partial output if the required security and footer text cannot fit' {
+        $content = $translationResponse.fr.choices[0].message.content | ConvertFrom-Json
+        $content.security = 'x' * 1500
         $translationResponse.fr.choices[0].message.content = $content | ConvertTo-Json -Depth 5
         { & $smokeTest @callParameter } | Should -Throw '*1,500-character Store limit*'
         $outputDirectory | Should -Not -Exist

@@ -118,6 +118,26 @@ https://github.com/PowerShell/PowerShell/blob/master/CHANGELOG/preview.md#770-pr
         $notes | Should -Match '(?s)First fix.*Second fix.*Third fix'
     }
 
+    It 'returns ordered raw eligible entries before length selection when structured output is requested' {
+        $oversized = 'x' * 1500
+        @"
+## [7.7.0-rc.1]
+### Engine Updates and Fixes
+- $oversized (#123) (Thanks @engine-contributor!)
+### General Cmdlet Updates and Fixes
+- Fix ``Get-Item`` (#124)
+### Tests
+- Excluded test (#125)
+"@ | Set-Content -LiteralPath $changelogPath
+        $result = & $generator -ChangelogPath $changelogPath -ReleaseTag 'v7.7.0-rc.1' -AsObject
+        $result.ReleaseTag | Should -BeExactly 'v7.7.0-rc.1'
+        $result.ChangelogLink | Should -BeLike '*CHANGELOG/preview.md#770-rc1'
+        $result.Items.Count | Should -Be 2
+        $result.Items[0].id | Should -BeExactly 'entry-1'
+        $result.Items[0].text | Should -BeExactly "$oversized (#123) (Thanks @engine-contributor!)"
+        $result.Items[1].text | Should -BeExactly 'Fix `Get-Item` (#124)'
+    }
+
     It 'fails if the requested release is absent rather than publishing another version' {
         '## [7.7.0]' | Set-Content -LiteralPath $changelogPath
         { & $generator -ChangelogPath $changelogPath -ReleaseTag 'v7.7.1' } |

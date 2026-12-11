@@ -5,9 +5,11 @@
 .SYNOPSIS
 Tests Azure OpenAI changelog rewriting and translation into the Store listing languages.
 .DESCRIPTION
-Rewrites two fixed, public-text samples, then translates complete sample notes into
-every language with a PDP.xml under PdpRoot. Saves validated UTF-8 notes, requests,
-and a plain-text comparison for human review. Does not modify PDPs or publish notes.
+Rewrites the requested changelog release's eligible, community-first entries, or
+two fixed samples when ChangelogPath is omitted. Translates into every language with
+a PDP.xml under PdpRoot and selects whole bullets within 1,500 characters per language.
+Saves validated UTF-8 notes, omission metadata, requests, and a comparison for human
+review. Does not modify PDPs or publish notes.
 DiagnosticDirectory optionally saves unvalidated model responses separately.
 Requires PowerShell 7 and a Cognitive Services Entra access token.
 #>
@@ -30,7 +32,12 @@ param(
 
     [string]$PdpRoot = (Join-Path $PSScriptRoot 'PDPs\PDP'),
 
-    [string]$DiagnosticDirectory
+    [string]$DiagnosticDirectory,
+
+    [string]$ChangelogPath,
+
+    [ValidatePattern('^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$')]
+    [string]$ReleaseTag = 'v7.7.1'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -139,20 +146,35 @@ function Test-StoreNotesItem {
     }
 }
 
-function Format-StoreSampleNote {
+function Format-StoreReleaseNote {
     param([object]$TextPart, [string]$ReleaseTag, [string]$ChangelogLink)
 
     foreach ($field in @('versionLabel', 'security', 'footer')) {
         Test-StoreNotesText -Text $TextPart.$field -Label "$($TextPart.locale) $field"
     }
-    $bullets = @($TextPart.items | ForEach-Object { "- $($_.text)" })
-    $bullets += "- $($TextPart.security)"
-    $notes = "$($TextPart.versionLabel): $releaseTag`n`n" + ($bullets -join "`n") +
-        "`n`n$($TextPart.footer)`n$changelogLink"
-    if ($notes.Length -gt 1500) {
-        throw "Release notes for '$($TextPart.locale)' exceed the 1,500-character Store limit. No notes were truncated."
+    $header = "$($TextPart.versionLabel): $ReleaseTag`n`n"
+    $footer = "- $($TextPart.security)`n`n$($TextPart.footer)`n$ChangelogLink"
+    if (($header.Length + $footer.Length) -gt 1500) {
+        throw "Required version, security and changelog footer for '$($TextPart.locale)' exceed the 1,500-character Store limit."
     }
-    $notes
+    $highlights = ''
+    $includedIds = [System.Collections.Generic.List[string]]::new()
+    $omittedIds = [System.Collections.Generic.List[string]]::new()
+    foreach ($item in $TextPart.items) {
+        $bullet = "- $($item.text)`n"
+        if (($header.Length + $highlights.Length + $bullet.Length + $footer.Length) -le 1500) {
+            $highlights += $bullet
+            $includedIds.Add($item.id)
+        } else {
+            $omittedIds.Add($item.id)
+            Write-Warning "Omitting Store highlight '$($item.id)' for '$($TextPart.locale)' to stay within 1,500 characters."
+        }
+    }
+    [pscustomobject]@{
+        releaseNotes = "$header$highlights$footer"
+        includedIds = $includedIds.ToArray()
+        omittedIds = $omittedIds.ToArray()
+    }
 }
 
 # Localized PDPs retain en-us XML attributes; their directory names identify the listing languages.
@@ -180,6 +202,18 @@ $sample = @{
             text = 'Require `-FetchExternalReference` to resolve external `Test-Json` schema references'
         }
     )
+}
+$changelogLink = 'https://github.com/PowerShell/PowerShell/blob/master/CHANGELOG/7.7.md#771'
+if (-not [string]::IsNullOrEmpty($ChangelogPath)) {
+    $changelog = & (Join-Path $PSScriptRoot 'Get-StoreReleaseNotes.ps1') `
+        -ChangelogPath $ChangelogPath -ReleaseTag $ReleaseTag -AsObject
+    $sample.items = $changelog.Items
+    $changelogLink = $changelog.ChangelogLink
+    if ($sample.items.Count -eq 0) {
+        throw "Release '$ReleaseTag' contains no eligible changelog entries to rewrite."
+    }
+} elseif ($ReleaseTag -cne 'v7.7.1') {
+    throw 'ChangelogPath is required when testing a release other than the fixed v7.7.1 sample.'
 }
 $instructions = @'
 You rewrite PowerShell changelog entries into concise Microsoft Store release notes.
@@ -229,14 +263,13 @@ Test-StoreNotesItem -Item $rewritten.items -OriginalItem $sample.items
 
 $comparison = [System.Collections.Generic.List[string]]::new()
 $comparison.Add('AI-generated test output. Human review of technical meaning is required. Not for Store publishing.')
+$comparison.Add("Release: $ReleaseTag; eligible entries: $($sample.items.Count)")
 for ($index = 0; $index -lt $sample.items.Count; $index++) {
     $comparison.Add('')
     $comparison.Add("Original: $($sample.items[$index].text)")
     $comparison.Add("Rewritten: $($rewritten.items[$index].text)")
 }
 
-$releaseTag = 'v7.7.1'
-$changelogLink = 'https://github.com/PowerShell/PowerShell/blob/master/CHANGELOG/7.7.md#771'
 $source = @{
     locale = 'en-US'
     versionLabel = 'Version'
@@ -272,7 +305,7 @@ $translationRequests = @{}
 $protectedIdentifiers = @([regex]::Matches(($sample.items.text -join "`n"), '`([^`]+)`') |
     ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
 foreach ($locale in $locales) {
-    Write-Verbose -Verbose -Message "Preparing sample release notes for $locale ($($languages[$locale]))."
+    Write-Verbose -Verbose -Message "Preparing release notes for $locale ($($languages[$locale]))."
     if ($locale -ceq 'en-US') {
         $textPart = $source
     } else {
@@ -305,22 +338,34 @@ foreach ($locale in $locales) {
         Test-StoreNotesItem -Item $textPart.items -OriginalItem $sample.items
         $translationRequests[$locale] = $translationResult.Request
     }
-    $notes = Format-StoreSampleNote -TextPart $textPart -ReleaseTag $releaseTag -ChangelogLink $changelogLink
+    $formatted = Format-StoreReleaseNote -TextPart $textPart -ReleaseTag $ReleaseTag -ChangelogLink $changelogLink
     $translations.Add([pscustomobject]@{
         locale = $locale
         languageName = $languages[$locale]
-        characterCount = $notes.Length
-        releaseNotes = $notes
+        characterCount = $formatted.releaseNotes.Length
+        releaseNotes = $formatted.releaseNotes
+        includedIds = $formatted.includedIds
+        omittedIds = $formatted.omittedIds
     })
     $comparison.Add('')
     $comparison.Add("Language: $locale ($($languages[$locale]))")
-    $comparison.Add($notes)
+    $comparison.Add("Included: $($formatted.includedIds -join ', '); omitted for length: $($formatted.omittedIds -join ', ')")
+    $comparison.Add($formatted.releaseNotes)
 }
 
 # Publish only after every language passes; never include authentication headers or tokens.
 $translationDirectory = Join-Path $OutputDirectory 'translations'
 $requestDirectory = Join-Path $OutputDirectory 'translation-requests'
 $null = New-Item -ItemType Directory -Path $translationDirectory, $requestDirectory -Force
+@{
+    releaseTag = $ReleaseTag
+    changelogLink = $changelogLink
+    eligibleEntryCount = $sample.items.Count
+    changelogSha256 = if ($ChangelogPath) { (Get-FileHash -LiteralPath $ChangelogPath -Algorithm SHA256).Hash } else { $null }
+} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $OutputDirectory 'source.json') -Encoding utf8
+if ($ChangelogPath) {
+    Copy-Item -LiteralPath $ChangelogPath -Destination (Join-Path $OutputDirectory 'source-changelog.md')
+}
 $rewriteResult.Request | Set-Content -LiteralPath (Join-Path $OutputDirectory 'request.json') -Encoding utf8
 $rewritten | ConvertTo-Json -Depth 5 |
     Set-Content -LiteralPath (Join-Path $OutputDirectory 'rewritten.json') -Encoding utf8
@@ -334,4 +379,4 @@ foreach ($locale in $translationRequests.Keys) {
 }
 $comparison -join "`n" |
     Set-Content -LiteralPath (Join-Path $OutputDirectory 'comparison.txt') -Encoding utf8
-Write-Verbose -Verbose -Message 'Sample rewrites and translations passed structural checks. Review the ai-smoke-test artifact for language and technical accuracy.'
+Write-Verbose -Verbose -Message 'Rewrites and translations passed structural checks. Review the ai-smoke-test artifact for language and technical accuracy.'
