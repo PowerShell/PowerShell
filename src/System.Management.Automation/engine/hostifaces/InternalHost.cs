@@ -238,11 +238,13 @@ namespace System.Management.Automation.Internal.Host
             try { localRunspace = this.Runspace as LocalRunspace; }
             catch (PSNotImplementedException) { }
 
-            if (localRunspace != null &&
-                localRunspace.TryGetRunningPipelineState(out _, out bool isPulsePipeline) &&
-                isPulsePipeline)
+            if (localRunspace != null)
             {
-                throw new InvalidOperationException();
+                Pipeline currentlyRunningPipeline = this.Runspace.GetCurrentlyRunningPipeline();
+
+                if ((currentlyRunningPipeline != null) &&
+                    (currentlyRunningPipeline == localRunspace.PulsePipeline))
+                    throw new InvalidOperationException();
             }
 
             // NTRAID#Windows OS Bugs-986407-2004/07/29 When kumarp has done the configuration work in the engine, it
