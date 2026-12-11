@@ -16,13 +16,11 @@ namespace System.Management.Automation;
 /// </summary>
 internal sealed class AsyncByteStreamTransfer : IDisposable
 {
-    private const int DefaultBufferSize = 1024;
+    private const int DefaultBufferSize = 16 * 1024;
 
     private readonly BytePipe _bytePipe;
 
     private readonly BytePipe _destinationPipe;
-
-    private readonly Memory<byte> _buffer;
 
     private readonly CancellationTokenSource _cts = new();
 
@@ -34,7 +32,6 @@ internal sealed class AsyncByteStreamTransfer : IDisposable
     {
         _bytePipe = bytePipe;
         _destinationPipe = destinationPipe;
-        _buffer = new byte[DefaultBufferSize];
     }
 
     public Task EOF => _readToBufferTask ?? Task.CompletedTask;
@@ -50,21 +47,37 @@ internal sealed class AsyncByteStreamTransfer : IDisposable
     {
         Stream stream;
         Stream? destinationStream = null;
+        byte[]? buffer = null;
         try
         {
             stream = await _bytePipe.GetStream(_cts.Token);
             destinationStream = await _destinationPipe.GetStream(_cts.Token);
+            buffer = ArrayPool<byte>.Shared.Rent(DefaultBufferSize);
 
+            bool destinationClosed = false;
             while (true)
             {
-                int bytesRead;
-                bytesRead = await stream.ReadAsync(_buffer, _cts.Token);
+                int bytesRead = await stream.ReadAsync(buffer.AsMemory(0, DefaultBufferSize), _cts.Token);
                 if (bytesRead is 0)
                 {
                     break;
                 }
 
-                destinationStream.Write(_buffer.Span.Slice(0, bytesRead));
+                if (destinationClosed)
+                {
+                    continue;
+                }
+
+                try
+                {
+                    // Keep writes synchronous so an early-exiting native consumer reports a broken pipe.
+                    destinationStream.Write(buffer.AsSpan(0, bytesRead));
+                }
+                catch (IOException)
+                {
+                    // Drain remaining output so the producer can exit without blocking on its stdout pipe.
+                    destinationClosed = true;
+                }
             }
         }
         catch (IOException)
@@ -77,6 +90,11 @@ internal sealed class AsyncByteStreamTransfer : IDisposable
         }
         finally
         {
+            if (buffer is not null)
+            {
+                ArrayPool<byte>.Shared.Return(buffer);
+            }
+
             destinationStream?.Close();
         }
     }
