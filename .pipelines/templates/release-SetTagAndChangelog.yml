@@ -46,6 +46,10 @@ jobs:
       Write-Verbose -Verbose "Creating output directory for CHANGELOG: $(ob_outputDirectory)/CHANGELOG"
       New-Item -Path $(ob_outputDirectory)/CHANGELOG -ItemType Directory -Force
       Copy-Item -Path $filePath -Destination $(ob_outputDirectory)/CHANGELOG
+
+      $storeReleaseNotes = & "$(Build.SourcesDirectory)\PowerShell\.pipelines\store\Get-StoreReleaseNotes.ps1" `
+        -ChangelogPath $filePath -ReleaseTag '$(OutputReleaseTag.releaseTag)'
+      $storeReleaseNotes | Set-Content -LiteralPath "$(ob_outputDirectory)\CHANGELOG\store-release-notes.txt" -Encoding utf8 -NoNewline
     displayName: Upload Changelog
 
   - template: channelSelection.yml@self
