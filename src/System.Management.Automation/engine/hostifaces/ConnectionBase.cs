@@ -1086,6 +1086,44 @@ namespace System.Management.Automation.Runspaces
             }
         }
 
+        internal bool TryGetRunningPipelineState(out Pipeline currentPipeline, out bool isPulsePipeline)
+        {
+            lock (_pipelineListLock)
+            {
+                currentPipeline = _currentlyRunningPipeline;
+                isPulsePipeline = currentPipeline != null &&
+                    (currentPipeline == _pulsePipeline ||
+                     (currentPipeline.IsNested && RunningPipelines.Count > 0 && ((PipelineBase)RunningPipelines[0]).IsPulsePipeline));
+                return currentPipeline != null;
+            }
+        }
+
+        internal void ReleasePulsePipeline(PipelineBase pulsePipeline)
+        {
+            bool queueFollowUpPulse = false;
+            lock (SyncRoot)
+            {
+                if (PulsePipeline == pulsePipeline)
+                {
+                    PulsePipeline = null;
+                    if (_rePulseRequested)
+                    {
+                        _rePulseRequested = false;
+                        queueFollowUpPulse = RunspaceState == RunspaceState.Opened && GetCurrentlyRunningPipeline() == null;
+                    }
+                }
+            }
+
+            if (queueFollowUpPulse)
+            {
+                ThreadPool.QueueUserWorkItem(static state => ((RunspaceBase)state).Pulse(), this);
+            }
+        }
+
+        internal Action OnWaitingForPulsePipeline { get; set; }
+
+        private bool _rePulseRequested;
+
         // PowerShell support for async notifications happen through the
         // CheckForInterrupts() method on ParseTreeNode. These are only called when
         // the engine is active (and processing,) so the Pulse() method
@@ -1093,63 +1131,93 @@ namespace System.Management.Automation.Runspaces
         // can be processed when the engine is idle.
         internal void Pulse()
         {
-            // If we don't already have a pipeline running, pulse the engine.
-            bool pipelineCreated = false;
-            if (GetCurrentlyRunningPipeline() == null)
+            // Fast path: if a pipeline is already running, it will drain pending events
+            // before completing, so avoid acquiring SyncRoot unnecessarily.
+            if (GetCurrentlyRunningPipeline() != null)
             {
-                lock (SyncRoot)
+                return;
+            }
+
+            // If we don't already have a pipeline running, pulse the engine.
+            PipelineBase pulsePipeline = null;
+            lock (SyncRoot)
+            {
+                if (RunspaceState != RunspaceState.Opened || GetCurrentlyRunningPipeline() != null)
                 {
-                    if (GetCurrentlyRunningPipeline() == null)
-                    {
-                        // This is a pipeline that does the least amount possible.
-                        // It evaluates a constant, and results in the execution of only two parse tree nodes.
-                        // We don't need to void it, as we aren't using the results. In addition, voiding
-                        // (as opposed to ignoring) is 1.6x slower.
-                        try
-                        {
-                            PulsePipeline = (PipelineBase)CreatePipeline("0");
-                            PulsePipeline.IsPulsePipeline = true;
-                            pipelineCreated = true;
-                        }
-                        catch (ObjectDisposedException)
-                        {
-                            // Ignore. The runspace is closing. The event was not processed,
-                            // but this should not crash PowerShell.
-                        }
-                    }
+                    return;
+                }
+
+                if (PulsePipeline != null)
+                {
+                    // Another thread has already created a pulse pipeline that has not yet
+                    // entered RunningPipelines or has not yet released pulse ownership.
+                    // Request a follow-up pulse so pending events are not missed.
+                    _rePulseRequested = true;
+                    return;
+                }
+
+                // This is a pipeline that does the least amount possible.
+                // It evaluates a constant, and results in the execution of only two parse tree nodes.
+                // We don't need to void it, as we aren't using the results. In addition, voiding
+                // (as opposed to ignoring) is 1.6x slower.
+                try
+                {
+                    _rePulseRequested = false;
+                    pulsePipeline = (PipelineBase)CreatePipeline("0");
+                    pulsePipeline.IsPulsePipeline = true;
+                    PulsePipeline = pulsePipeline;
+                }
+                catch (ObjectDisposedException)
+                {
+                    // Ignore. The runspace is closing. The event was not processed,
+                    // but this should not crash PowerShell.
+                    return;
                 }
             }
 
             // Invoke pipeline outside the runspace lock.
             // A concurrency check will be made on the runspace before this
             // pipeline is invoked.
-            if (pipelineCreated)
+            try
             {
-                try
-                {
-                    PulsePipeline.Invoke();
-                }
-                catch (PSInvalidOperationException)
-                {
-                    // Ignore. A pipeline was created between the time
-                    // we checked for it, and when we invoked the pipeline.
-                    // This is unlikely, but taking a lock on the runspace
-                    // means that OUR invoke will not be able to run.
-                }
-                catch (InvalidRunspaceStateException)
-                {
-                    // Ignore. The runspace is closing. The event was not processed,
-                    // but this should not crash PowerShell.
-                }
-                catch (ObjectDisposedException)
-                {
-                    // Ignore. The runspace is closing. The event was not processed,
-                    // but this should not crash PowerShell.
-                }
+                pulsePipeline.Invoke();
+            }
+            catch (PSInvalidOperationException)
+            {
+                // Ignore. A pipeline was created between the time
+                // we checked for it, and when we invoked the pipeline.
+                // This is unlikely, but taking a lock on the runspace
+                // means that OUR invoke will not be able to run.
+            }
+            catch (InvalidPipelineStateException)
+            {
+                // Ignore. The pipeline state transitioned concurrently (e.g., runspace closing).
+                // The event was not processed, but this should not crash PowerShell.
+            }
+            catch (InvalidRunspaceStateException)
+            {
+                // Ignore. The runspace is closing. The event was not processed,
+                // but this should not crash PowerShell.
+            }
+            catch (ObjectDisposedException)
+            {
+                // Ignore. The runspace is closing. The event was not processed,
+                // but this should not crash PowerShell.
+            }
+            finally
+            {
+                ReleasePulsePipeline(pulsePipeline);
+                pulsePipeline.Dispose();
             }
         }
 
-        internal PipelineBase PulsePipeline { get; private set; }
+        private volatile PipelineBase _pulsePipeline;
+
+        internal PipelineBase PulsePipeline
+        {
+            get => _pulsePipeline;
+            private set => _pulsePipeline = value;
+        }
 
         #endregion running pipeline management
 
@@ -1169,56 +1237,58 @@ namespace System.Management.Automation.Runspaces
         {
             lock (SyncRoot)
             {
-                if (RunspaceState != RunspaceState.Opened)
+                while (true)
                 {
-                    InvalidRunspaceStateException e =
-                        new InvalidRunspaceStateException
-                        (
-                            StringUtil.Format(RunspaceStrings.RunspaceNotInOpenedState, RunspaceState.ToString()),
-                            RunspaceState,
-                            RunspaceState.Opened
-                        );
-                    throw e;
-                }
-
-                if (_bSessionStateProxyCallInProgress)
-                {
-                    throw PSTraceSource.NewInvalidOperationException(RunspaceStrings.AnotherSessionStateProxyInProgress);
-                }
-
-                Pipeline runningPipeline = GetCurrentlyRunningPipeline();
-                if (runningPipeline != null)
-                {
-                    // Detect if we're running an engine pulse, or we're running a nested pipeline
-                    // from an engine pulse
-                    if (runningPipeline == PulsePipeline ||
-                        (runningPipeline.IsNested && PulsePipeline != null))
+                    if (RunspaceState != RunspaceState.Opened)
                     {
-                        // If so, wait and try again
-                        // Release the lock before we wait for the pulse pipelines
-                        Monitor.Exit(SyncRoot);
-
-                        try
-                        {
-                            WaitForFinishofPipelines();
-                        }
-                        finally
-                        {
-                            // Acquire the lock before we carry on with the rest operations
-                            Monitor.Enter(SyncRoot);
-                        }
-
-                        DoConcurrentCheckAndMarkSessionStateProxyCallInProgress();
-                        return;
+                        InvalidRunspaceStateException e =
+                            new InvalidRunspaceStateException
+                            (
+                                StringUtil.Format(RunspaceStrings.RunspaceNotInOpenedState, RunspaceState.ToString()),
+                                RunspaceState,
+                                RunspaceState.Opened
+                            );
+                        throw e;
                     }
-                    else
+
+                    if (_bSessionStateProxyCallInProgress)
                     {
-                        throw PSTraceSource.NewInvalidOperationException(RunspaceStrings.NoSessionStateProxyWhenPipelineInProgress);
+                        throw PSTraceSource.NewInvalidOperationException(RunspaceStrings.AnotherSessionStateProxyInProgress);
                     }
-                }
 
-                // Now we can invoke session state proxy
-                _bSessionStateProxyCallInProgress = true;
+                    if (TryGetRunningPipelineState(out _, out bool isPulsePipeline))
+                    {
+                        // Detect if we're running an engine pulse, or we're running a nested pipeline
+                        // from an engine pulse
+                        if (isPulsePipeline)
+                        {
+                            // If so, wait and try again
+                            // Release the lock before we wait for the pulse pipelines
+                            Monitor.Exit(SyncRoot);
+
+                            try
+                            {
+                                OnWaitingForPulsePipeline?.Invoke();
+                                WaitForFinishofPipelines();
+                            }
+                            finally
+                            {
+                                // Acquire the lock before we carry on with the rest operations
+                                Monitor.Enter(SyncRoot);
+                            }
+
+                            continue;
+                        }
+                        else
+                        {
+                            throw PSTraceSource.NewInvalidOperationException(RunspaceStrings.NoSessionStateProxyWhenPipelineInProgress);
+                        }
+                    }
+
+                    // Now we can invoke session state proxy
+                    _bSessionStateProxyCallInProgress = true;
+                    return;
+                }
             }
         }
 

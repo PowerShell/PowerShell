@@ -1127,7 +1127,7 @@ namespace System.Management.Automation.Runspaces
                 if (!_disposed)
                 {
                     _disposed = true;
-                    if (disposing)
+                    if (disposing && (!IsPulsePipeline || PipelineStateInfo.State != PipelineState.NotStarted))
                     {
                         Stop();
                     }

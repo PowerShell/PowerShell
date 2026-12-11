@@ -387,6 +387,14 @@ namespace System.Management.Automation.Runspaces
             // Wait for pipeline to finish execution
             PipelineFinishedEvent.WaitOne();
 
+            if (IsPulsePipeline)
+            {
+                // Release pulse ownership before firing completion callbacks (such as
+                // AvailabilityChanged) so handlers that queue and wait on async events
+                // do not deadlock waiting for this pulse to finish.
+                RunspaceBase.ReleasePulsePipeline(this);
+            }
+
             if (SyncInvokeCall)
             {
                 // Raise the pipeline completion events. These events are set in
@@ -616,11 +624,9 @@ namespace System.Management.Automation.Runspaces
         /// </exception>
         internal void DoConcurrentCheck(bool syncCall, object syncObject, bool isInLock)
         {
-            PipelineBase currentPipeline = (PipelineBase)RunspaceBase.GetCurrentlyRunningPipeline();
-
             if (!IsNested)
             {
-                if (currentPipeline == null)
+                if (!RunspaceBase.TryGetRunningPipelineState(out _, out bool isPulsePipeline))
                 {
                     return;
                 }
@@ -628,8 +634,7 @@ namespace System.Management.Automation.Runspaces
                 {
                     // Detect if we're running a pulse pipeline, or we're running a nested pipeline
                     // in a pulse pipeline
-                    if (currentPipeline == RunspaceBase.PulsePipeline ||
-                        (currentPipeline.IsNested && RunspaceBase.PulsePipeline != null))
+                    if (isPulsePipeline)
                     {
                         // If so, wait and try again
                         if (isInLock)
@@ -641,6 +646,7 @@ namespace System.Management.Automation.Runspaces
 
                         try
                         {
+                            RunspaceBase.OnWaitingForPulsePipeline?.Invoke();
                             RunspaceBase.WaitForFinishofPipelines();
                         }
                         finally
@@ -663,6 +669,7 @@ namespace System.Management.Automation.Runspaces
             }
             else
             {
+                PipelineBase currentPipeline = (PipelineBase)RunspaceBase.GetCurrentlyRunningPipeline();
                 if (_performNestedCheck)
                 {
                     if (!syncCall)
