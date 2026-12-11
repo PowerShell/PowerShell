@@ -4,7 +4,7 @@
 # Queue manually after creating an ARM workload-identity service connection.
 # Grant its identity Cognitive Services OpenAI User on the target AI resource,
 # then authorize only this pipeline to use the connection.
-# This tests sample rewrites only; it does not publish to the Store.
+# Tests sample rewrites and translations for all PDP languages; no Store publishing.
 trigger: none
 pr: none
 
@@ -48,10 +48,10 @@ extends:
       os: windows
     stages:
       - stage: TestAI
-        displayName: Test Azure OpenAI sample rewrites
+        displayName: Test Azure OpenAI rewrites and PDP language translations
         jobs:
           - job: RewriteSample
-            timeoutInMinutes: 15
+            timeoutInMinutes: 30
             templateContext:
               outputs:
                 - output: pipelineArtifact
@@ -63,7 +63,7 @@ extends:
                 persistCredentials: false
                 fetchDepth: 1
               - task: AzureCLI@2
-                displayName: Authenticate and validate sample rewrites
+                displayName: Authenticate, rewrite and translate into all PDP languages
                 inputs:
                   azureSubscription: ${{ parameters.AzureServiceConnection }}
                   scriptType: pscore

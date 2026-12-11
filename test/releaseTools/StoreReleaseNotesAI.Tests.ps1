@@ -13,11 +13,19 @@ Describe 'Store release notes AI smoke test' {
 
     BeforeEach {
         $script:outputDirectory = Join-Path $TestDrive ([guid]::NewGuid().ToString())
+        $script:pdpRoot = Join-Path $TestDrive ([guid]::NewGuid().ToString())
+        foreach ($locale in @('en-US', 'fr', 'zh-Hant')) {
+            $directory = New-Item -ItemType Directory -Path (Join-Path $pdpRoot $locale)
+            '<ProductDescription language="en-us" />' |
+                Set-Content -LiteralPath (Join-Path $directory.FullName 'PDP.xml')
+        }
+        $null = New-Item -ItemType Directory -Path (Join-Path $pdpRoot 'de')
         $script:callParameter = @{
             Endpoint = 'https://powershell-release-ai.openai.azure.com/openai/v1'
             DeploymentName = 'test-deployment'
             AccessToken = $token
             OutputDirectory = $outputDirectory
+            PdpRoot = $pdpRoot
         }
         $script:mockResponse = @{
             choices = @(
@@ -30,14 +38,42 @@ Describe 'Store release notes AI smoke test' {
                 }
             )
         }
+        $script:translationResponse = @{
+            fr = @{
+                choices = @(@{
+                    finish_reason = 'stop'
+                    message = @{
+                        content = '{"locale":"fr","versionLabel":"Version","items":[{"id":"entry-1","text":"Corriger Clear-Host dans les sessions Windows distantes depuis une plateforme non Windows (Thanks @jborean93!)"},{"id":"entry-2","text":"Exiger -FetchExternalReference pour les sch\u00e9mas Test-Json externes"}],"security":"Les derniers correctifs de s\u00e9curit\u00e9","footer":"Consultez le journal complet des modifications :"}'
+                    }
+                })
+            }
+            'zh-Hant' = @{
+                choices = @(@{
+                    finish_reason = 'stop'
+                    message = @{
+                        content = '{"locale":"zh-Hant","versionLabel":"\u7248\u672c","items":[{"id":"entry-1","text":"\u4fee\u6b63Clear-Host\u554f\u984c (Thanks @jborean93!)"},{"id":"entry-2","text":"Test-Json\u9700\u8981-FetchExternalReference"}],"security":"\u6700\u65b0\u5b89\u5168\u6027\u4fee\u6b63","footer":"\u8acb\u53c3\u95b1\u5b8c\u6574\u8b8a\u66f4\u8a18\u9304\uff1a"}'
+                    }
+                })
+            }
+        }
         $capturedResponse = $script:mockResponse
-        Mock Invoke-RestMethod -MockWith ({ $capturedResponse }.GetNewClosure())
+        $capturedTranslation = $script:translationResponse
+        Mock Invoke-RestMethod -MockWith ({
+            param($Body)
+            $payload = [System.Text.Encoding]::UTF8.GetString($Body) | ConvertFrom-Json
+            if ($payload.response_format.json_schema.name -eq 'store_release_notes_rewrite') {
+                $capturedResponse
+            } else {
+                $translationInput = $payload.messages[1].content | ConvertFrom-Json
+                $capturedTranslation[$translationInput.locale]
+            }
+        }.GetNewClosure())
     }
 
     It 'uses the deployment, Entra token and strict schema and saves a reviewable comparison without credentials' {
         & $smokeTest @callParameter
 
-        Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter {
+        Should -Invoke Invoke-RestMethod -Times 3 -Exactly -ParameterFilter {
             $payload = [System.Text.Encoding]::UTF8.GetString($Body) | ConvertFrom-Json
             $Uri -eq 'https://powershell-release-ai.openai.azure.com/openai/v1/chat/completions' -and
             $Authentication -eq 'Bearer' -and $Token -eq $script:token -and $MaximumRedirection -eq 0 -and
@@ -51,8 +87,48 @@ Describe 'Store release notes AI smoke test' {
         $comparison | Should -Match 'Human review'
         $comparison | Should -Match 'Original:.*\(#22884\)'
         $comparison | Should -Match 'Rewritten: Fix Clear-Host'
-        Get-ChildItem -LiteralPath $outputDirectory | Get-Content -Raw |
+        Get-ChildItem -LiteralPath $outputDirectory -File -Recurse | Get-Content -Raw |
             Should -Not -Match 'test-token-not-a-credential'
+    }
+
+    It 'uses PDP directory languages, preserves English and writes complete bounded UTF-8 notes for every listing' {
+        & $smokeTest @callParameter
+
+        $translations = Get-Content -LiteralPath (Join-Path $outputDirectory 'translations.json') -Raw | ConvertFrom-Json
+        ($translations.locale -join ',') | Should -BeExactly 'en-US,fr,zh-Hant'
+        $source = Get-Content -LiteralPath (Join-Path $outputDirectory 'rewritten.json') -Raw | ConvertFrom-Json
+        $english = $translations | Where-Object locale -EQ 'en-US'
+        $english.releaseNotes | Should -BeLike "*- $($source.items[0].text)*"
+        $english.releaseNotes | Should -BeLike '*- The latest security fixes*'
+        $french = $translations | Where-Object locale -EQ 'fr'
+        $french.releaseNotes | Should -Match 'Corriger Clear-Host'
+        $french.releaseNotes | Should -Not -Match 'The latest security fixes'
+        $traditional = $translations | Where-Object locale -EQ 'zh-Hant'
+        $traditional.releaseNotes | Should -Match ([regex]::Escape(([string][char]0x4fee) + [char]0x6b63 + 'Clear-Host' + [char]0x554f))
+        foreach ($translation in $translations) {
+            $translation.characterCount | Should -BeLessOrEqual 1500
+            $translation.releaseNotes.Length | Should -Be $translation.characterCount
+            $translation.releaseNotes | Should -Match 'v7\.7\.1'
+            $translation.releaseNotes | Should -Match '\(Thanks @jborean93!\)'
+            $translation.releaseNotes | Should -BeLike '*https://github.com/PowerShell/PowerShell/blob/master/CHANGELOG/7.7.md#771'
+            $fileText = Get-Content -LiteralPath (Join-Path $outputDirectory "translations\$($translation.locale).txt") -Raw -Encoding utf8
+            $fileText | Should -BeExactly $translation.releaseNotes
+        }
+        $request = Get-Content -LiteralPath (Join-Path $outputDirectory 'translation-requests\zh-Hant.json') -Raw | ConvertFrom-Json
+        $payload = $request.messages[1].content | ConvertFrom-Json
+        $payload.locale | Should -BeExactly 'zh-Hant'
+        $payload.languageName | Should -Match 'Traditional'
+        $payload.source.locale | Should -BeExactly 'en-US'
+        $payload.source.items[0].text | Should -BeExactly $source.items[0].text
+        $comparison = Get-Content -LiteralPath (Join-Path $outputDirectory 'comparison.txt') -Raw
+        $comparison | Should -Match 'Language: fr'
+        $comparison | Should -Match 'Language: zh-Hant'
+    }
+
+    It 'fails before inference if PDP discovery has no English source' {
+        Remove-Item -LiteralPath (Join-Path $pdpRoot 'en-US\PDP.xml')
+        { & $smokeTest @callParameter } | Should -Throw '*en-US source language*'
+        Should -Invoke Invoke-RestMethod -Times 0
     }
 
     It 'rejects incomplete or filtered completions: <Reason>' -TestCases @(
@@ -114,6 +190,60 @@ Describe 'Store release notes AI smoke test' {
     It 'propagates authentication and network failures without publishing output' {
         Mock Invoke-RestMethod { throw '403 Forbidden' }
         { & $smokeTest @callParameter } | Should -Throw '*403 Forbidden*'
+        $outputDirectory | Should -Not -Exist
+    }
+
+    It 'rejects invalid translated fields: <Field>' -TestCases @(
+        @{ Field = 'locale'; Text = 'de'; ExpectedError = '*JSON*' }
+        @{ Field = 'security'; Text = ''; ExpectedError = '*unsupported formatting*' }
+        @{ Field = 'versionLabel'; Text = "Version`nExtra"; ExpectedError = '*unsupported formatting*' }
+        @{ Field = 'footer'; Text = 'See https://example.com'; ExpectedError = '*unsupported formatting*' }
+    ) {
+        param($Field, $Text, $ExpectedError)
+        $content = $translationResponse.fr.choices[0].message.content | ConvertFrom-Json
+        $content.$Field = $Text
+        $translationResponse.fr.choices[0].message.content = $content | ConvertTo-Json -Depth 5
+        { & $smokeTest @callParameter } | Should -Throw $ExpectedError
+        $outputDirectory | Should -Not -Exist
+    }
+
+    It 'validates translated entries rather than accepting changed attribution or technical names: <Case>' -TestCases @(
+        @{ Case = 'attribution'; Text = 'Corriger Clear-Host'; ExpectedError = '*contributor attribution*' }
+        @{ Case = 'technical name'; Text = 'Corriger Clear-Hostile (Thanks @jborean93!)'; ExpectedError = '*technical identifier*' }
+    ) {
+        param($Text, $ExpectedError)
+        $content = $translationResponse.fr.choices[0].message.content | ConvertFrom-Json
+        $content.items[0].text = $Text
+        $translationResponse.fr.choices[0].message.content = $content | ConvertTo-Json -Depth 5
+        { & $smokeTest @callParameter } | Should -Throw $ExpectedError
+        $outputDirectory | Should -Not -Exist
+    }
+
+    It 'keeps a translation at exactly 1500 characters without adding a file newline' {
+        $content = $translationResponse.fr.choices[0].message.content | ConvertFrom-Json
+        $baseline = "$($content.versionLabel): v7.7.1`n`n- $($content.items[0].text)`n- $($content.items[1].text)" +
+            "`n- $($content.security)`n`n$($content.footer)`nhttps://github.com/PowerShell/PowerShell/blob/master/CHANGELOG/7.7.md#771"
+        $content.items[0].text += 'x' * (1500 - $baseline.Length)
+        $translationResponse.fr.choices[0].message.content = $content | ConvertTo-Json -Depth 5
+        & $smokeTest @callParameter
+        $notes = Get-Content -LiteralPath (Join-Path $outputDirectory 'translations\fr.txt') -Raw -Encoding utf8
+        $notes.Length | Should -Be 1500
+        $notes | Should -BeLike '*CHANGELOG/7.7.md#771'
+    }
+
+    It 'rejects translation expansion beyond the Store limit without truncation or partial artifacts' {
+        $content = $translationResponse.fr.choices[0].message.content | ConvertFrom-Json
+        $baseline = "$($content.versionLabel): v7.7.1`n`n- $($content.items[0].text)`n- $($content.items[1].text)" +
+            "`n- $($content.security)`n`n$($content.footer)`nhttps://github.com/PowerShell/PowerShell/blob/master/CHANGELOG/7.7.md#771"
+        $content.items[0].text += 'x' * (1501 - $baseline.Length)
+        $translationResponse.fr.choices[0].message.content = $content | ConvertTo-Json -Depth 5
+        { & $smokeTest @callParameter } | Should -Throw '*1,500-character Store limit*'
+        $outputDirectory | Should -Not -Exist
+    }
+
+    It 'fails the whole test when a later language is filtered instead of publishing English fallback' {
+        $translationResponse['zh-Hant'].choices[0].finish_reason = 'content_filter'
+        { & $smokeTest @callParameter } | Should -Throw '*complete response*'
         $outputDirectory | Should -Not -Exist
     }
 
