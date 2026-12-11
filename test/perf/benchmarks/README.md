@@ -52,6 +52,33 @@ Start-Benchmarking -Runtime <string[]> [-Filter <string[]>] [-Artifacts <string>
 ```
 Run `Get-Help Start-Benchmarking -Full` to see the description of each parameter.
 
+### Parameter binding benchmarks
+
+Filter on `*ParameterLookup*` to measure exact names, case-insensitive names,
+aliases, a unique prefix, and a missing name against 32 declared parameters.
+The benchmark uses read-only metadata, as command binding normally does,
+and reports managed allocations with `MemoryDiagnoser`.
+Compare both exact hits and fallback paths when changing name resolution.
+These are lookup-only measurements, not whole-command speedups; also measure
+script and compiled-cmdlet invocations, including heterogeneous pipeline input,
+when evaluating end-to-end binding improvements.
+
+Filter on `*ParameterBinding*` for warmed advanced-function invocations using
+canonical names, aliases, boolean-array conversion, heterogeneous property-bound
+pipeline input, and restoration of a default between pipeline records.
+Setup creates the runspace, functions, and input objects outside the measurement,
+then verifies the output count and values. Each benchmark invocation repeats its
+scenario 100 times; `OperationsPerInvoke` reports time and allocations per scenario
+(one function call, or one two-record pipeline), not per batch or pipeline record.
+These measurements include invocation and output collection overhead, not just
+the binder.
+
+Run both filters on the PR base and head using the same Release configuration,
+.NET runtime, architecture, benchmark source, and job settings. Include prefix
+and miss results even when they do not improve. Report timing uncertainty and
+managed allocations separately, and do not treat short-run timing differences
+as established end-to-end gains.
+
 ### Formatting workloads
 
 The standalone [`Measure-Formatting.ps1`](../Measure-Formatting.ps1) measures
