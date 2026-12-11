@@ -299,7 +299,7 @@ namespace PSTests.Sequential
         }
 
         [Fact]
-        public void TestPulseDuringActivePulseTriggersFollowUpPulseWithoutBlockingCaller()
+        public void TestPulseDuringActivePulseReturnsWithoutBlocking()
         {
             TimeSpan waitTimeout = TimeSpan.FromSeconds(15);
 
@@ -315,7 +315,7 @@ namespace PSTests.Sequential
                 PSEventSubscriber subscriber = runspace.Events.SubscribeEvent(
                     source: null,
                     eventName: null,
-                    sourceIdentifier: "ActivePulseRePulseTest",
+                    sourceIdentifier: "ActivePulseNonBlockingTest",
                     data: null,
                     handlerDelegate: (_, _) =>
                     {
@@ -330,7 +330,7 @@ namespace PSTests.Sequential
                 try
                 {
                     runspace.Events.GenerateEvent(
-                        "ActivePulseRePulseTest",
+                        "ActivePulseNonBlockingTest",
                         sender: null,
                         args: Array.Empty<object>(),
                         extraData: null,
@@ -360,6 +360,68 @@ namespace PSTests.Sequential
         }
 
         [Fact]
+        public void TestReleasePulsePipelineProcessesDeferredRePulseRequest()
+        {
+            TimeSpan waitTimeout = TimeSpan.FromSeconds(15);
+
+            using (var runspace = (RunspaceBase)RunspaceFactory.CreateRunspace())
+            {
+                runspace.Open();
+
+                using var eventProcessed = new ManualResetEventSlim(false);
+                PSEventSubscriber subscriber = runspace.Events.SubscribeEvent(
+                    source: null,
+                    eventName: null,
+                    sourceIdentifier: "ReleasePulseRePulseTest",
+                    data: null,
+                    handlerDelegate: (_, _) => eventProcessed.Set(),
+                    supportEvent: false,
+                    forwardEvent: false,
+                    shouldQueueAndProcessInExecutionThread: true);
+
+                var pendingPulse = (PipelineBase)runspace.CreatePipeline("0");
+                pendingPulse.IsPulsePipeline = true;
+
+                try
+                {
+                    // Simulate a reserved pulse pipeline before it enters RunningPipelines
+                    // (or after removal and before ReleasePulsePipeline).
+                    PropertyInfo pulseProperty = typeof(RunspaceBase).GetProperty(
+                        nameof(RunspaceBase.PulsePipeline),
+                        BindingFlags.Instance | BindingFlags.NonPublic);
+                    Assert.NotNull(pulseProperty);
+                    pulseProperty.SetValue(runspace, pendingPulse);
+
+                    runspace.Events.GenerateEvent(
+                        "ReleasePulseRePulseTest",
+                        sender: null,
+                        args: Array.Empty<object>(),
+                        extraData: null,
+                        processInCurrentThread: true,
+                        waitForCompletionInCurrentThread: false);
+
+                    Assert.False(eventProcessed.IsSet);
+                    Assert.Same(pendingPulse, runspace.PulsePipeline);
+
+                    // Releasing ownership must queue the deferred follow-up pulse and process the event
+                    // without another explicit Pulse() call.
+                    runspace.ReleasePulsePipeline(pendingPulse);
+                    pendingPulse.Dispose();
+
+                    Assert.True(eventProcessed.Wait(waitTimeout), "Timed out waiting for ReleasePulsePipeline to process deferred event.");
+                    Assert.True(SpinWait.SpinUntil(() => runspace.PulsePipeline == null, waitTimeout), "Timed out waiting for PulsePipeline to clear.");
+                }
+                finally
+                {
+                    runspace.ReleasePulsePipeline(pendingPulse);
+                    pendingPulse.Dispose();
+                    runspace.Events.UnsubscribeEvent(subscriber);
+                    runspace.Close();
+                }
+            }
+        }
+
+        [Fact]
         public void TestAvailabilityChangedBusyEventDoesNotTriggerRedundantFollowUpPulse()
         {
             TimeSpan waitTimeout = TimeSpan.FromSeconds(15);
@@ -370,6 +432,7 @@ namespace PSTests.Sequential
 
                 using var eventProcessed = new ManualResetEventSlim(false);
                 using var firstCycleCompleted = new ManualResetEventSlim(false);
+                using var extraBusyObserved = new ManualResetEventSlim(false);
                 int busyCount = 0;
 
                 PSEventSubscriber subscriber = runspace.Events.SubscribeEvent(
@@ -388,7 +451,8 @@ namespace PSTests.Sequential
                     {
                         // Synchronously generating an event inside AvailabilityChanged(Busy) must
                         // be drained by the active pulse without scheduling redundant follow-up pulses.
-                        if (Interlocked.Increment(ref busyCount) == 1)
+                        int count = Interlocked.Increment(ref busyCount);
+                        if (count == 1)
                         {
                             runspace.Events.GenerateEvent(
                                 "BusyEventNoLoopTest",
@@ -397,6 +461,10 @@ namespace PSTests.Sequential
                                 extraData: null,
                                 processInCurrentThread: true,
                                 waitForCompletionInCurrentThread: false);
+                        }
+                        else
+                        {
+                            extraBusyObserved.Set();
                         }
                     }
                     else if (args.RunspaceAvailability == RunspaceAvailability.Available)
@@ -413,6 +481,7 @@ namespace PSTests.Sequential
                     Assert.True(eventProcessed.Wait(waitTimeout), "Timed out waiting for event generated during Busy callback.");
                     Assert.True(firstCycleCompleted.Wait(waitTimeout), "Timed out waiting for pulse cycle completion.");
                     Assert.True(SpinWait.SpinUntil(() => runspace.PulsePipeline == null, waitTimeout), "Timed out waiting for PulsePipeline to clear.");
+                    Assert.False(extraBusyObserved.Wait(TimeSpan.FromMilliseconds(200)), "Unexpected redundant follow-up pulse observed.");
                     Assert.Equal(1, Volatile.Read(ref busyCount));
                 }
                 finally
