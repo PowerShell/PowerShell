@@ -1086,14 +1086,6 @@ namespace System.Management.Automation.Runspaces
             }
         }
 
-        internal bool IsPulsePipelineRunning()
-        {
-            lock (_pipelineListLock)
-            {
-                return RunningPipelines.Count > 0 && ((PipelineBase)RunningPipelines[0]).IsPulsePipeline;
-            }
-        }
-
         internal bool TryGetRunningPipelineState(out Pipeline currentPipeline, out bool isPulsePipeline)
         {
             lock (_pipelineListLock)
