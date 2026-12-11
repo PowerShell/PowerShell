@@ -43,7 +43,7 @@ Describe 'Store release notes AI smoke test' {
                 choices = @(@{
                     finish_reason = 'stop'
                     message = @{
-                        content = '{"locale":"fr","versionLabel":"Version","items":[{"id":"entry-1","text":"Corriger Clear-Host dans les sessions Windows distantes depuis une plateforme non Windows (Thanks @jborean93!)"},{"id":"entry-2","text":"Exiger -FetchExternalReference pour les sch\u00e9mas Test-Json externes"}],"security":"Les derniers correctifs de s\u00e9curit\u00e9","footer":"Consultez le journal complet des modifications :"}'
+                        content = '{"locale":"fr","versionLabel":"Version","items":[{"id":"entry-1","text":"Corriger Clear-Host dans les sessions Windows distantes depuis une plateforme non Windows"},{"id":"entry-2","text":"Exiger -FetchExternalReference pour les sch\u00e9mas Test-Json externes"}],"security":"Les derniers correctifs de s\u00e9curit\u00e9","footer":"Consultez le journal complet des modifications :"}'
                     }
                 })
             }
@@ -51,7 +51,7 @@ Describe 'Store release notes AI smoke test' {
                 choices = @(@{
                     finish_reason = 'stop'
                     message = @{
-                        content = '{"locale":"zh-Hant","versionLabel":"\u7248\u672c","items":[{"id":"entry-1","text":"\u4fee\u6b63Clear-Host\u554f\u984c (Thanks @jborean93!)"},{"id":"entry-2","text":"Test-Json\u9700\u8981-FetchExternalReference"}],"security":"\u6700\u65b0\u5b89\u5168\u6027\u4fee\u6b63","footer":"\u8acb\u53c3\u95b1\u5b8c\u6574\u8b8a\u66f4\u8a18\u9304\uff1a"}'
+                        content = '{"locale":"zh-Hant","versionLabel":"\u7248\u672c","items":[{"id":"entry-1","text":"\u4fee\u6b63Clear-Host\u554f\u984c"},{"id":"entry-2","text":"Test-Json\u9700\u8981-FetchExternalReference"}],"security":"\u6700\u65b0\u5b89\u5168\u6027\u4fee\u6b63","footer":"\u8acb\u53c3\u95b1\u5b8c\u6574\u8b8a\u66f4\u8a18\u9304\uff1a"}'
                     }
                 })
             }
@@ -121,7 +121,8 @@ Describe 'Store release notes AI smoke test' {
         $payload.source.locale | Should -BeExactly 'en-US'
         $payload.protectedIdentifiers | Should -Contain 'Test-Json'
         $payload.protectedIdentifiers | Should -Contain '-FetchExternalReference'
-        $payload.source.items[0].text | Should -BeExactly $source.items[0].text
+        $payload.source.items[0].text | Should -BeExactly ($source.items[0].text -replace ' \(Thanks @jborean93!\)', '')
+        $payload.source.items[0].text | Should -Not -Match '@jborean93'
         $comparison = Get-Content -LiteralPath (Join-Path $outputDirectory 'comparison.txt') -Raw
         $comparison | Should -Match 'Language: fr'
         $comparison | Should -Match 'Language: zh-Hant'
@@ -210,7 +211,7 @@ Describe 'Store release notes AI smoke test' {
     }
 
     It 'validates translated entries rather than accepting changed attribution or technical names: <Case>' -TestCases @(
-        @{ Case = 'attribution'; Text = 'Corriger Clear-Host'; ExpectedError = '*contributor attribution*' }
+        @{ Case = 'attribution'; Text = 'Corriger Clear-Host (Merci @jborean93!)'; ExpectedError = '*contributor attribution*' }
         @{ Case = 'technical name'; Text = 'Corriger Clear-Hostile (Thanks @jborean93!)'; ExpectedError = '*technical identifier*' }
     ) {
         param($Text, $ExpectedError)
@@ -223,7 +224,7 @@ Describe 'Store release notes AI smoke test' {
 
     It 'keeps a translation at exactly 1500 characters without adding a file newline' {
         $content = $translationResponse.fr.choices[0].message.content | ConvertFrom-Json
-        $baseline = "$($content.versionLabel): v7.7.1`n`n- $($content.items[0].text)`n- $($content.items[1].text)" +
+        $baseline = "$($content.versionLabel): v7.7.1`n`n- $($content.items[0].text) (Thanks @jborean93!)`n- $($content.items[1].text)" +
             "`n- $($content.security)`n`n$($content.footer)`nhttps://github.com/PowerShell/PowerShell/blob/master/CHANGELOG/7.7.md#771"
         $content.items[0].text += 'x' * (1500 - $baseline.Length)
         $translationResponse.fr.choices[0].message.content = $content | ConvertTo-Json -Depth 5
@@ -235,7 +236,7 @@ Describe 'Store release notes AI smoke test' {
 
     It 'rejects translation expansion beyond the Store limit without truncation or partial artifacts' {
         $content = $translationResponse.fr.choices[0].message.content | ConvertFrom-Json
-        $baseline = "$($content.versionLabel): v7.7.1`n`n- $($content.items[0].text)`n- $($content.items[1].text)" +
+        $baseline = "$($content.versionLabel): v7.7.1`n`n- $($content.items[0].text) (Thanks @jborean93!)`n- $($content.items[1].text)" +
             "`n- $($content.security)`n`n$($content.footer)`nhttps://github.com/PowerShell/PowerShell/blob/master/CHANGELOG/7.7.md#771"
         $content.items[0].text += 'x' * (1501 - $baseline.Length)
         $translationResponse.fr.choices[0].message.content = $content | ConvertTo-Json -Depth 5

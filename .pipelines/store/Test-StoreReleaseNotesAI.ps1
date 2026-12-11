@@ -105,7 +105,7 @@ function Test-StoreNotesText {
 }
 
 function Test-StoreNotesItem {
-    param([object[]]$Item, [object[]]$OriginalItem)
+    param([object[]]$Item, [object[]]$OriginalItem, [switch]$ExcludeCredit)
 
     if ($Item.Count -ne $OriginalItem.Count) {
         throw 'Azure OpenAI changed the number of entries.'
@@ -125,8 +125,12 @@ function Test-StoreNotesItem {
                 throw "Entry '$($original.id)' changed technical identifier '$($identifier.Groups[1].Value)'."
             }
         }
+        $attributionSource = $original.text
+        if ($ExcludeCredit) {
+            $attributionSource = $attributionSource -creplace '\s*\(Thanks @[^)]+\)', ''
+        }
         foreach ($pattern in @('\(Thanks @[^)]+\)', '@[a-zA-Z0-9-]+')) {
-            $expectedAttribution = [regex]::Matches($original.text, $pattern).Value -join ','
+            $expectedAttribution = [regex]::Matches($attributionSource, $pattern).Value -join ','
             $actualAttribution = [regex]::Matches($text, $pattern).Value -join ','
             if ($actualAttribution -cne $expectedAttribution) {
                 throw "Entry '$($original.id)' changed contributor attribution."
@@ -240,6 +244,10 @@ $source = @{
     security = 'The latest security fixes'
     footer = 'Please see the full changelog for additional details:'
 }
+$translationSource = $source.Clone()
+$translationSource.items = @($rewritten.items | ForEach-Object {
+    @{ id = $_.id; text = ($_.text -creplace '\s*\(Thanks @[^)]+\)', '').Trim() }
+})
 $translationInstruction = @'
 Translate the English PowerShell release notes in source into the requested locale.
 Use languageName to distinguish regional and script variants, especially zh-Hans
@@ -250,8 +258,8 @@ Keep all cmdlet, parameter, API, and feature names unchanged.
 Preserve every protectedIdentifiers string exactly. Do not join technical names to
 hyphens, suffixes, or compound words: write "Schemas fuer Test-Json", not
 "Test-Json-Schemas". Rephrase the surrounding language instead.
-Preserve contributor acknowledgments exactly, including their English Thanks text
-and @usernames; do not translate, remove, or add contributor acknowledgments.
+Contributor credits are omitted from source and restored by the caller afterward.
+Do not add contributor acknowledgments or @usernames.
 Return exactly one item per source item, in the same order, with unchanged ids.
 Each string must be a nonempty single line without surrounding whitespace.
 Do not add Markdown, backticks, bullet prefixes, PR numbers, URLs, or extra fields.
@@ -284,9 +292,16 @@ foreach ($locale in $locales) {
             locale = $locale
             languageName = $languages[$locale]
             protectedIdentifiers = $protectedIdentifiers
-            source = $source
+            source = $translationSource
         } -ResponseSchema $translationSchema -SchemaName "store_release_notes_$locale"
         $textPart = $translationResult.Content
+        Test-StoreNotesItem -Item $textPart.items -OriginalItem $sample.items -ExcludeCredit
+        for ($index = 0; $index -lt $sample.items.Count; $index++) {
+            $credit = [regex]::Matches($sample.items[$index].text, '\(Thanks @[^)]+\)').Value -join ' '
+            if (-not [string]::IsNullOrEmpty($credit)) {
+                $textPart.items[$index].text += " $credit"
+            }
+        }
         Test-StoreNotesItem -Item $textPart.items -OriginalItem $sample.items
         $translationRequests[$locale] = $translationResult.Request
     }
