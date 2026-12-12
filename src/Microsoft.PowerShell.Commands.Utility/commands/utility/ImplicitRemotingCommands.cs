@@ -12,6 +12,7 @@ using System.Management.Automation.Internal;
 using System.Management.Automation.Language;
 using System.Management.Automation.Remoting;
 using System.Management.Automation.Runspaces;
+using System.Management.Automation.Security;
 using System.Reflection;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
@@ -240,10 +241,18 @@ namespace Microsoft.PowerShell.Commands
         {
             ScriptBlock script = this.Context.Engine.ParseScriptBlock(importModuleScript, false);
             Collection<PSObject> results = script.Invoke(manifestFile, this.Session, this.Prefix, _disableNameChecking);
-            Dbg.Assert(results != null, "Import-Module should always succeed");
-            Dbg.Assert(results.Count == 1, "Import-Module should always succeed");
-            Dbg.Assert(results[0].BaseObject is PSModuleInfo, "Import-Module should always succeed");
-            return (PSModuleInfo)(results[0].BaseObject);
+            if (results.Count != 1 || results[0].BaseObject is not PSModuleInfo module)
+            {
+                // Import-Module has already written its own errors to the error stream, so just fail clearly here.
+                ThrowTerminatingError(new ErrorRecord(
+                    new PSInvalidOperationException(StringUtil.Format(ImplicitRemotingStrings.ImportPSSessionModuleImportFailed, manifestFile)),
+                    nameof(ImplicitRemotingStrings.ImportPSSessionModuleImportFailed),
+                    ErrorCategory.InvalidOperation,
+                    manifestFile));
+                return null;
+            }
+
+            return module;
         }
 
         #endregion
@@ -291,6 +300,39 @@ namespace Microsoft.PowerShell.Commands
                 string errMsg = StringUtil.Format(SessionStateStrings.GetContent_TailAndHeadCannotCoexist, nameof(Module), nameof(FullyQualifiedModule));
                 ErrorRecord error = new(new InvalidOperationException(errMsg), "ModuleAndFullyQualifiedModuleCannotBeSpecifiedTogether", ErrorCategory.InvalidOperation, null);
                 ThrowTerminatingError(error);
+            }
+
+            // The generated proxy module calls .NET methods, which ConstrainedLanguage (and NoLanguage under WDAC Enforce) blocks.
+            SystemEnforcementMode lockdown = SystemPolicy.GetSystemLockdownPolicy();
+            if (Context.LanguageMode == PSLanguageMode.ConstrainedLanguage ||
+                (Context.LanguageMode == PSLanguageMode.NoLanguage && lockdown == SystemEnforcementMode.Enforce))
+            {
+                if (lockdown == SystemEnforcementMode.Audit)
+                {
+                    SystemPolicy.LogWDACAuditMessage(
+                        context: Context,
+                        title: ImplicitRemotingStrings.ImportPSSessionLogTitle,
+                        message: ImplicitRemotingStrings.ImportPSSessionLogMessage,
+                        fqid: "ImportPSSessionCmdletDisabled",
+                        dropIntoDebugger: true);
+                }
+                else
+                {
+                    // Under WDAC Enforce the module runs in FullLanguage only if signed by a trusted signer,
+                    // and GenerateProxyModule signs only when -Certificate is given and the policy is Restricted/AllSigned.
+                    ExecutionPolicy executionPolicy = SecuritySupport.GetExecutionPolicy(Utils.DefaultPowerShellShellID);
+                    bool moduleWillBeSigned = Certificate != null &&
+                        (executionPolicy == ExecutionPolicy.Restricted || executionPolicy == ExecutionPolicy.AllSigned);
+
+                    if (lockdown != SystemEnforcementMode.Enforce || !moduleWillBeSigned)
+                    {
+                        ThrowTerminatingError(new ErrorRecord(
+                            new PSNotSupportedException(ImplicitRemotingStrings.ImportPSSessionNotSupportedInConstrainedLanguage),
+                            nameof(ImplicitRemotingStrings.ImportPSSessionNotSupportedInConstrainedLanguage),
+                            ErrorCategory.PermissionDenied,
+                            targetObject: null));
+                    }
+                }
             }
 
             DirectoryInfo moduleDirectory = PathUtils.CreateTemporaryDirectory();
