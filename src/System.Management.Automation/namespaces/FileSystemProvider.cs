@@ -2469,6 +2469,16 @@ namespace Microsoft.PowerShell.Commands
 
                 if (ShouldProcess(resource, action))
                 {
+                    if (!Platform.IsWindows)
+                    {
+                        WriteError(new ErrorRecord(
+                            new PlatformNotSupportedException(FileSystemProviderStrings.JunctionNotSupported),
+                            "JunctionNotSupported",
+                            ErrorCategory.NotImplemented,
+                            path));
+                        return;
+                    }
+                    
                     bool isDirectory = false;
                     string strTargetPath = value?.ToString();
 
