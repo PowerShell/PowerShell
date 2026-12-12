@@ -24,7 +24,9 @@ namespace System.Management.Automation.Remoting
         // data to the client until the client sends a receive request.
         private bool _isRequestPending;
         private readonly object _syncObject;
+#pragma warning disable CA2213 // Disposable fields should be disposed - disposed in DoClose() and WaitForPendingRequests()
         private readonly ManualResetEvent _waitHandle;
+#pragma warning restore CA2213 // https://github.com/PowerShell/PowerShell/issues/15803
         private readonly Dictionary<Guid, WSManPluginServerTransportManager> _activeCmdTransportManagers;
         private bool _isClosed;
         // used to keep track of last error..this will be used
