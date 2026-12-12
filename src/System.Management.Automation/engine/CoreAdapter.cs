@@ -5425,6 +5425,13 @@ namespace System.Management.Automation
                 return text.InnerText;
             }
 
+            // A <!DOCTYPE> has no children or text, so the checks below would
+            // turn it into an empty string. Return the node itself instead.
+            if (node is XmlDocumentType)
+            {
+                return node;
+            }
+
             XmlAttributeCollection nodeAttributes = node.Attributes;
 
             // A node with attributes should not be simplified
