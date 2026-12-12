@@ -270,7 +270,7 @@ namespace System.Management.Automation
                     // are ~700 proxy commands, downloading help for all the commands and searching in that
                     // content takes a lot of time (in the order of 30 minutes) for their scenarios.
                     result = sb.GetHelpInfo(_context, commandInfo, searchOnlyContent, HelpSystem.ScriptBlockTokenCache,
-                        out helpFile, out helpUriFromDotLink);
+                        HelpSystem.IncludeUnknownSections, out helpFile, out helpUriFromDotLink);
 
                     if (!string.IsNullOrEmpty(helpUriFromDotLink))
                     {
