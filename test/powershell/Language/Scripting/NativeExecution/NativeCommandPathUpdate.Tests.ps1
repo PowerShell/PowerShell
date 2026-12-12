@@ -67,10 +67,19 @@ function UpdatePackageManager {
         [Parameter(ParameterSetName = 'Remove')]
         [switch] $Remove,
 
+        [ValidateSet('Machine', 'User')]
+        [string] $Target = 'Machine',
+
         [string] $Name
     )
 
-    $regKeyPath = 'HKLM:\Software\Microsoft\Command Processor\KnownPackageManagers'
+    $regKeyPath = if ($Target -eq 'User') {
+        'HKCU:\Software\Microsoft\PowerShell\KnownPackageManagers'
+    }
+    else {
+        'HKLM:\Software\Microsoft\Command Processor\KnownPackageManagers'
+    }
+
     $keyExists = Test-Path -Path $regKeyPath
     if (-not $keyExists) {
         Write-Host -ForegroundColor Cyan "The registry key 'KnownPackageManagers' doesn't exist."
@@ -352,6 +361,98 @@ Describe "Path update for package managers" -tags @('CI', 'RequireAdminOnWindows
 
                 if ($oldSysPath -ne $null) {
                     RestoreEnvPath -Target 'Machine' -ValueKind $oldSysPath.Kind -LiteralValue $oldSysPath.Value
+                }
+            }
+        }
+
+        It "Test when neither User nor System Path is changed" {
+            $oldProcPath, $newProcPath = pwsh -noprofile -c {
+                $oldPath = $env:Path
+
+                ## Print help message and exit.
+                testexe -h > $null
+
+                $newPath = $env:Path
+                $oldPath, $newPath
+            }
+
+            $newProcPath | Should -Be $oldProcPath -Because "'testexe -h' doesn't change the env Path."
+        }
+    }
+}
+
+Describe "Path update for per-user package managers" -tags @('CI') {
+
+    ## Add the executable name to the PowerShell-owned per-user list of package managers.
+    Context "Add 'testexe' to the per-user list and test 'Path Update'" {
+        BeforeAll {
+            UpdatePackageManager -Add -Name 'testexe' -Target 'User'
+        }
+
+        AfterAll {
+            UpdatePackageManager -Remove -Name 'testexe' -Target 'User'
+        }
+
+        It "Test when only User Path is changed" {
+            try {
+                $oldUserPath = GetEnvPathLiteralValue -Target 'User'
+
+                $oldProcPath, $newProcPath = pwsh -noprofile -c {
+                    $oldPath = $env:Path
+
+                    ## New item 'X:\not-exist-user-path' will be appended to User Path.
+                    testexe -updateuserpath
+
+                    $newPath = $env:Path
+                    $oldPath, $newPath
+                }
+
+                $newProcPath.Length | Should -BeGreaterThan $oldProcPath.Length -Because "Path should be updated. The new path item added to 'User Path' should be appended to 'Process Path'."
+                $newProcPath.IndexOf($oldProcPath) | Should -Be 0 -Because "Path should be updated. The new path item added to 'User Path' should be appended to 'Process Path'."
+
+                $newItem = $newProcPath.SubString($oldProcPath.Length)
+                if ($oldProcPath.EndsWith(';')) {
+                    $newItem | Should -Be 'X:\not-exist-user-path'
+                }
+                else {
+                    $newItem | Should -Be ';X:\not-exist-user-path'
+                }
+            }
+            finally {
+                if ($oldUserPath -ne $null) {
+                    RestoreEnvPath -Target 'User' -ValueKind $oldUserPath.Kind -LiteralValue $oldUserPath.Value
+                }
+            }
+        }
+
+        It "Test when the User Path is prepended" {
+            try {
+                $oldUserPath = GetEnvPathLiteralValue -Target 'User'
+
+                $oldProcPath, $newProcPath = pwsh -noprofile -c {
+                    $oldPath = $env:Path
+
+                    ## New item 'X:\not-exist-user-path' will be prepended to User Path, which is how 'uv tool update-shell' behaves.
+                    testexe -prependuserpath
+
+                    $newPath = $env:Path
+                    $oldPath, $newPath
+                }
+
+                $newProcPath.Length | Should -BeGreaterThan $oldProcPath.Length -Because "Path should be updated. The new path item prepended to 'User Path' should be appended to 'Process Path'."
+                $newProcPath.IndexOf($oldProcPath) | Should -Be 0 -Because "Path should be updated. The new path item prepended to 'User Path' should be appended to 'Process Path'."
+
+                $newItem = $newProcPath.SubString($oldProcPath.Length)
+                if ($oldProcPath.EndsWith(';')) {
+                    $newItem | Should -Be 'X:\not-exist-user-path'
+                }
+                else {
+                    $newItem | Should -Be ';X:\not-exist-user-path'
+                }
+            }
+            finally {
+                if ($oldUserPath -ne $null) {
+                    RestoreEnvPath -Target 'User' -ValueKind $oldUserPath.Kind -LiteralValue $oldUserPath.Value
                 }
             }
         }
