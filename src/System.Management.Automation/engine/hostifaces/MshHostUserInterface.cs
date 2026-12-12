@@ -296,6 +296,11 @@ namespace System.Management.Automation.Host
             /// Style for debug messages.
             /// </summary>
             Debug,
+
+            /// <summary>
+            /// Style for information messages.
+            /// </summary>
+            Information,
         }
 
         /// <summary>
@@ -333,6 +338,8 @@ namespace System.Management.Automation.Host
                     return psstyle.Formatting.Verbose;
                 case FormatStyle.Debug:
                     return psstyle.Formatting.Debug;
+                case FormatStyle.Information:
+                    return psstyle.Formatting.Information;
                 default:
                     return string.Empty;
             }
