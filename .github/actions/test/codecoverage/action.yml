@@ -8,6 +8,7 @@ runs:
   using: composite
   steps:
     - name: Record missing coverage as a failed suite
+      if: always()
       shell: pwsh
       env:
         COVERAGE_SUITE: ${{ inputs.suite }}
