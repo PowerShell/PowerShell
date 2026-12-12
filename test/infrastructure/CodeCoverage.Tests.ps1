@@ -223,6 +223,59 @@ Describe 'CI .NET code coverage' {
             }
         }
 
+        Context 'Suite artifact finalization' {
+            BeforeEach {
+                $script:artifactEnvironment = @{}
+                foreach ($name in 'GITHUB_SHA', 'GITHUB_RUN_ID', 'GITHUB_RUN_ATTEMPT', 'RUNNER_OS', 'RUNNER_ARCH') {
+                    $script:artifactEnvironment[$name] = [System.Environment]::GetEnvironmentVariable($name)
+                }
+                $env:GITHUB_SHA = 'a' * 40
+                $env:GITHUB_RUN_ID = '123'
+                $env:GITHUB_RUN_ATTEMPT = '2'
+                $env:RUNNER_OS = 'Linux'
+                $env:RUNNER_ARCH = 'X64'
+                $script:artifactDirectory = Join-Path $TestDrive 'suite-artifact'
+            }
+
+            AfterEach {
+                foreach ($name in $script:artifactEnvironment.Keys) {
+                    [System.Environment]::SetEnvironmentVariable($name, $script:artifactEnvironment[$name])
+                }
+            }
+
+            It 'publishes a failed current attempt when setup fails before creating coverage' {
+                Complete-CodeCoverageArtifact -Suite xunit -OutputDirectory $artifactDirectory
+                $data = Get-Content (Join-Path $artifactDirectory 'coverage.json') -Raw | ConvertFrom-Json -AsHashtable
+                $data.Passed | Should -BeFalse
+                $data.RunAttempt | Should -Be '2'
+                $data.Files.Count | Should -Be 0
+                $change = @{ TestCommit = $env:GITHUB_SHA; DiffBase = $env:GITHUB_SHA; ChangedFile = @() }
+                $failedReport = Join-Path $TestDrive 'failed-report'
+                { Write-CodeCoverageReport -InputDirectory $artifactDirectory -OutputDirectory $failedReport `
+                    -ExpectedRun 'Linux/X64/xunit' -Change $change } | Should -Throw '*0 missing and 1 failed suites*'
+                Get-Content (Join-Path $failedReport 'summary.md') -Raw | Should -Match 'INCOMPLETE'
+            }
+
+            It 'preserves a measured current record but replaces an earlier successful attempt' {
+                $null = New-Item -ItemType Directory -Path $artifactDirectory -Force
+                $path = Join-Path $artifactDirectory 'coverage.json'
+                $data = @{
+                    Commit = $env:GITHUB_SHA; RunId = '123'; RunAttempt = '2'; Suite = 'xunit'; Passed = $true
+                    Files = @{ 'src/Sample.cs' = @{ '1' = $true } }
+                }
+                $data | ConvertTo-Json -Depth 6 | Set-Content $path
+                $original = Get-Content $path -Raw
+                Complete-CodeCoverageArtifact -Suite xunit -OutputDirectory $artifactDirectory
+                Get-Content $path -Raw | Should -BeExactly $original
+                $data.RunAttempt = '1'
+                $data | ConvertTo-Json -Depth 6 | Set-Content $path
+                Complete-CodeCoverageArtifact -Suite xunit -OutputDirectory $artifactDirectory
+                $failed = Get-Content $path -Raw | ConvertFrom-Json
+                $failed.Passed | Should -BeFalse
+                $failed.RunAttempt | Should -Be '2'
+            }
+        }
+
         Context 'PR coverage comment' {
             BeforeEach {
                 $script:commentEnvironment = @{}
@@ -279,6 +332,18 @@ Describe 'CI .NET code coverage' {
                 $publishedComment.body | Should -Match '\[CI run and coverage report download\]\(https://github.example/owner/repo/actions/runs/123\)'
                 Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter {
                     $Method -eq 'Post' -and $Uri -eq 'https://api.github.example/repos/owner/repo/issues/42/comments'
+                }
+            }
+
+            It 'skips an ambiguous fork fallback without posting to other base branches' {
+                $commentRun.pull_requests = @()
+                Mock Invoke-RestMethod {
+                    ,@(@{ number = 42 }, @{ number = 43 })
+                } -ParameterFilter { $Uri -like '*/commits/head/pulls?*' }
+                Publish-CodeCoverageComment -ReportDirectory $commentDirectory -RunId 123 -RunAttempt 2
+                $publishedComment | Should -BeNullOrEmpty
+                Should -Invoke Invoke-RestMethod -Times 0 -Exactly -ParameterFilter {
+                    $Uri -like '*/pulls/42' -or $Uri -like '*/pulls/43' -or $Method -in 'Post', 'Patch'
                 }
             }
 

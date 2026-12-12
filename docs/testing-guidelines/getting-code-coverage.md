@@ -40,7 +40,7 @@ this denominator.
 The job summary shows current total coverage, per-run coverage, and coverage of
 added/modified executable C# lines using the same collected data. When no C# files
 changed, patch coverage is labeled **not applicable** and total coverage is still
-shown. Download the `codecoverage-report` artifact
+shown. Download the `codecoverage-report-<attempt>` artifact for the current run attempt
 and open `index.html` for the PR diff: covered executable lines are green,
 uncovered executable lines are red, unknown C# coverage is yellow, and
 non-executable lines, removed lines, and PowerShell changes are neutral.
@@ -54,6 +54,9 @@ for fork PRs, skips closed PRs and superseded heads, and prevents an older repor
 from replacing a newer one. Automatic comments become active once the publisher
 workflow is present on the default branch. The HTML colored diff remains in the
 downloadable artifact because GitHub comments cannot render its coverage colors.
+Cancelled runs, repositories excluded by `PR-CI`, and attempts that did not produce
+their own report do not publish comments. If a fork commit lookup matches multiple
+PRs, publishing is skipped rather than sending one merge's report to other PRs.
 
 Base coverage and the before/after coverage delta are explicitly **unavailable**:
 tests run only once and CI does not retain a historical baseline. Patch coverage
@@ -71,11 +74,14 @@ Artifacts are scoped to the same workflow run and tested commit; missing or fail
 suites produce an explicitly incomplete report and fail the aggregate job.
 Rerunning failed jobs retains coverage from successful suites in earlier attempts
 of that same run, without rerunning those tests. Each rerun replaces its suite's
-artifact, and the aggregate report is replaced as well. The summary records each
+artifact. If setup or collection fails before producing coverage, a failed
+current-attempt suite record replaces any earlier successful artifact.
+Aggregate report names include the producing attempt, so a failed rerun cannot
+publish an old report as new. The summary records each
 suite's attempt; invalid or future attempts, other runs/commits, and duplicate
 suites are rejected.
 Only platform/architecture/suite artifacts are downloaded as aggregate inputs;
-the generated `codecoverage-report` is excluded, including on reruns.
+the generated `codecoverage-report-<attempt>` is excluded, including on reruns.
 
 The platform workflows remain available for push/manual runs. PR triggers now
 live in `pr-ci.yml`, allowing one aggregate to depend on all six runner variants

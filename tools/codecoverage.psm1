@@ -690,7 +690,7 @@ function Write-CodeCoverageReport {
     $null = $markdown.AppendLine()
     $null = $markdown.AppendLine('PowerShell-only changes still collect C# execution coverage from Pester and xUnit. Their causal effect cannot be separated from existing coverage in a single run.')
     $null = $markdown.AppendLine()
-    $null = $markdown.AppendLine('Download the **codecoverage-report** artifact and open **index.html** for the green/red coverage-annotated code diff, including PowerShell changes (neutral because only .NET is instrumented). **coverage.json** contains the aggregate executable-line map.')
+    $null = $markdown.AppendLine("Download the **codecoverage-report-$currentAttempt** artifact and open **index.html** for the green/red coverage-annotated code diff, including PowerShell changes (neutral because only .NET is instrumented). **coverage.json** contains the aggregate executable-line map.")
     $markdown.ToString() | Set-Content -LiteralPath (Join-Path $OutputDirectory 'summary.md')
     $html.ToString() | Set-Content -LiteralPath (Join-Path $OutputDirectory 'index.html')
     $files | ConvertTo-Json -Depth 8 -Compress | Set-Content -LiteralPath (Join-Path $OutputDirectory 'coverage.json')
@@ -701,6 +701,47 @@ function Write-CodeCoverageReport {
     if ($missing.Count -or $failed.Count) {
         throw "Incomplete coverage: $($missing.Count) missing and $($failed.Count) failed suites."
     }
+}
+
+function Complete-CodeCoverageArtifact {
+    <#
+    .SYNOPSIS
+        Replaces retained coverage with a failed suite record when collection failed.
+    .DESCRIPTION
+        Called before suite artifact upload, including after setup or test failures.
+        A current failure record prevents reuse of an earlier successful attempt.
+    .PARAMETER Suite
+        Unique test suite identifier.
+    .PARAMETER OutputDirectory
+        Directory uploaded as this suite's coverage artifact.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] [string] $Suite,
+        [string] $OutputDirectory = (Join-Path $env:GITHUB_WORKSPACE 'coverage')
+    )
+
+    $path = Join-Path $OutputDirectory 'coverage.json'
+    if (Test-Path -LiteralPath $path -PathType Leaf) {
+        $coverage = Get-Content -LiteralPath $path -Raw -ErrorAction Stop | ConvertFrom-Json
+        if ($coverage.Commit -eq $env:GITHUB_SHA -and $coverage.RunId -eq $env:GITHUB_RUN_ID -and
+            $coverage.RunAttempt -eq $env:GITHUB_RUN_ATTEMPT -and $coverage.Suite -eq $Suite) {
+            return
+        }
+    }
+
+    Write-Warning "No current coverage record for $Suite; publishing a failed suite."
+    $null = New-Item -ItemType Directory -Path $OutputDirectory -Force
+    @{
+        Commit = $env:GITHUB_SHA
+        RunId = $env:GITHUB_RUN_ID
+        RunAttempt = $env:GITHUB_RUN_ATTEMPT
+        Platform = $env:RUNNER_OS
+        Architecture = $env:RUNNER_ARCH
+        Suite = $Suite
+        Passed = $false
+        Files = @{}
+    } | ConvertTo-Json -Depth 8 -Compress | Set-Content -LiteralPath $path -ErrorAction Stop
 }
 
 function Publish-CodeCoverageReport {
@@ -766,6 +807,10 @@ function Publish-CodeCoverageComment {
         $pullRequests = @(
             Invoke-RestMethod @request -Uri "$api/commits/$($run.head_sha)/pulls?per_page=100" | ForEach-Object { $_ }
         )
+        if ($pullRequests.Count -gt 1) {
+            Write-Warning 'Skipping coverage comment: ambiguous originating PR in commit lookup.'
+            return
+        }
     }
 
     if (-not $pullRequests.Count) {
@@ -822,4 +867,4 @@ function Publish-CodeCoverageComment {
     }
 }
 
-Export-ModuleMember -Function Get-CodeCoverageChange, Invoke-CodeCoverageTest, Invoke-CodeCoverageXUnit, Publish-CodeCoverageReport, Publish-CodeCoverageComment
+Export-ModuleMember -Function Get-CodeCoverageChange, Invoke-CodeCoverageTest, Invoke-CodeCoverageXUnit, Complete-CodeCoverageArtifact, Publish-CodeCoverageReport, Publish-CodeCoverageComment

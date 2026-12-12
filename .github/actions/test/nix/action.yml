@@ -173,6 +173,7 @@ runs:
       suite: "${{ inputs.purpose }}-${{ inputs.tagSet }}"
 
   - name: Convert, Publish, and Upload Pester Test Results
+    if: always()
     uses: "./.github/actions/test/process-pester-results"
     with:
       name: "${{ runner.os }}-${{ runner.arch }}-${{ inputs.purpose }}-${{ inputs.tagSet }}"
