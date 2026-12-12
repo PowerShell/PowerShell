@@ -7,6 +7,38 @@ Describe "Packaging Module Functions" {
         Import-Module $PSScriptRoot/../../tools/packaging/packaging.psm1 -Force
     }
 
+    Context "Windows application icons" {
+        It "Should include standard Hi-DPI sizes for <IconName>" -TestCases @(
+            @{ IconName = "Powershell_black.ico" }
+            @{ IconName = "Powershell_av_colors.ico" }
+            @{ IconName = "Powershell_avatar.ico" }
+        ) {
+            param($IconName)
+
+            $iconBytes = [System.IO.File]::ReadAllBytes((Join-Path $PSScriptRoot "../../assets/$IconName"))
+            $iconCount = [System.BitConverter]::ToUInt16($iconBytes, 4)
+            $iconSizes = foreach ($index in 0..($iconCount - 1)) {
+                $entryOffset = 6 + ($index * 16)
+                $width = $iconBytes[$entryOffset]
+                $height = $iconBytes[$entryOffset + 1]
+                if ($width -eq 0) { $width = 256 }
+                if ($height -eq 0) { $height = 256 }
+                "$width x $height"
+            }
+
+            $iconSizes | Should -Contain "256 x 256"
+            $iconSizes | Should -Contain "128 x 128"
+            $iconSizes | Should -Contain "64 x 64"
+            $iconSizes | Should -Contain "96 x 96"
+            $iconSizes | Should -Contain "40 x 40"
+            $iconSizes | Should -Contain "48 x 48"
+            $iconSizes | Should -Contain "20 x 20"
+            $iconSizes | Should -Contain "32 x 32"
+            $iconSizes | Should -Contain "24 x 24"
+            $iconSizes | Should -Contain "16 x 16"
+        }
+    }
+
     Context "Global tool nuspec metadata" {
         It "Should leave owners empty in the <TemplateName> template" -TestCases @(
             @{ TemplateName = "GlobalToolNuSpec" }
