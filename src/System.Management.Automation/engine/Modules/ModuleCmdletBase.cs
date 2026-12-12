@@ -1104,9 +1104,11 @@ namespace Microsoft.PowerShell.Commands
             }
         }
 
-        private static ErrorRecord CreateModuleNotFoundError(string modulePath)
+        private ErrorRecord CreateModuleNotFoundError(string modulePath)
         {
-            string errorMessage = StringUtil.Format(Modules.ModuleNotFoundForGetModule, modulePath);
+            // Name whichever parameter the user actually passed the path to.
+            string parameterName = this is GetModuleCommand { FullyQualifiedName: not null } ? "FullyQualifiedName" : "Name";
+            string errorMessage = StringUtil.Format(Modules.ModuleNotFoundForGetModule, modulePath, parameterName);
             FileNotFoundException fnf = new FileNotFoundException(errorMessage);
             ErrorRecord er = new ErrorRecord(fnf, "Modules_ModuleNotFoundForGetModule", ErrorCategory.ResourceUnavailable, modulePath);
             return er;
