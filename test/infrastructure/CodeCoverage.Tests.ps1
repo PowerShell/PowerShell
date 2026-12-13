@@ -292,7 +292,8 @@ Describe 'CI .NET code coverage' {
                 $script:commentRun = @{
                     event = 'pull_request'; path = '.github/workflows/pr-ci.yml'
                     status = 'completed'; run_attempt = 2; head_sha = 'head'
-                    head_repository = @{ full_name = 'fork/repo' }
+                    head_repository = @{ full_name = 'fork/repo'; owner = @{ login = 'fork' } }
+                    head_branch = 'feature/coverage'
                     pull_requests = @(@{ number = 42 })
                     html_url = 'https://github.example/owner/repo/actions/runs/123'
                 }
@@ -311,7 +312,7 @@ Describe 'CI .NET code coverage' {
                     switch -Wildcard ($Uri) {
                         '*/actions/runs/123' { return $script:commentRun }
                         '*/pulls/42' { return $script:commentPullRequest }
-                        '*/commits/head/pulls?*' { return ,@(@{ number = 42 }) }
+                        '*/pulls?state=open&head=fork%3Afeature%2Fcoverage&per_page=100&page=1' { return ,@(@{ number = 42 }) }
                         '*/issues/42/comments?*' { return ,$script:existingComments }
                         default { throw "Unexpected API request: $Uri" }
                     }
@@ -324,8 +325,15 @@ Describe 'CI .NET code coverage' {
                 }
             }
 
-            It 'posts incomplete coverage and a report link for a fork PR without an event PR association' {
+            It 'posts incomplete coverage for a fork PR with <Association> associations' -TestCases @(
+                @{ Association = 'empty' }
+                @{ Association = 'null' }
+            ) {
+                param($Association)
                 $commentRun.pull_requests = @()
+                if ($Association -eq 'null') {
+                    $commentRun.pull_requests = $null
+                }
                 Publish-CodeCoverageComment -ReportDirectory $commentDirectory -RunId 123 -RunAttempt 2
                 $publishedComment.body | Should -Match '\*\*INCOMPLETE: missing suites'
                 $publishedComment.body | Should -Match 'coverage-run:123:2'
@@ -335,15 +343,65 @@ Describe 'CI .NET code coverage' {
                 }
             }
 
-            It 'skips an ambiguous fork fallback without posting to other base branches' {
+            It 'skips ambiguous PRs from <Source> without posting to other base branches' -TestCases @(
+                @{ Source = 'workflow run' }
+                @{ Source = 'head branch lookup' }
+            ) {
+                param($Source)
                 $commentRun.pull_requests = @()
+                if ($Source -eq 'workflow run') {
+                    $commentRun.pull_requests = @(@{ number = 42 }, @{ number = 43 })
+                }
                 Mock Invoke-RestMethod {
                     ,@(@{ number = 42 }, @{ number = 43 })
-                } -ParameterFilter { $Uri -like '*/commits/head/pulls?*' }
+                } -ParameterFilter { $Uri -like '*/pulls?state=open&head=*' }
                 Publish-CodeCoverageComment -ReportDirectory $commentDirectory -RunId 123 -RunAttempt 2
                 $publishedComment | Should -BeNullOrEmpty
                 Should -Invoke Invoke-RestMethod -Times 0 -Exactly -ParameterFilter {
                     $Uri -like '*/pulls/42' -or $Uri -like '*/pulls/43' -or $Method -in 'Post', 'Patch'
+                }
+            }
+
+            It 'paginates the fork head lookup before checking ambiguity' {
+                $commentRun.pull_requests = @()
+                Mock Invoke-RestMethod {
+                    ,@(1..100 | ForEach-Object { @{ number = $_ } })
+                } -ParameterFilter { $Uri -like '*/pulls?state=open&head=*&page=1' }
+                Mock Invoke-RestMethod {
+                    ,@(@{ number = 101 })
+                } -ParameterFilter { $Uri -like '*/pulls?state=open&head=*&page=2' }
+                Publish-CodeCoverageComment -ReportDirectory $commentDirectory -RunId 123 -RunAttempt 2
+                $publishedComment | Should -BeNullOrEmpty
+                Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter {
+                    $Uri -like '*/pulls?state=open&head=*&page=2'
+                }
+                Should -Invoke Invoke-RestMethod -Times 0 -Exactly -ParameterFilter { $Method -in 'Post', 'Patch' }
+            }
+
+            It 'skips a fork run without matching open PRs' {
+                $commentRun.pull_requests = @()
+                Mock Invoke-RestMethod { ,@() } -ParameterFilter { $Uri -like '*/pulls?state=open&head=*' }
+                Publish-CodeCoverageComment -ReportDirectory $commentDirectory -RunId 123 -RunAttempt 2
+                $publishedComment | Should -BeNullOrEmpty
+                Should -Invoke Invoke-RestMethod -Times 0 -Exactly -ParameterFilter {
+                    $Uri -like '*/pulls/42' -or $Method -in 'Post', 'Patch'
+                }
+            }
+
+            It 'skips a fork lookup when its <Field> is missing' -TestCases @(
+                @{ Field = 'owner' }
+                @{ Field = 'branch' }
+            ) {
+                param($Field)
+                $commentRun.pull_requests = @()
+                if ($Field -eq 'owner') {
+                    $commentRun.head_repository.owner.login = $null
+                } else {
+                    $commentRun.head_branch = $null
+                }
+                Publish-CodeCoverageComment -ReportDirectory $commentDirectory -RunId 123 -RunAttempt 2
+                Should -Invoke Invoke-RestMethod -Times 0 -Exactly -ParameterFilter {
+                    $Uri -like '*/pulls*' -or $Method -in 'Post', 'Patch'
                 }
             }
 
@@ -374,12 +432,18 @@ Describe 'CI .NET code coverage' {
                 $publishedComment | Should -BeNullOrEmpty
             }
 
-            It 'does not publish for a closed, superseded or mismatched PR: <Reason>' -TestCases @(
-                @{ Reason = 'closed' }
-                @{ Reason = 'head' }
-                @{ Reason = 'repository' }
+            It 'does not publish for a closed, superseded or mismatched PR: <Reason>, fallback <Fallback>' -TestCases @(
+                @{ Reason = 'closed'; Fallback = $false }
+                @{ Reason = 'head'; Fallback = $false }
+                @{ Reason = 'repository'; Fallback = $false }
+                @{ Reason = 'closed'; Fallback = $true }
+                @{ Reason = 'head'; Fallback = $true }
+                @{ Reason = 'repository'; Fallback = $true }
             ) {
-                param($Reason)
+                param($Reason, $Fallback)
+                if ($Fallback) {
+                    $commentRun.pull_requests = @()
+                }
                 switch ($Reason) {
                     closed { $commentPullRequest.state = 'closed' }
                     head { $commentPullRequest.head.sha = 'new-head' }

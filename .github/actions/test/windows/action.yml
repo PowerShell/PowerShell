@@ -124,6 +124,6 @@ runs:
     if: always()
     uses: "./.github/actions/test/process-pester-results"
     with:
-      name: "${{ runner.os }}-${{ runner.arch }}-${{ inputs.purpose }}-${{ inputs.tagSet }}"
+      name: "${{ runner.os }}-${{ runner.arch }}-${{ inputs.purpose }}-${{ inputs.tagSet }}-attempt-${{ github.run_attempt }}"
       testResultsFolder: ${{ runner.workspace }}\testResults
       ctrfFolder: "${{ inputs.ctrfFolder }}"

@@ -55,8 +55,11 @@ from replacing a newer one. Automatic comments become active once the publisher
 workflow is present on the default branch. The HTML colored diff remains in the
 downloadable artifact because GitHub comments cannot render its coverage colors.
 Cancelled runs, repositories excluded by `PR-CI`, and attempts that did not produce
-their own report do not publish comments. If a fork commit lookup matches multiple
-PRs, publishing is skipped rather than sending one merge's report to other PRs.
+their own report do not publish comments. When the run has no PR association,
+the publisher lists open PRs by the run's head owner and branch, then validates
+the exact head SHA and repository. Multiple candidates from either the run or
+the branch lookup skip publishing rather than sending one merge's report to
+other PRs.
 
 Base coverage and the before/after coverage delta are explicitly **unavailable**:
 tests run only once and CI does not retain a historical baseline. Patch coverage
@@ -76,6 +79,9 @@ Rerunning failed jobs retains coverage from successful suites in earlier attempt
 of that same run, without rerunning those tests. Each rerun replaces its suite's
 artifact. If setup or collection fails before producing coverage, a failed
 current-attempt suite record replaces any earlier successful artifact.
+Pester result artifacts include the run attempt in their names, so retries can
+publish results without colliding with earlier attempts. Coverage suite artifact
+names remain stable so aggregation retains successful suites and replaces retries.
 Aggregate report names include the producing attempt, so a failed rerun cannot
 publish an old report as new. The summary records each
 suite's attempt; invalid or future attempts, other runs/commits, and duplicate

@@ -801,16 +801,31 @@ function Publish-CodeCoverageComment {
         return
     }
 
-    $pullRequests = @($run.pull_requests)
+    $pullRequests = @($run.pull_requests | Where-Object { $null -ne $_ })
     if (-not $pullRequests.Count) {
-        # workflow_run can omit pull_requests for fork PRs.
-        $pullRequests = @(
-            Invoke-RestMethod @request -Uri "$api/commits/$($run.head_sha)/pulls?per_page=100" | ForEach-Object { $_ }
-        )
-        if ($pullRequests.Count -gt 1) {
-            Write-Warning 'Skipping coverage comment: ambiguous originating PR in commit lookup.'
+        # Fork runs can lack both workflow_run and commit-to-PR associations.
+        if (-not $run.head_repository.owner.login -or -not $run.head_branch) {
+            Write-Warning 'Skipping coverage comment: originating head owner or branch is missing.'
             return
         }
+
+        $head = [uri]::EscapeDataString("$($run.head_repository.owner.login):$($run.head_branch)")
+        $pullRequests = @(
+            $page = 1
+            do {
+                $batch = @(
+                    Invoke-RestMethod @request -Uri "$api/pulls?state=open&head=$head&per_page=100&page=$page" |
+                        ForEach-Object { $_ }
+                )
+                $batch
+                $page++
+            } while ($batch.Count -eq 100)
+        )
+    }
+
+    if ($pullRequests.Count -gt 1) {
+        Write-Warning 'Skipping coverage comment: ambiguous originating PR.'
+        return
     }
 
     if (-not $pullRequests.Count) {
