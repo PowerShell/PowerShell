@@ -266,6 +266,12 @@ namespace PSTests.Parallel
 
         private sealed class TestJob : Job2
         {
+            public override bool HasMoreData => Output.Count > 0;
+
+            public override string Location => "test";
+
+            public override string StatusMessage => string.Empty;
+
             internal List<string> Operations { get; } = new List<string>();
 
             internal List<bool> AsyncOperations { get; } = new List<bool>();
@@ -277,14 +283,6 @@ namespace PSTests.Parallel
             internal bool DeferStart { get; set; }
 
             internal Exception StartError { get; set; }
-
-            public override bool HasMoreData => Output.Count > 0;
-
-            public override string Location => "test";
-
-            public override string StatusMessage => string.Empty;
-
-            internal void ChangeState(JobState state) => SetJobState(state, null);
 
             public override void StartJob()
             {
@@ -305,14 +303,6 @@ namespace PSTests.Parallel
                     CompleteStart();
                 }
             }
-
-            internal void CompleteStart()
-            {
-                ChangeState(StartError == null ? JobState.Running : JobState.Failed);
-                NotifyStartCompleted();
-            }
-
-            internal void NotifyStartCompleted() => OnStartJobCompleted(new AsyncCompletedEventArgs(StartError, false, null));
 
             public override void SuspendJob() => CompleteOperation("Suspend", JobState.Suspended, false, OnSuspendJobCompleted);
 
@@ -357,6 +347,16 @@ namespace PSTests.Parallel
                 Reason = reason;
                 StopJobAsync();
             }
+
+            internal void ChangeState(JobState state) => SetJobState(state, null);
+
+            internal void CompleteStart()
+            {
+                ChangeState(StartError == null ? JobState.Running : JobState.Failed);
+                NotifyStartCompleted();
+            }
+
+            internal void NotifyStartCompleted() => OnStartJobCompleted(new AsyncCompletedEventArgs(StartError, false, null));
 
             private void CompleteOperation(string operation, JobState state, bool asynchronous, Action<AsyncCompletedEventArgs> notify)
             {
