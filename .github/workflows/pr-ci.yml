@@ -108,7 +108,7 @@ jobs:
   coverage:
     name: Aggregate .NET coverage
     needs: [changes, windows, linux, macos]
-    if: always() && needs.changes.result == 'success'
+    if: ${{ !cancelled() && needs.changes.result == 'success' }}
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout tested commit and history

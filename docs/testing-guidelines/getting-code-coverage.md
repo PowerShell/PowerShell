@@ -79,7 +79,7 @@ Rerunning failed jobs retains coverage from successful suites in earlier attempt
 of that same run, without rerunning those tests. Each rerun replaces its suite's
 artifact. If setup or collection fails before producing coverage, a failed
 current-attempt suite record replaces any earlier successful artifact.
-Pester result artifacts include the run attempt in their names, so retries can
+Pester and xUnit result artifacts include the run attempt in their names, so retries can
 publish results without colliding with earlier attempts. Coverage suite artifact
 names remain stable so aggregation retains successful suites and replaces retries.
 Aggregate report names include the producing attempt, so a failed rerun cannot
@@ -88,6 +88,7 @@ suite's attempt; invalid or future attempts, other runs/commits, and duplicate
 suites are rejected.
 Only platform/architecture/suite artifacts are downloaded as aggregate inputs;
 the generated `codecoverage-report-<attempt>` is excluded, including on reruns.
+Aggregation runs after suite failures, but skips cancelled workflow runs.
 
 The platform workflows remain available for push/manual runs. PR triggers now
 live in `pr-ci.yml`, allowing one aggregate to depend on all six runner variants
