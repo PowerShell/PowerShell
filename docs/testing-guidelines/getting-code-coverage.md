@@ -93,6 +93,7 @@ Aggregation runs after suite failures, but skips cancelled workflow runs.
 The platform workflows remain available for push/manual runs. PR triggers now
 live in `pr-ci.yml`, allowing one aggregate to depend on all six runner variants
 without rerunning tests or looking up artifacts in another workflow run.
+Coverage does not broaden the shared source-change filters used by CodeQL.
 Repository branch protection rules that match the old standalone job names
 must be updated for the `PR-CI` reusable-workflow job names.
 
