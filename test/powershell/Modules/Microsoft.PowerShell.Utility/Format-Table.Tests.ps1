@@ -998,3 +998,111 @@ Describe 'Table color tests' -Tag 'CI' {
         }
     }
 }
+
+Describe "Format-Table with expression based EntrySelectedBy in a TableRowEntry" -Tags "CI" {
+    BeforeAll {
+        $formatFilePath = Join-Path $TestDrive 'TableEntrySelectedBy.format.ps1xml'
+        $xmlContent = @'
+<?xml version="1.0" encoding="UTF-8" ?>
+<Configuration>
+    <ViewDefinitions>
+        <View>
+            <Name>TableEntrySelectedBy</Name>
+            <ViewSelectedBy>
+                <TypeName>TableEntrySelectedByTest</TypeName>
+            </ViewSelectedBy>
+            <TableControl>
+                <TableHeaders>
+                    <TableColumnHeader>
+                        <Label>Name</Label>
+                    </TableColumnHeader>
+                </TableHeaders>
+                <TableRowEntries>
+                    <TableRowEntry>
+                        <TableColumnItems>
+                            <TableColumnItem>
+                                <PropertyName>Name</PropertyName>
+                            </TableColumnItem>
+                        </TableColumnItems>
+                    </TableRowEntry>
+                    <TableRowEntry>
+                        <EntrySelectedBy>
+                            <SelectionCondition>
+                                <TypeName>TableEntrySelectedByTest</TypeName>
+                                <ScriptBlock>$_.Value -lt 50</ScriptBlock>
+                            </SelectionCondition>
+                        </EntrySelectedBy>
+                        <TableColumnItems>
+                            <TableColumnItem>
+                                <ScriptBlock>'ScriptBlock:' + $_.Name</ScriptBlock>
+                            </TableColumnItem>
+                        </TableColumnItems>
+                    </TableRowEntry>
+                    <TableRowEntry>
+                        <EntrySelectedBy>
+                            <SelectionCondition>
+                                <TypeName>TableEntrySelectedByTest</TypeName>
+                                <PropertyName>Flag</PropertyName>
+                            </SelectionCondition>
+                        </EntrySelectedBy>
+                        <TableColumnItems>
+                            <TableColumnItem>
+                                <ScriptBlock>'Property:' + $_.Name</ScriptBlock>
+                            </TableColumnItem>
+                        </TableColumnItems>
+                    </TableRowEntry>
+                </TableRowEntries>
+            </TableControl>
+        </View>
+    </ViewDefinitions>
+</Configuration>
+'@
+
+        Set-Content -Path $formatFilePath -Value $xmlContent
+        $iss = [initialsessionstate]::CreateDefault2()
+        $iss.Formats.Add($formatFilePath)
+        $rs = [runspacefactory]::CreateRunspace($iss)
+        $rs.Open()
+
+        $script = {
+            param([bool] $Deserialize)
+
+            $PSStyle.OutputRendering = 'PlainText'
+            $objects = @(
+                [pscustomobject]@{ PSTypeName = 'TableEntrySelectedByTest'; Name = 'Big'; Value = 1000; Flag = $false }
+                [pscustomobject]@{ PSTypeName = 'TableEntrySelectedByTest'; Name = 'Small'; Value = 10; Flag = $false }
+                [pscustomobject]@{ PSTypeName = 'TableEntrySelectedByTest'; Name = 'Flagged'; Value = 1000; Flag = $true }
+            )
+
+            if ($Deserialize) {
+                $objects = $objects | ForEach-Object {
+                    [System.Management.Automation.PSSerializer]::Deserialize([System.Management.Automation.PSSerializer]::Serialize($_))
+                }
+            }
+
+            $objects | Format-Table | Out-String -Width 80
+        }
+    }
+
+    AfterAll {
+        $rs.Dispose()
+    }
+
+    It 'Selects each row entry by evaluating its condition against the current object (deserialized: <Deserialize>)' -TestCases @(
+        @{ Deserialize = $false }
+        @{ Deserialize = $true }
+    ) {
+        param($Deserialize)
+
+        $ps = [powershell]::Create($rs)
+        try {
+            $output = $ps.AddScript($script).AddArgument($Deserialize).Invoke()
+            $ps.Streams.Error | Should -BeNullOrEmpty
+            $lines = ($output -split '\r?\n').Trim() | Where-Object { $_ }
+            $lines | Should -BeExactly @('Name', '----', 'Big', 'ScriptBlock:Small', 'Property:Flagged')
+        }
+        finally {
+            $ps.Dispose()
+        }
+    }
+}

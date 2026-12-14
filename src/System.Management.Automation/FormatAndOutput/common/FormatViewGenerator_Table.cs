@@ -387,7 +387,7 @@ namespace Microsoft.PowerShell.Commands.Internal.Format
 
             foreach (TableRowDefinition x in tableBody.optionalDefinitionList)
             {
-                if (match.PerfectMatch(new TypeMatchItem(x, x.appliesTo)))
+                if (match.PerfectMatch(new TypeMatchItem(x, x.appliesTo, so)))
                 {
                     matchingRowDefinition = x;
                     break;
@@ -405,7 +405,7 @@ namespace Microsoft.PowerShell.Commands.Internal.Format
 
                     foreach (TableRowDefinition x in tableBody.optionalDefinitionList)
                     {
-                        if (match.PerfectMatch(new TypeMatchItem(x, x.appliesTo)))
+                        if (match.PerfectMatch(new TypeMatchItem(x, x.appliesTo, so)))
                         {
                             matchingRowDefinition = x;
                             break;
