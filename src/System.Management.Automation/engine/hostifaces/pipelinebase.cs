@@ -1064,6 +1064,13 @@ namespace System.Management.Automation.Runspaces
                         _errorStream.DataReady -= OnErrorStreamDataReady;
                         _errorStream.Close();
 
+                        if (IsPulsePipeline)
+                        {
+                            InputStream.Dispose();
+                            OutputStream.Dispose();
+                            _errorStream.Dispose();
+                        }
+
                         _executionEventQueue.Clear();
                     }
                 }
