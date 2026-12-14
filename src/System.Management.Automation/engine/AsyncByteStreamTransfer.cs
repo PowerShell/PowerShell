@@ -16,7 +16,7 @@ namespace System.Management.Automation;
 /// </summary>
 internal sealed class AsyncByteStreamTransfer : IDisposable
 {
-    private const int DefaultBufferSize = 16 * 1024;
+    private const int DefaultBufferSize = 64 * 1024;
 
     private readonly BytePipe _bytePipe;
 
@@ -54,7 +54,6 @@ internal sealed class AsyncByteStreamTransfer : IDisposable
             destinationStream = await _destinationPipe.GetStream(_cts.Token);
             buffer = ArrayPool<byte>.Shared.Rent(DefaultBufferSize);
 
-            bool destinationClosed = false;
             while (true)
             {
                 int bytesRead = await stream.ReadAsync(buffer.AsMemory(0, DefaultBufferSize), _cts.Token);
@@ -63,21 +62,7 @@ internal sealed class AsyncByteStreamTransfer : IDisposable
                     break;
                 }
 
-                if (destinationClosed)
-                {
-                    continue;
-                }
-
-                try
-                {
-                    // Keep writes synchronous so an early-exiting native consumer reports a broken pipe.
-                    destinationStream.Write(buffer.AsSpan(0, bytesRead));
-                }
-                catch (IOException)
-                {
-                    // Drain remaining output so the producer can exit without blocking on its stdout pipe.
-                    destinationClosed = true;
-                }
+                destinationStream.Write(buffer.AsSpan(0, bytesRead));
             }
         }
         catch (IOException)
