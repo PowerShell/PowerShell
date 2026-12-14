@@ -450,7 +450,9 @@ Describe 'Store release notes AI content review' {
             $payload.messages.Count -eq 2 -and $payload.response_format.json_schema.strict -eq $true -and
             $payload.response_format.json_schema.name -eq 'store_release_notes_content_review' -and
             $payload.response_format.json_schema.schema.properties.reviews.items.properties.issues.items.properties.itemId.enum -contains 'entry-2' -and
-            $data.originalItems.Count -eq 2 -and $data.originalItems[1].text -cmatch '^Require `-FetchExternalReference`' -and
+            $data.listings[0].expectedItems.Count -eq 2 -and
+            $data.listings[0].expectedItems[1].text -cmatch '^Require `-FetchExternalReference`' -and
+            $data.listings[1].expectedItems.Count -eq 1 -and $data.listings[1].expectedItems[0].id -ceq 'entry-1' -and
             ($data.listings.locale -join ',') -ceq 'en-US,fr' -and $data.listings[1].omittedIds[0] -ceq 'entry-2'
         }
         $report = Get-Content -LiteralPath (Join-Path $reviewOutput 'content-review.json') -Raw | ConvertFrom-Json
