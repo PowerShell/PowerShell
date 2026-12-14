@@ -1045,10 +1045,14 @@ namespace System.Management.Automation
             {
                 try
                 {
-                    if (File.Exists(s_cacheStoreLocation))
+                    if (!File.Exists(s_cacheStoreLocation))
                     {
-                        return Deserialize(s_cacheStoreLocation);
+                        // There is no cache yet, e.g. no process with this $PSHOME has saved one. Waiting won't
+                        // make it appear, so don't retry.
+                        break;
                     }
+
+                    return Deserialize(s_cacheStoreLocation);
                 }
                 catch (Exception e)
                 {
@@ -1064,7 +1068,10 @@ namespace System.Management.Automation
                 }
 
                 retryCount -= 1;
-                Thread.Sleep(25); // Sleep a bit to give time for another process to finish writing the cache
+                if (retryCount > 0)
+                {
+                    Thread.Sleep(25); // Sleep a bit to give time for another process to finish writing the cache
+                }
             } while (retryCount > 0);
 
             return new AnalysisCacheData
