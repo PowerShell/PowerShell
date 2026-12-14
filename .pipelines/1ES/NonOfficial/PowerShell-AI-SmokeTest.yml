@@ -4,7 +4,7 @@
 # Queue manually after creating an ARM workload-identity service connection.
 # Grant its identity Cognitive Services OpenAI User on the target AI resource,
 # then authorize only this pipeline to use the connection.
-# Tests a pinned changelog and translations for all PDP languages; no Store publishing.
+# Tests a pinned changelog, translations and a fresh model content review; no Store publishing.
 trigger: none
 pr: none
 
@@ -69,6 +69,7 @@ extends:
                 - output: pipelineArtifact
                   targetPath: $(Build.ArtifactStagingDirectory)\ai-smoke-test
                   artifactName: ai-smoke-test
+                  condition: and(succeededOrFailed(), eq(variables['StoreNotesGenerated'], 'true'))
                 - output: pipelineArtifact
                   targetPath: $(Build.ArtifactStagingDirectory)\ai-smoke-diagnostics
                   artifactName: ai-smoke-diagnostics
@@ -113,6 +114,7 @@ extends:
                             -DiagnosticDirectory '$(Build.ArtifactStagingDirectory)\ai-smoke-diagnostics' `
                             -ChangelogPath $changelogPath `
                             -ReleaseTag $env:AI_RELEASE_TAG
+                        Write-Host '##vso[task.setvariable variable=StoreNotesGenerated]true'
                     } finally {
                         $secureToken.Dispose()
                     }
@@ -122,3 +124,36 @@ extends:
                   AI_CHANGELOG_COMMIT: ${{ parameters.ChangelogCommit }}
                   AI_CHANGELOG_PATH: ${{ parameters.ChangelogPath }}
                   AI_RELEASE_TAG: ${{ parameters.ReleaseTag }}
+              - task: AzureCLI@2
+                displayName: Check release-note accuracy with Azure OpenAI
+                inputs:
+                  azureSubscription: ${{ parameters.AzureServiceConnection }}
+                  scriptType: pscore
+                  scriptLocation: inlineScript
+                  visibleAzLogin: false
+                  inlineScript: |
+                    $ErrorActionPreference = 'Stop'
+                    . '$(Build.SourcesDirectory)\tools\buildCommon\startNativeExecution.ps1'
+                    $accessToken = Start-NativeExecution {
+                        az account get-access-token --resource https://cognitiveservices.azure.com/ --query accessToken --output tsv
+                    }
+                    if ([string]::IsNullOrWhiteSpace($accessToken)) {
+                        throw 'Azure CLI did not return a Cognitive Services access token.'
+                    }
+                    Write-Host "##vso[task.setsecret]$accessToken"
+                    $secureToken = ConvertTo-SecureString -String $accessToken -AsPlainText -Force
+                    Remove-Variable accessToken
+                    try {
+                        & '$(Build.SourcesDirectory)\.pipelines\store\Test-StoreReleaseNotesAIContent.ps1' `
+                            -Endpoint $env:AI_ENDPOINT `
+                            -DeploymentName $env:AI_DEPLOYMENT `
+                            -AccessToken $secureToken `
+                            -InputDirectory '$(Build.ArtifactStagingDirectory)\ai-smoke-test' `
+                            -OutputDirectory '$(Build.ArtifactStagingDirectory)\ai-smoke-test\review' `
+                            -DiagnosticDirectory '$(Build.ArtifactStagingDirectory)\ai-smoke-diagnostics'
+                    } finally {
+                        $secureToken.Dispose()
+                    }
+                env:
+                  AI_ENDPOINT: ${{ parameters.Endpoint }}
+                  AI_DEPLOYMENT: ${{ parameters.DeploymentName }}

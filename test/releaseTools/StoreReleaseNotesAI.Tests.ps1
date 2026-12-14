@@ -374,3 +374,144 @@ Describe 'Store release notes AI smoke test' {
         Should -Invoke Invoke-RestMethod -Times 0
     }
 }
+
+Describe 'Store release notes AI content review' {
+    BeforeAll {
+        $script:contentTest = Join-Path $PSScriptRoot '..\..\.pipelines\store\Test-StoreReleaseNotesAIContent.ps1'
+        $script:generator = Join-Path $PSScriptRoot '..\..\.pipelines\store\Get-StoreReleaseNotes.ps1'
+        $script:reviewToken = [System.Net.NetworkCredential]::new('test', 'test-token-not-a-credential').SecurePassword
+    }
+
+    AfterAll {
+        $reviewToken.Dispose()
+    }
+
+    BeforeEach {
+        $script:reviewInput = Join-Path $TestDrive ([guid]::NewGuid().ToString())
+        $script:reviewOutput = Join-Path $TestDrive ([guid]::NewGuid().ToString())
+        $script:reviewDiagnostic = Join-Path $TestDrive ([guid]::NewGuid().ToString())
+        $null = New-Item -ItemType Directory -Path (Join-Path $reviewInput 'translations')
+        $sourcePath = Join-Path $reviewInput 'source-changelog.md'
+        @'
+## [7.7.0-rc.1]
+### Engine Updates and Fixes
+- Require `-FetchExternalReference` to resolve external `Test-Json` schema references (#28205)
+### General Cmdlet Updates and Fixes
+- Fix `Clear-Host` for remote Windows session from a non-Windows platform (#28116) (Thanks @jborean93!)
+### Tests
+- Excluded test fix (#99) (Thanks @test-author!)
+'@ | Set-Content -LiteralPath $sourcePath
+        $source = & $generator -ChangelogPath $sourcePath -ReleaseTag 'v7.7.0-rc.1' -AsObject
+        @{
+            releaseTag = $source.ReleaseTag
+            changelogLink = $source.ChangelogLink
+            eligibleEntryCount = $source.Items.Count
+            changelogSha256 = (Get-FileHash -LiteralPath $sourcePath -Algorithm SHA256).Hash
+        } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $reviewInput 'source.json')
+        $english = & $generator -ChangelogPath $sourcePath -ReleaseTag $source.ReleaseTag
+        $french = "Version: $($source.ReleaseTag)`n`n- Corriger Clear-Host pour une session Windows distante depuis une plateforme non Windows (Thanks @jborean93!)" +
+            "`n- Les derniers correctifs de securite`n`nConsultez le journal complet :`n$($source.ChangelogLink)"
+        $listings = @(
+            @{ locale = 'en-US'; releaseNotes = $english; characterCount = $english.Length; includedIds = @('entry-1', 'entry-2'); omittedIds = @() }
+            @{ locale = 'fr'; releaseNotes = $french; characterCount = $french.Length; includedIds = @('entry-1'); omittedIds = @('entry-2') }
+        )
+        ConvertTo-Json -InputObject $listings -Depth 5 |
+            Set-Content -LiteralPath (Join-Path $reviewInput 'translations.json')
+        foreach ($listing in $listings) {
+            $listing.releaseNotes | Set-Content -LiteralPath (Join-Path $reviewInput "translations\$($listing.locale).txt") -Encoding utf8 -NoNewline
+        }
+        $script:reviewParameter = @{
+            Endpoint = 'https://powershell-release-ai.openai.azure.com/openai/v1'
+            DeploymentName = 'test-deployment'
+            AccessToken = $reviewToken
+            InputDirectory = $reviewInput
+            OutputDirectory = $reviewOutput
+            DiagnosticDirectory = $reviewDiagnostic
+        }
+        $script:reviewResponse = @{
+            choices = @(@{
+                finish_reason = 'stop'
+                message = @{
+                    content = '{"reviews":[{"locale":"en-US","passed":true,"issues":[]},{"locale":"fr","passed":true,"issues":[]}]}'
+                }
+            })
+        }
+        $capturedReview = $script:reviewResponse
+        Mock Invoke-RestMethod -MockWith ({ $capturedReview }.GetNewClosure())
+    }
+
+    It 'makes one fresh authenticated call with original entries, final files and intentional omissions, and saves a full review' {
+        & $contentTest @reviewParameter
+        Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter {
+            $payload = [System.Text.Encoding]::UTF8.GetString($Body) | ConvertFrom-Json
+            $data = $payload.messages[1].content | ConvertFrom-Json
+            $Uri -eq 'https://powershell-release-ai.openai.azure.com/openai/v1/chat/completions' -and
+            $Authentication -eq 'Bearer' -and $Token -eq $script:reviewToken -and $MaximumRedirection -eq 0 -and
+            $payload.messages.Count -eq 2 -and $payload.response_format.json_schema.strict -eq $true -and
+            $payload.response_format.json_schema.name -eq 'store_release_notes_content_review' -and
+            $payload.response_format.json_schema.schema.properties.reviews.items.properties.issues.items.properties.itemId.enum -contains 'entry-2' -and
+            $data.originalItems.Count -eq 2 -and $data.originalItems[1].text -cmatch '^Require `-FetchExternalReference`' -and
+            ($data.listings.locale -join ',') -ceq 'en-US,fr' -and $data.listings[1].omittedIds[0] -ceq 'entry-2'
+        }
+        $report = Get-Content -LiteralPath (Join-Path $reviewOutput 'content-review.json') -Raw | ConvertFrom-Json
+        $report.status | Should -BeExactly 'passed'
+        $report.reviews.Count | Should -Be 2
+        $report.notice | Should -Match 'human review'
+        Get-ChildItem -LiteralPath $reviewDiagnostic -File | Get-Content -Raw |
+            Should -Not -Match 'test-token-not-a-credential'
+    }
+
+    It 'preserves a negative review and fails without rewriting the generated notes' {
+        $before = @(Get-ChildItem -LiteralPath $reviewInput -File -Recurse | Get-FileHash | ForEach-Object Hash) -join ','
+        $reviewResponse.choices[0].message.content = '{"reviews":[{"locale":"en-US","passed":true,"issues":[]},{"locale":"fr","passed":false,"issues":[{"itemId":"entry-1","explanation":"The translation reverses the remote session platform requirement."}]}]}'
+        { & $contentTest @reviewParameter } | Should -Throw '*flagged inaccuracies in: fr*'
+        $report = Get-Content -LiteralPath (Join-Path $reviewOutput 'content-review.json') -Raw | ConvertFrom-Json
+        $report.status | Should -BeExactly 'failed'
+        $report.reviews[1].issues[0].itemId | Should -BeExactly 'entry-1'
+        Get-Content -LiteralPath (Join-Path $reviewOutput 'content-review.txt') -Raw |
+            Should -Match 'reverses the remote session platform requirement'
+        $after = @(Get-ChildItem -LiteralPath $reviewInput -File -Recurse | Get-FileHash | ForEach-Object Hash) -join ','
+        $after | Should -BeExactly $before
+    }
+
+    It 'rejects an invalid or incomplete model review: <Case>' -TestCases @(
+        @{ Case = 'malformed JSON'; Content = 'not JSON'; ErrorText = '*JSON*' }
+        @{ Case = 'empty review'; Content = '{"reviews":[]}'; ErrorText = '*every listing language exactly once*' }
+        @{ Case = 'missing language'; Content = '{"reviews":[{"locale":"en-US","passed":true,"issues":[]}]}'; ErrorText = '*every listing language exactly once*' }
+        @{ Case = 'duplicate language'; Content = '{"reviews":[{"locale":"en-US","passed":true,"issues":[]},{"locale":"en-US","passed":true,"issues":[]}]}'; ErrorText = '*every listing language exactly once*' }
+        @{ Case = 'unknown language'; Content = '{"reviews":[{"locale":"en-US","passed":true,"issues":[]},{"locale":"de","passed":true,"issues":[]}]}'; ErrorText = '*JSON*' }
+        @{ Case = 'unsupported issue id'; Content = '{"reviews":[{"locale":"en-US","passed":true,"issues":[]},{"locale":"fr","passed":false,"issues":[{"itemId":"entry-99","explanation":"Changed meaning"}]}]}'; ErrorText = '*JSON*' }
+        @{ Case = 'failure without reason'; Content = '{"reviews":[{"locale":"en-US","passed":true,"issues":[]},{"locale":"fr","passed":false,"issues":[]}]}'; ErrorText = '*inconsistent review verdict*' }
+        @{ Case = 'pass with issues'; Content = '{"reviews":[{"locale":"en-US","passed":true,"issues":[]},{"locale":"fr","passed":true,"issues":[{"itemId":"entry-1","explanation":"Changed meaning"}]}]}'; ErrorText = '*inconsistent review verdict*' }
+        @{ Case = 'blank explanation'; Content = '{"reviews":[{"locale":"en-US","passed":true,"issues":[]},{"locale":"fr","passed":false,"issues":[{"itemId":"entry-1","explanation":"  "}]}]}'; ErrorText = '*empty review explanation*' }
+    ) {
+        param($Content, $ErrorText)
+        $reviewResponse.choices[0].message.content = $Content
+        { & $contentTest @reviewParameter } | Should -Throw $ErrorText
+        $reviewOutput | Should -Not -Exist
+    }
+
+    It 'rejects a truncated review rather than accepting partial approval' {
+        $reviewResponse.choices[0].finish_reason = 'length'
+        { & $contentTest @reviewParameter } | Should -Throw '*complete response*'
+        $reviewOutput | Should -Not -Exist
+    }
+
+    It 'propagates inference failures without publishing an approval' {
+        Mock Invoke-RestMethod { throw '403 Forbidden' }
+        { & $contentTest @reviewParameter } | Should -Throw '*403 Forbidden*'
+        $reviewOutput | Should -Not -Exist
+    }
+
+    It 'rejects changed source content before sending it for review' {
+        Add-Content -LiteralPath (Join-Path $reviewInput 'source-changelog.md') -Value 'Changed after generation'
+        { & $contentTest @reviewParameter } | Should -Throw '*unchanged original changelog*'
+        Should -Invoke Invoke-RestMethod -Times 0
+    }
+
+    It 'reviews actual files rather than trusting mismatched manifest text' {
+        Add-Content -LiteralPath (Join-Path $reviewInput 'translations\fr.txt') -Value 'Changed after generation'
+        { & $contentTest @reviewParameter } | Should -Throw '*inconsistent note files*'
+        Should -Invoke Invoke-RestMethod -Times 0
+    }
+}
