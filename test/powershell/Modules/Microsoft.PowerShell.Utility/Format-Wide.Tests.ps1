@@ -161,6 +161,11 @@ Describe "Format-Wide DRT basic functionality" -Tags "CI" {
 
 Describe "Format-Wide with expression based EntrySelectedBy in a WideEntry" -Tags "CI" {
     BeforeAll {
+        if ($null -ne $PSStyle) {
+            $outputRendering = $PSStyle.OutputRendering
+            $PSStyle.OutputRendering = 'plaintext'
+        }
+
         $formatFilePath = Join-Path $TestDrive 'WideEntrySelectedBy.format.ps1xml'
         $xmlContent = @'
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -217,7 +222,6 @@ Describe "Format-Wide with expression based EntrySelectedBy in a WideEntry" -Tag
         $script = {
             param([bool] $Deserialize)
 
-            $PSStyle.OutputRendering = 'PlainText'
             $objects = @(
                 [pscustomobject]@{ PSTypeName = 'WideEntrySelectedByTest'; Name = 'Big'; Value = 1000; Flag = $false }
                 [pscustomobject]@{ PSTypeName = 'WideEntrySelectedByTest'; Name = 'Small'; Value = 10; Flag = $false }
@@ -236,6 +240,10 @@ Describe "Format-Wide with expression based EntrySelectedBy in a WideEntry" -Tag
 
     AfterAll {
         $rs.Dispose()
+
+        if ($null -ne $PSStyle) {
+            $PSStyle.OutputRendering = $outputRendering
+        }
     }
 
     It 'Selects each wide entry by evaluating its condition against the current object (deserialized: <Deserialize>)' -TestCases @(

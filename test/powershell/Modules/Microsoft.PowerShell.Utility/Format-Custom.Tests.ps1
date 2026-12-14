@@ -514,6 +514,11 @@ SelectScriptBlock
 
 Describe "Format-Custom with expression based EntrySelectedBy for deserialized objects" -Tags "CI" {
     BeforeAll {
+        if ($null -ne $PSStyle) {
+            $outputRendering = $PSStyle.OutputRendering
+            $PSStyle.OutputRendering = 'plaintext'
+        }
+
         $formatFilePath = Join-Path $TestDrive 'CustomEntrySelectedBy.format.ps1xml'
         $xmlContent = @'
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -575,7 +580,6 @@ Describe "Format-Custom with expression based EntrySelectedBy for deserialized o
         $script = {
             param([bool] $Deserialize)
 
-            $PSStyle.OutputRendering = 'PlainText'
             $objects = @(
                 [pscustomobject]@{ PSTypeName = 'CustomEntrySelectedByTest'; Name = 'Big'; Value = 1000; Flag = $false }
                 [pscustomobject]@{ PSTypeName = 'CustomEntrySelectedByTest'; Name = 'Small'; Value = 10; Flag = $false }
@@ -594,6 +598,10 @@ Describe "Format-Custom with expression based EntrySelectedBy for deserialized o
 
     AfterAll {
         $rs.Dispose()
+
+        if ($null -ne $PSStyle) {
+            $PSStyle.OutputRendering = $outputRendering
+        }
     }
 
     It 'Selects each custom entry by evaluating its condition against the current object (deserialized: <Deserialize>)' -TestCases @(

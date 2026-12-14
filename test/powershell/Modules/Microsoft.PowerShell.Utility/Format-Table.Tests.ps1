@@ -1001,6 +1001,11 @@ Describe 'Table color tests' -Tag 'CI' {
 
 Describe "Format-Table with expression based EntrySelectedBy in a TableRowEntry" -Tags "CI" {
     BeforeAll {
+        if ($null -ne $PSStyle) {
+            $outputRendering = $PSStyle.OutputRendering
+            $PSStyle.OutputRendering = 'plaintext'
+        }
+
         $formatFilePath = Join-Path $TestDrive 'TableEntrySelectedBy.format.ps1xml'
         $xmlContent = @'
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -1067,7 +1072,6 @@ Describe "Format-Table with expression based EntrySelectedBy in a TableRowEntry"
         $script = {
             param([bool] $Deserialize)
 
-            $PSStyle.OutputRendering = 'PlainText'
             $objects = @(
                 [pscustomobject]@{ PSTypeName = 'TableEntrySelectedByTest'; Name = 'Big'; Value = 1000; Flag = $false }
                 [pscustomobject]@{ PSTypeName = 'TableEntrySelectedByTest'; Name = 'Small'; Value = 10; Flag = $false }
@@ -1086,6 +1090,10 @@ Describe "Format-Table with expression based EntrySelectedBy in a TableRowEntry"
 
     AfterAll {
         $rs.Dispose()
+
+        if ($null -ne $PSStyle) {
+            $PSStyle.OutputRendering = $outputRendering
+        }
     }
 
     It 'Selects each row entry by evaluating its condition against the current object (deserialized: <Deserialize>)' -TestCases @(
