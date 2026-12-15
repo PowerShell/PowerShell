@@ -989,16 +989,8 @@ namespace System.Management.Automation.Runspaces
         {
             if (_streamsInitialized && LocalRunspace.ExecutionContext != null)
             {
-                if (!IsPulsePipeline || ReferenceEquals(LocalRunspace.ExecutionContext.ExternalErrorOutput, ErrorStream.ObjectWriter))
-                {
-                    LocalRunspace.ExecutionContext.ExternalErrorOutput = _oldExternalErrorOutput;
-                }
-
-                if (!IsPulsePipeline || ReferenceEquals(LocalRunspace.ExecutionContext.ExternalSuccessOutput, OutputStream.ObjectWriter))
-                {
-                    LocalRunspace.ExecutionContext.ExternalSuccessOutput = _oldExternalSuccessOutput;
-                }
-
+                LocalRunspace.ExecutionContext.ExternalErrorOutput = _oldExternalErrorOutput;
+                LocalRunspace.ExecutionContext.ExternalSuccessOutput = _oldExternalSuccessOutput;
                 _streamsInitialized = false;
             }
         }
