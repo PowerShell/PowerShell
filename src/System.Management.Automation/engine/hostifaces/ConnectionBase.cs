@@ -636,6 +636,18 @@ namespace System.Management.Automation.Runspaces
         /// </returns>
         protected abstract Pipeline CoreCreatePipeline(string command, bool addToHistory, bool isNested);
 
+        internal PipelineBase CreatePulsePipeline()
+        {
+            return CoreCreatePulsePipeline();
+        }
+
+        protected virtual PipelineBase CoreCreatePulsePipeline()
+        {
+            var pipeline = (PipelineBase)CreatePipeline("0");
+            pipeline.IsPulsePipeline = true;
+            return pipeline;
+        }
+
         #endregion CreatePipeline
 
         #region state change event
@@ -1163,8 +1175,7 @@ namespace System.Management.Automation.Runspaces
                 try
                 {
                     _rePulseRequested = false;
-                    pulsePipeline = (PipelineBase)CreatePipeline("0");
-                    pulsePipeline.IsPulsePipeline = true;
+                    pulsePipeline = CreatePulsePipeline();
                     PulsePipeline = pulsePipeline;
                 }
                 catch (ObjectDisposedException)

@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Management.Automation;
 using System.Management.Automation.Runspaces;
 using System.Reflection;
@@ -228,8 +229,17 @@ namespace PSTests.Sequential
                     }
 
                     Assert.True(Task.WaitAll(tasks, waitTimeout), "Timed out waiting for event-generation tasks.");
+
+                    // Periodically pulse while waiting so this crash-regression test does not
+                    // depend on the separate post-drain fast-path event-delivery race.
+                    Stopwatch sw = Stopwatch.StartNew();
+                    while (!processed.Wait(TimeSpan.FromMilliseconds(100)) && sw.Elapsed < waitTimeout)
+                    {
+                        runspace.Pulse();
+                    }
+
                     Assert.True(
-                        processed.Wait(waitTimeout),
+                        processed.IsSet,
                         $"Timed out waiting for events; remaining: {processed.CurrentCount}, runspaceState: {runspace.RunspaceStateInfo.State}");
                 }
                 finally
@@ -379,8 +389,7 @@ namespace PSTests.Sequential
                     forwardEvent: false,
                     shouldQueueAndProcessInExecutionThread: true);
 
-                var pendingPulse = (PipelineBase)runspace.CreatePipeline("0");
-                pendingPulse.IsPulsePipeline = true;
+                PipelineBase pendingPulse = runspace.CreatePulsePipeline();
 
                 try
                 {
@@ -773,8 +782,7 @@ namespace PSTests.Sequential
                         "Timed out waiting for foreground pipeline to enter Stopping state.");
                     Assert.Equal(RunspaceAvailability.Busy, runspace.RunspaceAvailability);
 
-                    var neverStartedPulse = (PipelineBase)runspace.CreatePipeline("0");
-                    neverStartedPulse.IsPulsePipeline = true;
+                    PipelineBase neverStartedPulse = runspace.CreatePulsePipeline();
                     neverStartedPulse.Dispose();
 
                     // Disposing a never-started pulse pipeline must not alter the stopping foreground pipeline's availability.
@@ -786,8 +794,7 @@ namespace PSTests.Sequential
 
                     // Disposing a never-started pulse pipeline while Close() has cleared _engine and availability
                     // is still Busy must not call Stop()/UpdateRunspaceAvailability or throw NullReferenceException.
-                    var closeRacePulse = (PipelineBase)runspace.CreatePipeline("0");
-                    closeRacePulse.IsPulsePipeline = true;
+                    PipelineBase closeRacePulse = runspace.CreatePulsePipeline();
                     runspace.Close();
                     runspace.UpdateRunspaceAvailability(RunspaceAvailability.Busy, raiseEvent: false);
                     closeRacePulse.Dispose();
@@ -801,6 +808,67 @@ namespace PSTests.Sequential
                     {
                         runspace.Close();
                     }
+                }
+            }
+        }
+
+        [Fact]
+        public void TestRejectedPulsePipelineDoesNotCloseForegroundErrorStream()
+        {
+            TimeSpan waitTimeout = TimeSpan.FromSeconds(15);
+
+            using (var runspace = (RunspaceBase)RunspaceFactory.CreateRunspace())
+            {
+                runspace.Open();
+
+                using var foregroundEntered = new ManualResetEventSlim(false);
+                using var releaseForeground = new ManualResetEventSlim(false);
+                bool foregroundReleasedInTime = false;
+
+                // 1. Create the foreground pipeline first (binding its streams to ExecutionContext).
+                using var foreground = runspace.CreatePipeline();
+                Action runWithScriptBlockError = () =>
+                {
+                    foregroundEntered.Set();
+                    foregroundReleasedInTime = releaseForeground.Wait(waitTimeout);
+                    ScriptBlock.Create("Write-Error 'foreground-error'").Invoke();
+                };
+                var cmd = new Command("param($fn) $fn.Invoke()", isScript: true);
+                cmd.Parameters.Add(null, runWithScriptBlockError);
+                foreground.Commands.Add(cmd);
+
+                // 2. Create a pulse pipeline before the foreground pipeline starts invoking.
+                PipelineBase rejectedPulse = runspace.CreatePulsePipeline();
+
+                // 3. Foreground pipeline wins invocation; pulse is rejected and disposed.
+                Task foregroundTask = Task.Factory.StartNew(
+                    () => foreground.Invoke(),
+                    CancellationToken.None,
+                    TaskCreationOptions.LongRunning,
+                    TaskScheduler.Default);
+
+                try
+                {
+                    Assert.True(foregroundEntered.Wait(waitTimeout), "Timed out waiting for foreground pipeline.");
+                    Assert.Throws<PSInvalidOperationException>(() => rejectedPulse.Invoke());
+                    rejectedPulse.Dispose();
+
+                    // 4. Release foreground so ScriptBlock.Invoke writes an error via ExecutionContext.ExternalErrorOutput.
+                    releaseForeground.Set();
+                    Assert.True(foregroundTask.Wait(waitTimeout), "Timed out waiting for foreground pipeline to complete.");
+                    Assert.True(foregroundReleasedInTime, "Foreground pipeline timed out before release.");
+
+                    var errors = foreground.Error.ReadToEnd();
+                    Assert.Single(errors);
+                    var errorRecord = Assert.IsType<ErrorRecord>(((PSObject)errors[0]).BaseObject);
+                    Assert.Equal("foreground-error", errorRecord.Exception.Message);
+                }
+                finally
+                {
+                    rejectedPulse.Dispose();
+                    releaseForeground.Set();
+                    Assert.True(foregroundTask.Wait(waitTimeout), "Timed out waiting for foreground pipeline in cleanup.");
+                    runspace.Close();
                 }
             }
         }

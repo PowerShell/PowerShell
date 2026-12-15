@@ -230,6 +230,16 @@ namespace System.Management.Automation.Runspaces
             return (Pipeline)new LocalPipeline(this, command, addToHistory, isNested);
         }
 
+        protected override PipelineBase CoreCreatePulsePipeline()
+        {
+            if (_disposed)
+            {
+                throw PSTraceSource.NewObjectDisposedException("runspace");
+            }
+
+            return new LocalPipeline(this, "0", addToHistory: false, isNested: false, isPulsePipeline: true);
+        }
+
         #endregion protected_methods
 
         #region protected_properties

@@ -39,11 +39,16 @@ namespace System.Management.Automation.Runspaces
         /// <param name="command">The command string to parse.</param>
         /// <param name="addToHistory">If true, add pipeline to history.</param>
         /// <param name="isNested">True for nested pipeline.</param>
-        internal LocalPipeline(LocalRunspace runspace, string command, bool addToHistory, bool isNested)
+        /// <param name="isPulsePipeline">True for pulse pipeline.</param>
+        internal LocalPipeline(LocalRunspace runspace, string command, bool addToHistory, bool isNested, bool isPulsePipeline = false)
             : base((Runspace)runspace, command, addToHistory, isNested)
         {
+            IsPulsePipeline = isPulsePipeline;
             _stopper = new PipelineStopper(this);
-            InitStreams();
+            if (!isPulsePipeline)
+            {
+                InitStreams();
+            }
         }
 
         /// <summary>
@@ -585,6 +590,13 @@ namespace System.Management.Automation.Runspaces
                 // Put Execution Context In TLS
                 Runspace.DefaultRunspace = this.LocalRunspace;
 
+                // Pulse pipelines defer stream binding until execution begins so a pulse
+                // that loses the invocation race never overwrites a foreground pipeline's streams.
+                if (IsPulsePipeline)
+                {
+                    InitStreams();
+                }
+
                 FlowControlException flowControlException = InvokeHelper();
 
                 if (flowControlException != null)
@@ -955,16 +967,17 @@ namespace System.Management.Automation.Runspaces
 
         /// <summary>
         /// This method initializes streams and backs up their original states.
-        /// This should be only called from constructors.
+        /// Called from constructors for regular pipelines and from InvokeThreadProc for pulse pipelines.
         /// </summary>
         private void InitStreams()
         {
-            if (LocalRunspace.ExecutionContext != null)
+            if (!_streamsInitialized && LocalRunspace.ExecutionContext != null)
             {
                 _oldExternalErrorOutput = LocalRunspace.ExecutionContext.ExternalErrorOutput;
                 _oldExternalSuccessOutput = LocalRunspace.ExecutionContext.ExternalSuccessOutput;
                 LocalRunspace.ExecutionContext.ExternalErrorOutput = ErrorStream.ObjectWriter;
                 LocalRunspace.ExecutionContext.ExternalSuccessOutput = OutputStream.ObjectWriter;
+                _streamsInitialized = true;
             }
         }
 
@@ -974,10 +987,19 @@ namespace System.Management.Automation.Runspaces
         /// </summary>
         private void ClearStreams()
         {
-            if (LocalRunspace.ExecutionContext != null)
+            if (_streamsInitialized && LocalRunspace.ExecutionContext != null)
             {
-                LocalRunspace.ExecutionContext.ExternalErrorOutput = _oldExternalErrorOutput;
-                LocalRunspace.ExecutionContext.ExternalSuccessOutput = _oldExternalSuccessOutput;
+                if (!IsPulsePipeline || ReferenceEquals(LocalRunspace.ExecutionContext.ExternalErrorOutput, ErrorStream.ObjectWriter))
+                {
+                    LocalRunspace.ExecutionContext.ExternalErrorOutput = _oldExternalErrorOutput;
+                }
+
+                if (!IsPulsePipeline || ReferenceEquals(LocalRunspace.ExecutionContext.ExternalSuccessOutput, OutputStream.ObjectWriter))
+                {
+                    LocalRunspace.ExecutionContext.ExternalSuccessOutput = _oldExternalSuccessOutput;
+                }
+
+                _streamsInitialized = false;
             }
         }
 
@@ -1098,6 +1120,7 @@ namespace System.Management.Automation.Runspaces
 
         private bool _useExternalInput;
 
+        private bool _streamsInitialized;
         private PipelineWriter _oldExternalErrorOutput;
         private PipelineWriter _oldExternalSuccessOutput;
 
