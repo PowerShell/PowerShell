@@ -570,18 +570,6 @@ namespace System.Management.Automation.Runspaces
                     }
                 }
 
-                if (LocalRunspace.ExecutionContext.InternalHost.ExternalHost.ShouldSetThreadUILanguageToZero)
-                {
-                    //  BUG: 610329. Pipeline execution happens in a new thread. For
-                    //  Console applications SetThreadUILanguage(0) must be called
-                    //  inorder for the native MUI loader to load the resources correctly.
-                    //  ConsoleHost already does this in its entry point..but the same
-                    //  call is not performed in the Pipeline execution threads causing
-                    //  cmdlets that load native resources show unreadable messages on
-                    //  the console.
-                    Microsoft.PowerShell.NativeCultureResolver.SetThreadUILanguage(0);
-                }
-
                 // Put Execution Context In TLS
                 Runspace.DefaultRunspace = this.LocalRunspace;
 

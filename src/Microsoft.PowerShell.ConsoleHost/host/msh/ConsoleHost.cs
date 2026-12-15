@@ -1299,13 +1299,6 @@ namespace Microsoft.PowerShell
             }
 #endif
 
-            Thread.CurrentThread.CurrentUICulture = this.CurrentUICulture;
-            Thread.CurrentThread.CurrentCulture = this.CurrentCulture;
-            // BUG: 610329. Tell PowerShell engine to apply console
-            // related properties while launching Pipeline Execution
-            // Thread.
-            base.ShouldSetThreadUILanguageToZero = true;
-
             InDebugMode = false;
             _displayDebuggerBanner = true;
 
