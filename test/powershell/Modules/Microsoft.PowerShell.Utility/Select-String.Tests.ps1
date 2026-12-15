@@ -395,8 +395,14 @@ Describe "Select-String" -Tags "CI" {
             ($limited -join "`n") | Should -BeExactly ($normal -join "`n")
         }
 
+        It "Should return every raw match in order from files searched ahead" {
+            $actual = Select-String -LiteralPath $manyFiles[0..2].FullName -Pattern 'match' -Raw
+            $actual | Should -BeExactly @('match 1', 'match again 1', 'match 2', 'match again 2')
+        }
+
         It "Should return one -Quiet result for files named together in -Path" {
             Select-String -Path $manyFiles.FullName -Pattern 'match' -Quiet | Should -BeExactly $true
+            Select-String -Path $manyFiles.FullName -Pattern '^match 299$' -Quiet | Should -BeExactly $true
             Select-String -Path $manyFiles.FullName -Pattern 'not present anywhere' -Quiet | Should -BeExactly $false
         }
 
