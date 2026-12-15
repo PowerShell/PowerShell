@@ -24,6 +24,7 @@ using System.Runtime;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.PowerShell.Commands;
 using Microsoft.PowerShell.Telemetry;
 #if LEGACYTELEMETRY
@@ -71,6 +72,7 @@ namespace Microsoft.PowerShell
         /// <param name="issProvidedExternally">
         /// True when an external caller provides an InitialSessionState object, which can conflict with '-ConfigurationFile' argument.
         /// </param>
+        /// <param name="createDefaultInitialSessionState">Whether the CLI needs a default initial session state.</param>
         /// <returns>
         /// The exit code for the shell.
         ///
@@ -100,7 +102,8 @@ namespace Microsoft.PowerShell
         internal static int Start(
             string bannerText,
             string helpText,
-            bool issProvidedExternally)
+            bool issProvidedExternally,
+            bool createDefaultInitialSessionState = false)
         {
 #if DEBUG
             if (Environment.GetEnvironmentVariable("POWERSHELL_DEBUG_STARTUP") != null)
@@ -308,6 +311,12 @@ namespace Microsoft.PowerShell
                     throw hostException;
                 }
 
+                Task<InitialSessionState> defaultInitialSessionStateTask = null;
+                if (createDefaultInitialSessionState && !s_cpp.AbortStartup && string.IsNullOrEmpty(s_cpp.ConfigurationFile))
+                {
+                    defaultInitialSessionStateTask = Task.Run(InitialSessionState.CreateDefault2);
+                }
+
                 if (IsInteractiveStartup())
                 {
                     ProfileOptimization.StartProfile("StartupProfileData-Interactive");
@@ -323,7 +332,7 @@ namespace Microsoft.PowerShell
                 // Send startup telemetry for ConsoleHost startup
                 ApplicationInsightsTelemetry.SendPSCoreStartupTelemetry("Normal", s_cpp.ParametersUsedAsDouble);
 
-                return unchecked((int)s_theConsoleHost.Run(s_cpp, false));
+                return unchecked((int)s_theConsoleHost.Run(s_cpp, false, defaultInitialSessionStateTask));
             }
             finally
             {
@@ -1545,10 +1554,11 @@ namespace Microsoft.PowerShell
         /// <param name="isPrestartWarned">
         /// Is there any warning at startup
         /// </param>
+        /// <param name="defaultInitialSessionStateTask">Optional background construction of the CLI default session state.</param>
         /// <returns>
         /// The process exit code to be returned by Main.
         /// </returns>
-        private uint Run(CommandLineParameterParser cpp, bool isPrestartWarned)
+        private uint Run(CommandLineParameterParser cpp, bool isPrestartWarned, Task<InitialSessionState> defaultInitialSessionStateTask)
         {
             Dbg.Assert(cpp != null, "CommandLine parameter parser cannot be null.");
             uint exitCode = ExitCodeSuccess;
@@ -1598,6 +1608,11 @@ namespace Microsoft.PowerShell
                 if (!string.IsNullOrEmpty(cpp.CustomPipeName))
                 {
                     RemoteSessionNamedPipeServer.CreateCustomNamedPipeServer(cpp.CustomPipeName);
+                }
+
+                if (defaultInitialSessionStateTask is not null)
+                {
+                    DefaultInitialSessionState = defaultInitialSessionStateTask.GetAwaiter().GetResult();
                 }
 
                 // NTRAID#Windows Out Of Band Releases-915506-2005/09/09
@@ -1741,7 +1756,6 @@ namespace Microsoft.PowerShell
         private void DoCreateRunspace(RunspaceCreationEventArgs args)
         {
             Dbg.Assert(_runspaceRef == null, "_runspaceRef field should be null");
-            Dbg.Assert(DefaultInitialSessionState != null, "DefaultInitialSessionState should not be null");
             s_runspaceInitTracer.WriteLine("Calling RunspaceFactory.CreateRunspace");
 
             // Use session configuration file if provided.
@@ -1763,6 +1777,8 @@ namespace Microsoft.PowerShell
 
                 customConfigurationProvided = true;
             }
+
+            Dbg.Assert(DefaultInitialSessionState != null, "DefaultInitialSessionState should not be null");
 
             try
             {
