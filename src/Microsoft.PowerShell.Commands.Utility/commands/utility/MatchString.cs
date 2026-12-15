@@ -1989,7 +1989,7 @@ namespace Microsoft.PowerShell.Commands
             using var filters = SimpleMatch ? null : new ThreadLocal<Regex[]>(CreateChunkFilters);
             var search = new ChunkSearch(result.Filename, file, skipBom ? Encoding.UTF8 : Encoding, skipBom, record ?? new RecordState(), cancel.Token)
             {
-                Filters = filters
+                Filters = filters,
             };
 
             long start = 0;
@@ -2098,8 +2098,13 @@ namespace Microsoft.PowerShell.Commands
                 long from = start == 0 && search.SkipBom ? 3 : start;
                 using var text = new ChunkTextReader(owned ?? search.File, from, end, search.DecodeAs, search.Token);
                 using var reader = new LineReader(text, false, search.Token);
-                chunk.Lines = SearchLines(reader, new NoContextTracker(), chunk, offset.HasValue ? null : search.Held,
-                    search.Filters?.Value, offset.GetValueOrDefault());
+                chunk.Lines = SearchLines(
+                    reader,
+                    new NoContextTracker(),
+                    chunk,
+                    offset.HasValue ? null : search.Held,
+                    search.Filters?.Value,
+                    offset.GetValueOrDefault());
             }
             catch (OperationCanceledException)
             {
