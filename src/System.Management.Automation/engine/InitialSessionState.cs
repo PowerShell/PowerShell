@@ -44,8 +44,13 @@ namespace System.Management.Automation.Runspaces
 
             // We shouldn't create too many tasks.
 #if !UNIX
-            // Amsi initialize can be a little slow.
-            Task.Run(() => AmsiUtils.WinScanContent(content: string.Empty, sourceMetadata: string.Empty, warmUp: true));
+            Task.Run(() =>
+            {
+                // Language-mode selection waits for the policy query to finish.
+                // Amsi initialize can also be a little slow.
+                _ = SystemPolicy.GetSystemLockdownPolicy();
+                AmsiUtils.WinScanContent(content: string.Empty, sourceMetadata: string.Empty, warmUp: true);
+            });
 #endif
             // Initialize the types 'Compiler', 'CachedReflectionInfo', and 'ExpressionCache'.
             // Their type initializers do a lot of reflection operations.
