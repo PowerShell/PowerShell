@@ -1143,8 +1143,8 @@ namespace System.Management.Automation.Runspaces
         // can be processed when the engine is idle.
         internal void Pulse()
         {
-            // Fast path: if a pipeline is already running, it will drain pending events
-            // before completing, so avoid acquiring SyncRoot unnecessarily.
+            // Fast path: if a pipeline is already running, avoid acquiring SyncRoot unnecessarily.
+            // Events arriving after the running pipeline's final drain may require a later pulse.
             if (GetCurrentlyRunningPipeline() != null)
             {
                 return;
