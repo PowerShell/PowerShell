@@ -9,6 +9,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Diagnostics.Tracing;
 using System.IO;
 using System.Linq;
+using System.Management.Automation.Configuration;
 using System.Management.Automation.Host;
 using System.Management.Automation.Internal;
 using System.Management.Automation.Language;
@@ -47,8 +48,8 @@ namespace System.Management.Automation.Runspaces
             Task.Run(() =>
             {
                 // Language-mode selection waits for the policy query to finish.
-                // Amsi initialize can also be a little slow.
                 _ = SystemPolicy.GetSystemLockdownPolicy();
+                // Amsi initialize can also be a little slow.
                 AmsiUtils.WinScanContent(content: string.Empty, sourceMetadata: string.Empty, warmUp: true);
             });
 #endif
@@ -60,6 +61,9 @@ namespace System.Management.Automation.Runspaces
             // One other task for other stuff that's faster, but still a little slow.
             Task.Run(() =>
             {
+                // The console host can need configuration before runspace creation.
+                _ = PowerShellConfig.Instance;
+
                 // Loading the resources for System.Management.Automation can be expensive,
                 // so force that to happen early on a background thread.
                 _ = RunspaceInit.OutputEncodingDescription;

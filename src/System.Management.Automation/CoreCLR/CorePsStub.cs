@@ -845,30 +845,6 @@ namespace System.Management.Automation.Tracing
 
 #endif
 
-namespace Microsoft.PowerShell
-{
-    internal static class NativeCultureResolver
-    {
-        internal static void SetThreadUILanguage(Int16 langId) { }
-
-        internal static CultureInfo UICulture
-        {
-            get
-            {
-                return CultureInfo.CurrentUICulture; // this is actually wrong, but until we port "hostifaces\NativeCultureResolver.cs" to Nano, this will do and will help avoid build break.
-            }
-        }
-
-        internal static CultureInfo Culture
-        {
-            get
-            {
-                return CultureInfo.CurrentCulture; // this is actually wrong, but until we port "hostifaces\NativeCultureResolver.cs" to Nano, this will do and will help avoid build break.
-            }
-        }
-    }
-}
-
 #endregion TEMPORARY
 
 #pragma warning restore 1591, 1572, 1571, 1573, 1587, 1570, 0067
