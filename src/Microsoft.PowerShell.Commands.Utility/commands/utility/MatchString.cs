@@ -401,7 +401,7 @@ namespace Microsoft.PowerShell.Commands
     [Cmdlet(VerbsCommon.Select, "String", DefaultParameterSetName = ParameterSetFile, HelpUri = "https://go.microsoft.com/fwlink/?LinkID=2097119")]
     [OutputType(typeof(bool), typeof(MatchInfo), ParameterSetName = new[] { ParameterSetFile, ParameterSetObject, ParameterSetLiteralFile })]
     [OutputType(typeof(string), ParameterSetName = new[] { ParameterSetFileRaw, ParameterSetObjectRaw, ParameterSetLiteralFileRaw })]
-    public sealed class SelectStringCommand : PSCmdlet, IDisposable
+    public sealed class SelectStringCommand : PSCmdlet
     {
         private const string ParameterSetFile = "File";
         private const string ParameterSetFileRaw = "FileRaw";
@@ -409,6 +409,26 @@ namespace Microsoft.PowerShell.Commands
         private const string ParameterSetObjectRaw = "ObjectRaw";
         private const string ParameterSetLiteralFile = "LiteralFile";
         private const string ParameterSetLiteralFileRaw = "LiteralFileRaw";
+        private const int FileBufferSize = 16 * 1024;
+
+        // Bound the lookahead so a slow first file cannot queue an entire directory tree.
+        private static int MaxQueued { get; } = Math.Max(256, Environment.ProcessorCount * 256);
+
+        // At most one file search per processor.
+        private static TaskFactory FileWorkers { get; } = new(new ConcurrentExclusiveSchedulerPair(TaskScheduler.Default, Environment.ProcessorCount).ConcurrentScheduler);
+
+        // Limit parallel reads of a single cached file to about three quarters of the processors.
+        private static int ChunkThreads { get; } = Math.Max(2, Environment.ProcessorCount * 3 / 4);
+
+        private static TaskFactory ChunkWorkers { get; } = new(new ConcurrentExclusiveSchedulerPair(TaskScheduler.Default, ChunkThreads).ConcurrentScheduler);
+
+        // Matches one file or chunk may hold until it is written, and all files of one record together. Holding many long-lived
+        // MatchInfo objects forces full garbage collections (1.2 million held matches paused the process for 1.6 to
+        // 1.7 s, against 0.02 s when each match is written as it is found) and could exhaust memory. A file that would
+        // pass either limit is searched again on the pipeline thread, which writes each match as it is found.
+        private static int MaxHeldMatches => InternalTestHooks.SelectStringMaxHeldMatches > 0 ? InternalTestHooks.SelectStringMaxHeldMatches : 20000;
+
+        private static int MaxHeldMatchesPerRecord => InternalTestHooks.SelectStringMaxHeldMatchesPerRecord > 0 ? InternalTestHooks.SelectStringMaxHeldMatchesPerRecord : 200000;
 
         /// <summary>
         /// A generic circular buffer.
@@ -1122,10 +1142,95 @@ namespace Microsoft.PowerShell.Commands
         private string _cultureName = CultureInfo.CurrentCulture.Name;
         private StringComparison _stringComparison = StringComparison.CurrentCultureIgnoreCase;
         private CompareOptions _compareOptions = CompareOptions.IgnoreCase;
+        private bool _shouldEmphasize;
+        private CompareInfo _compareInfo;
 
         private delegate int CultureInfoIndexOf(string source, string value, int startIndex, int count, CompareOptions options);
 
         private CultureInfoIndexOf _cultureInfoIndexOf = CultureInfo.CurrentCulture.CompareInfo.IndexOf;
+
+        /// <summary>
+        /// Return zero for a path that must be opened in its turn. Reading a pipe or device ahead can
+        /// block or consume data, and a link can lead to either. Report any open error in input order.
+        /// </summary>
+        private static int GetReadAheadBufferSize(string path)
+        {
+            try
+            {
+#if UNIX
+                // lstat describes the link itself, so a link to a pipe is never scheduled ahead.
+                var stat = Platform.Unix.GetLStat(path);
+                long length = stat.ItemType == Platform.Unix.ItemType.File ? stat.Size : 0;
+#else
+                // Windows marks links as reparse points. Checking LinkTarget as well would open every file.
+                var info = new FileInfo(path);
+                long length = info.Exists && (info.Attributes & (FileAttributes.ReparsePoint | FileAttributes.Device)) == 0
+                    ? info.Length
+                    : 0;
+#endif
+
+                // Use the metadata already fetched above. This only sizes the buffers, never limits the read.
+                return length > 0 ? (int)Math.Clamp(length, 1024, FileBufferSize) : 0;
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                return 0;
+            }
+        }
+
+        /// <summary>
+        /// Whether an encoding decodes every invalid byte to at most one character and never throws, as the default
+        /// (UTF-8 with replacement) does. Only then may text be decoded ahead of the line being searched.
+        /// </summary>
+        private static bool IsPlainDecoding(Encoding encoding)
+        {
+            // Only the runtime's own encoding classes: another class can report a replacement fallback while its
+            // decoder throws, and the larger reads would then raise that error before lines read as before.
+            if (encoding == null
+                || (encoding.GetType().Assembly != typeof(Encoding).Assembly
+                    && encoding.GetType().Assembly != typeof(CodePagesEncodingProvider).Assembly))
+            {
+                return false;
+            }
+
+            return encoding.DecoderFallback is DecoderReplacementFallback fallback && fallback.MaxCharCount <= 1;
+        }
+
+        /// <summary>
+        /// Whether a path is a link (or other reparse point). A large file reached through a link is read in one pass:
+        /// on Windows each chunk opens the path again, and a link can be pointed elsewhere during the search.
+        /// </summary>
+        private static bool IsReachedThroughLink(string path)
+        {
+            try
+            {
+                var info = new FileInfo(path);
+                return (info.Attributes & FileAttributes.ReparsePoint) != 0 || info.LinkTarget != null;
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                return true;
+            }
+        }
+
+        private static bool IsFileReadError(Exception e)
+            => e is IOException or UnauthorizedAccessException or NotSupportedException or System.Security.SecurityException;
+
+        private static void WaitForPendingFiles(Queue<PlannedFile> queue)
+        {
+            // A downstream command may delete or overwrite the files as soon as we return.
+            foreach (PlannedFile pending in queue)
+            {
+                try
+                {
+                    pending.Search?.Wait(CancellationToken.None);
+                }
+                catch (AggregateException)
+                {
+                    // These files are past the point where the sequential search would have stopped.
+                }
+            }
+        }
 
         private void InitCulture()
         {
@@ -1189,6 +1294,7 @@ namespace Microsoft.PowerShell.Commands
         public string[] Pattern { get; set; }
 
         private Regex[] _regexPattern;
+        private CultureInfo _regexCulture;
 
         /// <summary>
         /// Gets or sets files to read from.
@@ -1444,6 +1550,7 @@ namespace Microsoft.PowerShell.Commands
             if (!SimpleMatch)
             {
                 RegexOptions regexOptions = CaseSensitive ? RegexOptions.None : RegexOptions.IgnoreCase;
+                _regexCulture = CultureInfo.CurrentCulture;
                 _regexPattern = new Regex[Pattern.Length];
                 for (int i = 0; i < Pattern.Length; i++)
                 {
@@ -1467,69 +1574,6 @@ namespace Microsoft.PowerShell.Commands
         }
 
         private readonly List<string> _inputObjectFileList = new(1) { string.Empty };
-
-        // ------------------------------------------------------------------------------------------------
-        // Parallel file search.
-        //
-        // Each file is searched on a worker thread by SearchFile, which runs the same per-line logic as the
-        // original loop but writes nothing: it records the batches the original FlushTrackerQueue calls would
-        // have written, and any read error. This thread then writes those results in input order, so the
-        // output (objects, their order, errors and -Quiet values) is the same as searching one file at a time.
-        // ------------------------------------------------------------------------------------------------
-
-        // How many files may be searched ahead of the one being written. Measured on 59,164 files: 64 ahead took
-        // 1.4 to 2.0 s, 4,096 ahead 1.0 to 1.2 s (workers sat idle while the oldest file was awaited).
-        private static readonly int s_maxQueued = Math.Max(256, Environment.ProcessorCount * 256);
-
-        // Matches one file (or one chunk of a large file) may hold until it is written, and all files of one record
-        // together. Holding many long-lived MatchInfo objects forces full garbage collections (1.2 million held matches
-        // paused the process for 1.6 to 1.7 s, against 0.02 s when each match is written as it is found) and could
-        // exhaust memory. A file or chunk that would pass a limit is searched again on the pipeline thread, which
-        // writes each match as it is found.
-        private static int MaxHeldMatches => InternalTestHooks.SelectStringMaxHeldMatches > 0 ? InternalTestHooks.SelectStringMaxHeldMatches : 20000;
-
-        private static int MaxHeldMatchesPerRecord => InternalTestHooks.SelectStringMaxHeldMatchesPerRecord > 0 ? InternalTestHooks.SelectStringMaxHeldMatchesPerRecord : 200000;
-
-        // At most one search per processor: more threads reading at once made each file slower.
-        private static readonly TaskFactory s_workers = new(new ConcurrentExclusiveSchedulerPair(TaskScheduler.Default, Environment.ProcessorCount).ConcurrentScheduler);
-
-        private readonly CancellationTokenSource _cancel = new();
-        private bool _shouldEmphasize;
-        private CompareInfo _compareInfo;
-
-        /// <summary>
-        /// The state shared by the searches of one input record's files.
-        /// </summary>
-        private sealed class RecordState
-        {
-            private int _held;
-
-            /// <summary>Adds to the number of matches held by this record's searches and returns the new total.</summary>
-            public int AddHeld(int count) => Interlocked.Add(ref _held, count);
-        }
-
-        private sealed class FileResult
-        {
-            public List<List<MatchInfo>> Batches { get; } = new();
-
-            public ErrorRecord Error { get; set; }
-
-            public Exception Fatal { get; set; }
-
-            public bool FoundMatch { get; set; }
-
-            // Set when the file had too many matches to hold: it is searched again on the pipeline thread.
-            public bool Heavy { get; set; }
-
-            public int Held { get; set; }
-
-            public string Filename { get; set; }
-
-            public bool MaybeDirectory { get; set; }
-
-            // Set for a large file searched in chunks; its matches are written as each chunk finishes, in order.
-            public ChunkedJob Chunked { get; set; }
-        }
 
         /// <summary>
         /// Process the input.
@@ -1587,7 +1631,7 @@ namespace Microsoft.PowerShell.Commands
                 }
 
                 // No results in any files (and the command is not being stopped).
-                if (Quiet && !foundMatch && !_cancel.IsCancellationRequested)
+                if (Quiet && !foundMatch && !PipelineStopToken.IsCancellationRequested)
                 {
                     WriteObject(List ? null : Boxed.False);
                 }
@@ -1640,210 +1684,120 @@ namespace Microsoft.PowerShell.Commands
             }
         }
 
-        /// <summary>
-        /// Search one file on the pipeline thread, writing each match as it is found, as the one-file-at-a-time loop
-        /// did. Returns whether it matched.
-        /// </summary>
         private bool SearchFileHere(string filename, bool maybeDirectory, RecordState record = null)
         {
-            var result = new FileResult { Filename = filename, MaybeDirectory = maybeDirectory };
             try
             {
-                SearchFileCore(filename, maybeDirectory, result, record: null, _cancel.Token);
+                FileResult result = SearchFile(filename, maybeDirectory, record, writeNow: true, FileBufferSize, PipelineStopToken);
+                return WriteResult(result, record);
             }
             catch (OperationCanceledException)
             {
                 return false;
             }
-            catch (Exception e)
-            {
-                result.Fatal = e;
-            }
-
-            // The record's limit on held matches still applies if this file is then searched in chunks.
-            return WriteResult(result, record);
         }
 
         /// <summary>
-        /// One file of a record, as planned for searching: searched ahead on a worker (Search set), searched in its
-        /// turn on the pipeline thread (Search null), left out by -Include/-Exclude, or a filter error to raise in
-        /// its turn.
-        /// </summary>
-        private readonly struct PlannedFile
-        {
-            public PlannedFile(string name, Task<FileResult> search, bool leftOut, Exception filterError)
-            {
-                Name = name;
-                Search = search;
-                LeftOut = leftOut;
-                FilterError = filterError;
-            }
-
-            public string Name { get; }
-
-            public Task<FileResult> Search { get; }
-
-            public bool LeftOut { get; }
-
-            public Exception FilterError { get; }
-        }
-
-        /// <summary>
-        /// Search the files of one input record and write their results in input order, as the one-file-at-a-time
-        /// loop would. Regular files with content are searched ahead on worker threads; other files (empty files,
-        /// pipes, devices, folders, missing paths) are opened only in their turn, on the pipeline thread, as before.
-        /// An -Include/-Exclude error is raised in the position where the original would have raised it. With -Quiet
-        /// the first matching file answers for the record; later searches are cancelled.
-        /// Returns whether any file matched. Before returning, every search started here has finished, so no file is
-        /// left open.
+        /// Search ahead within one input record, but emit matches and errors in input order. The first
+        /// file streams on the pipeline thread so its first match reaches downstream commands promptly.
         /// </summary>
         private bool SearchFilesInParallel(List<string> files, bool maybeDirectory)
         {
-            using var recordCancel = CancellationTokenSource.CreateLinkedTokenSource(_cancel.Token);
+            using var cancel = CancellationTokenSource.CreateLinkedTokenSource(PipelineStopToken);
             var record = new RecordState();
-            var token = recordCancel.Token;
-            bool hasContext = _preContext > 0 || _postContext > 0;
+            var token = cancel.Token;
             var queue = new Queue<PlannedFile>();
             int next = 0;
-            bool planningStopped = false;
             try
             {
-                while (true)
+                while (!token.IsCancellationRequested)
                 {
-                    // Plan up to s_maxQueued files ahead of the one being written. The record's first file is searched
-                    // in its turn on the pipeline thread, writing each match as it is found, so an early match is
-                    // written at once while later files are searched ahead.
-                    while (!planningStopped && next < files.Count && queue.Count < s_maxQueued && !token.IsCancellationRequested)
+                    // For an early -Quiet match a single wave of workers is enough.
+                    int limit = Quiet && next == 0 ? Environment.ProcessorCount : MaxQueued;
+                    while (next < files.Count && queue.Count < limit && !token.IsCancellationRequested)
                     {
-                        bool first = next == 0;
-                        string name = files[next++];
-                        PlannedFile planned;
-                        bool leftOut;
-                        try
+                        PlannedFile item = PlanFile(files[next], next == 0, maybeDirectory, record, token);
+                        next++;
+                        queue.Enqueue(item);
+                        if (item.FilterError != null)
                         {
-                            leftOut = IsFolderToSkip(name, maybeDirectory) || !MeetsIncludeExcludeCriteria(name);
+                            // Nothing after this file will be reported.
+                            next = files.Count;
                         }
-                        catch (Exception e) when (e is not OperationCanceledException)
-                        {
-                            // Raised in this file's turn; nothing after it is planned.
-                            queue.Enqueue(new PlannedFile(name, null, false, e));
-                            planningStopped = true;
-                            break;
-                        }
-
-                        if (leftOut)
-                        {
-                            planned = new PlannedFile(name, null, leftOut: true, null);
-                        }
-                        // With -Context every file is searched in its turn: context lines are taken from earlier
-                        // results, which downstream commands may change, and a file's context can hold many matches.
-                        else if (!first && !hasContext && IsSearchableAhead(name))
-                        {
-                            planned = new PlannedFile(name, s_workers.StartNew(() => SearchFile(name, maybeDirectory, record, token), token), false, null);
-                        }
-                        else
-                        {
-                            planned = new PlannedFile(name, null, false, null);
-                        }
-
-                        queue.Enqueue(planned);
                     }
 
-                    if (queue.Count == 0 || token.IsCancellationRequested)
+                    if (token.IsCancellationRequested || !queue.TryDequeue(out PlannedFile file))
                     {
                         return false;
                     }
 
-                    var item = queue.Dequeue();
-                    if (item.FilterError != null)
+                    if (WritePlannedFile(file, maybeDirectory, record) && Quiet)
                     {
-                        System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(item.FilterError).Throw();
-                    }
-
-                    if (item.LeftOut)
-                    {
-                        continue;
-                    }
-
-                    bool found;
-                    if (item.Search == null)
-                    {
-                        found = SearchFileHere(item.Name, maybeDirectory, record);
-                    }
-                    else
-                    {
-                        FileResult result;
-                        try
-                        {
-                            result = item.Search.GetAwaiter().GetResult();
-                        }
-                        catch (OperationCanceledException)
-                        {
-                            // The command is being stopped.
-                            return false;
-                        }
-
-                        found = WriteResult(result, record);
-                        record.AddHeld(-result.Held);
-                    }
-
-                    if (Quiet && found)
-                    {
-                        // -Quiet has its answer for this record: later files are not reported.
                         return true;
                     }
                 }
+
+                return false;
             }
             finally
             {
-                // Searches still running belong to files that will not be reported: stop them, and wait for them so
-                // that no file stays open after this record (a following command may want to delete or write it).
-                recordCancel.Cancel();
-                foreach (var item in queue)
-                {
-                    if (item.Search != null)
-                    {
-                        try
-                        {
-                            item.Search.Wait(CancellationToken.None);
-                        }
-                        catch (AggregateException)
-                        {
-                        }
-                    }
-                }
+                cancel.Cancel();
+                WaitForPendingFiles(queue);
             }
         }
 
-        /// <summary>
-        /// Whether a file may be searched before its turn: an existing file that reports content. Pipes, devices and
-        /// files such as those under /proc report a length of 0 and are opened only in their turn, because opening or
-        /// reading them early can block or consume data. Checking the length does not open the file.
-        /// </summary>
-        private static bool IsSearchableAhead(string path)
+        private PlannedFile PlanFile(string name, bool first, bool maybeDirectory, RecordState record, CancellationToken token)
         {
-            // Only a regular file with content, not reached through a link: a link reports the length of its target's
-            // name and its target may be a pipe or /dev/stdin, and on some systems a pipe reports the bytes waiting in
-            // it as its length. Anything that cannot be checked is searched in its turn, where an error is reported as
-            // before.
             try
             {
-#if UNIX
-                if (Platform.Unix.GetLStat(path).ItemType != Platform.Unix.ItemType.File)
+                if (IsFolderToSkip(name, maybeDirectory) || !MeetsIncludeExcludeCriteria(name))
                 {
-                    return false;
+                    return new PlannedFile(name, null, leftOut: true, null);
                 }
-#endif
-                var info = new FileInfo(path);
-                return info.Exists
-                    && info.Length > 0
-                    && (info.Attributes & (FileAttributes.ReparsePoint | FileAttributes.Device)) == 0
-                    && info.LinkTarget == null;
             }
             catch (Exception e) when (e is not OperationCanceledException)
             {
+                // A prior -Quiet match may still make this error irrelevant.
+                return new PlannedFile(name, null, false, e);
+            }
+
+            // Context can depend on earlier matches modified by downstream commands.
+            int size = first || _preContext > 0 || _postContext > 0 ? 0 : GetReadAheadBufferSize(name);
+            Task<FileResult> search = size == 0 ? null
+                : FileWorkers.StartNew(() => SearchFile(name, maybeDirectory, record, writeNow: false, size, token), token);
+            return new PlannedFile(name, search, false, null);
+        }
+
+        private bool WritePlannedFile(PlannedFile file, bool maybeDirectory, RecordState record)
+        {
+            if (file.FilterError != null)
+            {
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(file.FilterError).Throw();
+            }
+
+            if (file.LeftOut)
+            {
                 return false;
             }
+
+            if (file.Search == null)
+            {
+                return SearchFileHere(file.Name, maybeDirectory, record);
+            }
+
+            FileResult result;
+            try
+            {
+                result = file.Search.GetAwaiter().GetResult();
+            }
+            catch (OperationCanceledException)
+            {
+                return false;
+            }
+
+            bool found = WriteResult(result, record);
+            record.AddHeld(-result.Held);
+            return found;
         }
 
         /// <summary>
@@ -1858,38 +1812,18 @@ namespace Microsoft.PowerShell.Commands
 
         /// <summary>
         /// Write what a search found: its matches, then a read error, then a terminating exception. A file that had
-        /// too many matches to hold is searched again here, writing each match as it is found; a large file waiting to
-        /// be searched in chunks is searched now. Returns whether the file matched.
+        /// too many matches to hold is searched again here, writing each match as it is found.
         /// </summary>
         private bool WriteResult(FileResult result, RecordState record)
         {
-            if (result.Heavy)
+            if (result.SearchInTurn)
             {
-                var again = new FileResult { Filename = result.Filename, MaybeDirectory = result.MaybeDirectory };
-                try
-                {
-                    SearchFileCore(again.Filename, again.MaybeDirectory, again, record: null, _cancel.Token);
-                }
-                catch (OperationCanceledException)
-                {
-                    return false;
-                }
-                catch (Exception e)
-                {
-                    again.Fatal = e;
-                }
-
-                result = again;
+                return SearchFileHere(result.Filename, result.MaybeDirectory, record);
             }
 
-            foreach (var batch in result.Batches)
+            if (result.Held > 0)
             {
-                WriteBatch(batch);
-            }
-
-            if (result.Chunked != null)
-            {
-                WriteChunked(result, record);
+                WriteBatch(result.Matches);
             }
 
             if (result.Error != null)
@@ -1935,18 +1869,26 @@ namespace Microsoft.PowerShell.Commands
         }
 
         /// <summary>
-        /// Search one file on a worker thread. Writes nothing; returns what the original loop would have written.
+        /// Workers collect their results. Only the pipeline thread can write matches or start a chunk search.
         /// </summary>
-        private FileResult SearchFile(string filename, bool maybeDirectory, RecordState record, CancellationToken token)
+        private FileResult SearchFile(string filename, bool maybeDirectory, RecordState record, bool writeNow, int bufferSize, CancellationToken token)
         {
             var result = new FileResult { Filename = filename, MaybeDirectory = maybeDirectory };
             try
             {
-                SearchFileCore(filename, maybeDirectory, result, record, token);
+                SearchFileCore(result, record, writeNow, bufferSize, token);
             }
             catch (OperationCanceledException)
             {
                 throw;
+            }
+            catch (Exception e) when (IsFileReadError(e))
+            {
+                // A resolved wildcard can include a directory. Avoid a separate check on every successful open.
+                if (!(maybeDirectory && (e is IOException or UnauthorizedAccessException) && Directory.Exists(filename)))
+                {
+                    result.Error = BuildErrorRecord(MatchStringStrings.FileReadError, filename, e.Message, "ProcessingFile", e);
+                }
             }
             catch (Exception e)
             {
@@ -1956,533 +1898,250 @@ namespace Microsoft.PowerShell.Commands
             return result;
         }
 
-        /// <summary>
-        /// Search one file. On a worker thread (<paramref name="record"/> set) the matches are held in
-        /// <paramref name="result"/>; past MaxHeldMatches for the file or MaxHeldMatchesPerRecord for the record the
-        /// search stops and the file is marked heavy. On the pipeline thread (<paramref name="record"/> null) each match
-        /// is written as it is found. <paramref name="openStream"/>, when given, is the file already opened (and checked)
-        /// by the caller; it is searched in one pass and closed here.
-        /// </summary>
-        private void SearchFileCore(string filename, bool maybeDirectory, FileResult result, RecordState record, CancellationToken token, bool allowChunks = true, FileStream openStream = null)
+        private void SearchFileCore(FileResult result, RecordState record, bool writeNow, int bufferSize, CancellationToken token)
         {
-            var contextTracker = GetContextTracker();
-            bool writeNow = record == null;
-
-            // Without context lines, a line becomes output only if it matches (or, with -NotMatch, only if it does not).
-            // The line is tested in place, and only a line that will be output is turned into a string and handed to
-            // DoMatch, which builds the same MatchInfo as before.
-            bool testInPlace = contextTracker is NoContextTracker;
-
-            try
+            RecordState hold = writeNow ? null : record;
+            IContextTracker tracker = GetContextTracker();
+            using (var stream = new FileStream(result.Filename, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 1, FileOptions.SequentialScan))
             {
-                using (FileStream fs = openStream ?? new(File.OpenHandle(filename, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, FileOptions.SequentialScan), FileAccess.Read, 1))
+                // Preserve the original read boundaries for pipes and for decoders that can throw or expand
+                // invalid bytes. Reading ahead in those cases could block or hide an earlier match.
+                bool readLine = !IsPlainDecoding(Encoding) || !stream.CanSeek;
+                if (!readLine && tracker is NoContextTracker && !Quiet && !List
+                    && ChunkedFile.CanSplit(stream, Encoding, out bool skipBom) && !IsReachedThroughLink(result.Filename))
                 {
-                    var handle = fs.SafeFileHandle;
-
-                    // Read exactly as before (StreamReader.ReadLine with its default buffer) when reading ahead could
-                    // change what is seen: an encoding whose decoder throws on invalid bytes, or replaces one with
-                    // several characters, must raise its error after the same lines; a stream that cannot seek (a pipe)
-                    // must hand back a complete line without asking for more input first.
-                    bool readAsBefore = !IsPlainDecoding(Encoding) || !fs.CanSeek;
-
-                    // A large UTF-8 file is split across threads when each line stands alone (no context lines). With
-                    // -Quiet or -List the search stops at the first match, so it is read in one pass instead: that
-                    // answers early matches at once and closes the file before writing the result, as before. The
-                    // chunks are searched when the file's turn comes to be written (see WriteChunked); nothing is read
-                    // here.
-                    if (allowChunks && testInPlace && !Quiet && !List && !readAsBefore && ChunkedFile.CanSplit(handle, fs.Length, Encoding) && !IsReachedThroughLink(filename))
+                    // A worker must defer a large file until its turn. Reopen and recheck at that point.
+                    // On the pipeline thread keep the checked handle for the whole chunk search.
+                    if (writeNow)
                     {
-                        result.Chunked = new ChunkedJob(filename);
-                        return;
+                        WriteChunked(result, stream.SafeFileHandle, skipBom, record, token);
+                    }
+                    else
+                    {
+                        result.SearchInTurn = true;
                     }
 
-                    using (StreamReader sr = readAsBefore ? new(fs, Encoding) : new(fs, Encoding, true, 16 * 1024))
-                    using (var reader = new LineReader(sr, readAsBefore, token))
-                    {
-                        ulong lineNo = 0;
-
-                        while (reader.ReadLine(out ReadOnlySpan<char> span))
-                        {
-                            lineNo++;
-
-                            if (testInPlace && MayMatch(span) == NotMatch)
-                            {
-                                continue;
-                            }
-
-                            string line = span.ToString();
-
-                            if (DoMatch(line, out MatchInfo match))
-                            {
-                                match.Path = filename;
-                                match.LineNumber = lineNo;
-                                contextTracker.TrackMatch(match);
-                            }
-                            else
-                            {
-                                contextTracker.TrackLine(line);
-                            }
-
-                            if (contextTracker.EmitQueue.Count > 0)
-                            {
-                                result.FoundMatch = true;
-
-                                // If -list or -quiet was specified, we only want to emit the first match
-                                // for each file so record the object to emit and stop processing
-                                // this file.
-                                if (Quiet || List)
-                                {
-                                    break;
-                                }
-
-                                if (writeNow)
-                                {
-                                    FlushTrackerQueue(contextTracker);
-                                }
-                                else if (!HoldQueue(contextTracker, result, record))
-                                {
-                                    return;
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Check for any remaining matches. This could be caused
-                // by breaking out of the loop early for quiet or list
-                // mode, or by reaching EOF before we collected all
-                // our postcontext.
-                contextTracker.TrackEOF();
-                if (writeNow)
-                {
-                    if (FlushTrackerQueue(contextTracker))
-                    {
-                        result.FoundMatch = true;
-                    }
-                }
-                else if (contextTracker.EmitQueue.Count > 0)
-                {
-                    result.FoundMatch = true;
-                    HoldQueue(contextTracker, result, record);
-                }
-            }
-            catch (System.NotSupportedException nse)
-            {
-                result.Error = BuildErrorRecord(MatchStringStrings.FileReadError, filename, nse.Message, "ProcessingFile", nse);
-            }
-            catch (System.IO.IOException ioe)
-            {
-                if (maybeDirectory && Directory.Exists(filename))
-                {
                     return;
                 }
 
-                result.Error = BuildErrorRecord(MatchStringStrings.FileReadError, filename, ioe.Message, "ProcessingFile", ioe);
+                using StreamReader text = readLine ? new(stream, Encoding) : new(stream, Encoding, true, bufferSize);
+                using var reader = new LineReader(text, readLine, token);
+                SearchLines(reader, tracker, result, hold, _regexPattern);
             }
-            catch (System.Security.SecurityException se)
+
+            // Close the file before publishing a -List or -Quiet result, including a match pending at EOF.
+            if (!result.SearchInTurn)
             {
-                result.Error = BuildErrorRecord(MatchStringStrings.FileReadError, filename, se.Message, "ProcessingFile", se);
+                tracker.TrackEOF();
+                EmitMatches(tracker, result, hold);
             }
-            catch (System.UnauthorizedAccessException uae)
+        }
+
+        private ulong SearchLines(LineReader reader, IContextTracker tracker, FileResult result, RecordState record, Regex[] filters, ulong offset = 0)
+        {
+            bool testInPlace = tracker is NoContextTracker;
+            ulong lineNo = 0;
+            while (reader.ReadLine(out ReadOnlySpan<char> span))
             {
-                // Opening a folder fails this way. The original skipped folders before opening; asking only after a
-                // failed open gives the same result with one less call to Windows for every file.
-                if (maybeDirectory && Directory.Exists(filename))
+                lineNo++;
+                if (testInPlace && MayMatch(span, filters) == NotMatch)
                 {
-                    return;
+                    continue;
                 }
 
-                result.Error = BuildErrorRecord(MatchStringStrings.FileReadError, filename, uae.Message, "ProcessingFile", uae);
-            }
-        }
-
-        // Threads that search chunks of large files, shared by every Select-String in the process: about three quarters
-        // of the logical processors. Reading one cached file stops scaling well before every processor is busy, and the
-        // rest keeps the machine responsive.
-        private static readonly int s_chunkThreads = Math.Max(2, Environment.ProcessorCount * 3 / 4);
-
-        private static readonly TaskFactory s_chunkWorkers = new(new ConcurrentExclusiveSchedulerPair(TaskScheduler.Default, s_chunkThreads).ConcurrentScheduler);
-
-        /// <summary>
-        /// A large UTF-8 file to be searched in chunks when its turn comes to be written (see WriteChunked).
-        /// </summary>
-        private sealed class ChunkedJob
-        {
-            public ChunkedJob(string filename)
-            {
-                Filename = filename;
-            }
-
-            public string Filename { get; }
-        }
-
-        private sealed class ChunkOutput
-        {
-            public List<(ulong Line, MatchInfo Match)> Found { get; set; } = new();
-
-            public ulong Lines { get; set; }
-
-            public Exception Error { get; set; }
-
-            // Too many matches to hold: the chunk is searched again on the pipeline thread instead.
-            public bool Heavy { get; set; }
-        }
-
-        /// <summary>
-        /// The state of one large file's chunked search, shared by its chunk tasks.
-        /// </summary>
-        private sealed class ChunkSearch
-        {
-            public ChunkSearch(string filename, SafeFileHandle file, Encoding encoding, bool skipBom, RecordState held, CancellationToken token)
-            {
-                Filename = filename;
-                File = file;
-                DecodeAs = encoding;
-                SkipBom = skipBom;
-                Held = held;
-                Token = token;
-            }
-
-            public string Filename { get; }
-
-            // Held open for the whole search. On Windows nothing can rename or replace the file meanwhile (it is open
-            // without delete sharing), so chunks may open it again by name; elsewhere the chunks read through this
-            // handle, since positioned reads on one handle run concurrently there.
-            public SafeFileHandle File { get; }
-
-            public Encoding DecodeAs { get; }
-
-            public bool SkipBom { get; }
-
-            // Matches held until they are written, shared with the other searches of the same input record.
-            public RecordState Held { get; }
-
-            public CancellationToken Token { get; }
-        }
-
-        /// <summary>
-        /// Whether a path is a link (or other reparse point). A large file reached through a link is read in one pass:
-        /// on Windows each chunk opens the path again, and a link can be pointed elsewhere during the search.
-        /// </summary>
-        private static bool IsReachedThroughLink(string path)
-        {
-            try
-            {
-                var info = new FileInfo(path);
-                return (info.Attributes & FileAttributes.ReparsePoint) != 0 || info.LinkTarget != null;
-            }
-            catch (Exception e) when (e is not OperationCanceledException)
-            {
-                return true;
-            }
-        }
-
-        private static bool IsFileReadError(Exception e)
-            => e is IOException or UnauthorizedAccessException or NotSupportedException or System.Security.SecurityException;
-
-        /// <summary>
-        /// Search a large UTF-8 file in chunks and write its matches in file order with global line numbers. Runs on
-        /// the pipeline thread when the file's turn comes. The file is opened again and checked again: if it can no
-        /// longer be split (replaced meanwhile, for example), it is searched in one pass. Chunks are searched on the
-        /// shared chunk threads, at most two per thread ahead of the chunk being written, and each chunk's matches are
-        /// written as soon as it and every chunk before it are done. A read error ends the file where it happened, as
-        /// in the one-pass loop. Before returning, every chunk search started here has finished.
-        /// </summary>
-        private void WriteChunked(FileResult result, RecordState record)
-        {
-            string filename = result.Chunked.Filename;
-            result.Chunked = null;
-            FileStream stream = null;
-            try
-            {
-                stream = new FileStream(File.OpenHandle(filename, FileMode.Open, FileAccess.Read, FileShare.ReadWrite), FileAccess.Read, 1);
-                if (!stream.CanSeek || !ChunkedFile.CanSplit(stream.SafeFileHandle, stream.Length, Encoding) || IsReachedThroughLink(filename))
+                string line = span.ToString();
+                if (DoMatch(line, out MatchInfo match))
                 {
-                    // No longer splittable (replaced meanwhile, for example): search the file just opened in one pass.
-                    var opened = stream;
-                    stream = null;
-                    var again = new FileResult { Filename = filename, MaybeDirectory = result.MaybeDirectory };
-                    SearchFileCore(filename, result.MaybeDirectory, again, record: null, _cancel.Token, allowChunks: false, openStream: opened);
-                    result.FoundMatch = again.FoundMatch;
-                    result.Error = again.Error;
-                    result.Fatal = again.Fatal;
-                    return;
+                    match.Path = result.Filename;
+                    match.LineNumber = offset + lineNo;
+                    tracker.TrackMatch(match);
                 }
+                else
+                {
+                    tracker.TrackLine(line);
+                }
+
+                if (tracker.EmitQueue.Count > 0)
+                {
+                    if (Quiet || List)
+                    {
+                        break;
+                    }
+
+                    EmitMatches(tracker, result, record);
+                    if (result.SearchInTurn)
+                    {
+                        break;
+                    }
+                }
+            }
+
+            return lineNo;
+        }
+
+        /// <summary>
+        /// Keep a bounded window of chunks in flight. Only the pipeline thread writes matches and
+        /// converts chunk-local line numbers to file line numbers.
+        /// </summary>
+        private void WriteChunked(FileResult result, SafeFileHandle file, bool skipBom, RecordState record, CancellationToken token)
+        {
+            using var cancel = CancellationTokenSource.CreateLinkedTokenSource(token);
+            using var filters = SimpleMatch ? null : new ThreadLocal<Regex[]>(CreateChunkFilters);
+            var search = new ChunkSearch(result.Filename, file, skipBom ? Encoding.UTF8 : Encoding, skipBom, record ?? new RecordState(), cancel.Token)
+            {
+                Filters = filters
+            };
+
+            long start = 0;
+            ulong before = 0;
+            try
+            {
+                while (start != ChunkedFile.ToEnd || search.Pending.Count > 0)
+                {
+                    while (start != ChunkedFile.ToEnd && search.Pending.Count < ChunkThreads * 2)
+                    {
+                        start = QueueChunk(search, start);
+                    }
+
+                    var (from, to, task) = search.Pending.Dequeue();
+                    FileResult chunk = task.GetAwaiter().GetResult();
+                    if (chunk.SearchInTurn)
+                    {
+                        // The match limit was reached. Stream this chunk directly with its final offset.
+                        chunk = SearchChunk(search, from, to, before);
+                    }
+
+                    WriteChunk(chunk, before, search.Held);
+                    result.FoundMatch |= chunk.FoundMatch;
+                    before += chunk.Lines;
+                }
+            }
+            finally
+            {
+                // Stop on downstream early exit as well as on a read error. All handles must be
+                // closed and all reservations returned before the next file can be processed.
+                cancel.Cancel();
+                search.WaitForPendingChunks();
+            }
+        }
+
+        // Regex caches a single runner. Sharing it for every line makes concurrent scans repeatedly
+        // allocate new runners. Reuse a set of filters per worker for the lifetime of this file.
+        private Regex[] CreateChunkFilters()
+        {
+            // Case-insensitive regexes bind their culture at construction. Never change that choice.
+            if (!ReferenceEquals(_regexCulture, CultureInfo.CurrentCulture))
+            {
+                return _regexPattern;
+            }
+
+            return Array.ConvertAll(_regexPattern, static regex => new Regex(regex.ToString(), regex.Options, regex.MatchTimeout));
+        }
+
+        private long QueueChunk(ChunkSearch search, long start)
+        {
+            search.Token.ThrowIfCancellationRequested();
+            long end;
+            try
+            {
+                end = ChunkedFile.NextStart(search.File, start, search.Token);
             }
             catch (Exception e) when (IsFileReadError(e))
             {
-                stream?.Dispose();
-                if (!(result.MaybeDirectory && Directory.Exists(filename)))
-                {
-                    result.Error = BuildErrorRecord(MatchStringStrings.FileReadError, filename, e.Message, "ProcessingFile", e);
-                }
-
-                return;
-            }
-            catch (OperationCanceledException)
-            {
-                stream?.Dispose();
-                return;
+                // A failed lookahead must not hide lines before the error. Read to EOF in order.
+                end = ChunkedFile.ToEnd;
             }
 
-            SafeFileHandle file = stream.SafeFileHandle;
-            using (stream)
-            using (var cancel = CancellationTokenSource.CreateLinkedTokenSource(_cancel.Token))
+            ChunkedFile.CountChunk();
+            Task<FileResult> task = ChunkWorkers.StartNew(() => SearchChunk(search, start, end), search.Token);
+            search.Pending.Enqueue((start, end, task));
+            return end;
+        }
+
+        private void WriteChunk(FileResult chunk, ulong before, RecordState held)
+        {
+            if (chunk.Held > 0)
             {
-                var window = new Queue<(int Index, long Start, long End, Task<ChunkOutput> Task)>();
                 try
                 {
-                    bool bom = ChunkedFile.HasUtf8Bom(file);
-                    var search = new ChunkSearch(filename, file, bom ? Encoding.UTF8 : Encoding, bom, record ?? new RecordState(), cancel.Token);
-                    long start = 0;
-                    int index = 0;
-                    bool allStarted = false;
-                    ulong before = 0;
-                    while (true)
+                    foreach (MatchInfo match in chunk.Matches)
                     {
-                        while (!allStarted && window.Count < s_chunkThreads * 2)
-                        {
-                            long end;
-                            try
-                            {
-                                end = ChunkedFile.NextStart(file, start, cancel.Token);
-                            }
-                            catch (Exception e) when (IsFileReadError(e))
-                            {
-                                // Let this chunk run to the end of the file: its own read meets the error in file order,
-                                // after the matches before it have been written.
-                                end = ChunkedFile.ToEnd;
-                            }
-
-                            int i = index++;
-                            long s = start;
-                            ChunkedFile.CountChunk();
-                            window.Enqueue((i, s, end, s_chunkWorkers.StartNew(() => SearchChunk(search, i, s, end), cancel.Token)));
-                            allStarted = end == ChunkedFile.ToEnd;
-                            start = end;
-                        }
-
-                        if (window.Count == 0)
-                        {
-                            return;
-                        }
-
-                        var (chunkIndex, chunkStart, chunkEnd, task) = window.Dequeue();
-                        ChunkOutput chunk = task.GetAwaiter().GetResult();
-                        if (chunk.Heavy)
-                        {
-                            // Search it again here and write each match as it is found, as the one-pass loop does.
-                            chunk = RewriteChunk(search, chunkIndex, chunkStart, chunkEnd, before, result);
-                        }
-                        else if (chunk.Found.Count > 0)
-                        {
-                            result.FoundMatch = true;
-                            var one = new MatchInfo[1];
-                            foreach (var (line, match) in chunk.Found)
-                            {
-                                match.LineNumber = before + line;
-                                one[0] = match;
-                                WriteBatch(one);
-                            }
-
-                            // Released once written.
-                            search.Held.AddHeld(-chunk.Found.Count);
-                        }
-
-                        if (chunk.Error != null)
-                        {
-                            if (IsFileReadError(chunk.Error))
-                            {
-                                result.Error = BuildErrorRecord(MatchStringStrings.FileReadError, filename, chunk.Error.Message, "ProcessingFile", chunk.Error);
-                            }
-                            else
-                            {
-                                result.Fatal = chunk.Error;
-                            }
-
-                            return;
-                        }
-
-                        before += chunk.Lines;
+                        match.LineNumber += before;
                     }
-                }
-                catch (OperationCanceledException)
-                {
-                    // The command is being stopped.
-                }
-                catch (Exception e) when (IsFileReadError(e))
-                {
-                    result.Error = BuildErrorRecord(MatchStringStrings.FileReadError, filename, e.Message, "ProcessingFile", e);
+
+                    WriteBatch(chunk.Matches);
                 }
                 finally
                 {
-                    // Chunks still running are not needed: stop them and wait, so the file is closed after this. Their
-                    // held matches are released.
-                    cancel.Cancel();
-                    foreach (var pending in window)
-                    {
-                        try
-                        {
-                            int held = pending.Task.GetAwaiter().GetResult().Found.Count;
-                            record?.AddHeld(-held);
-                        }
-                        catch (Exception)
-                        {
-                        }
-                    }
+                    held.AddHeld(-chunk.Held);
                 }
+            }
+
+            if (chunk.Fatal != null)
+            {
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(chunk.Fatal).Throw();
             }
         }
 
         /// <summary>
-        /// Open the chunk's own handle where needed (see ChunkSearch.File) and the reader for its text.
+        /// Workers collect local matches. A retry on the pipeline thread supplies a line offset and
+        /// writes each match immediately, so even a very dense chunk uses bounded memory.
         /// </summary>
-        private static (SafeFileHandle Owned, ChunkTextReader Text) OpenChunk(ChunkSearch search, int index, long start, long end)
+        private FileResult SearchChunk(ChunkSearch search, long start, long end, ulong? offset = null)
         {
-            SafeFileHandle owned = OperatingSystem.IsWindows()
-                ? File.OpenHandle(search.Filename, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, FileOptions.SequentialScan)
-                : null;
-            long from = index == 0 && search.SkipBom ? 3 : start;
-            return (owned, new ChunkTextReader(owned ?? search.File, from, end, search.DecodeAs, search.Token));
-        }
-
-        private ChunkOutput SearchChunk(ChunkSearch search, int index, long start, long end)
-        {
-            var output = new ChunkOutput();
-            ulong lineNo = 0;
-            SafeFileHandle owned = null;
+            var chunk = new FileResult { Filename = search.Filename };
             try
             {
-                (owned, var opened) = OpenChunk(search, index, start, end);
-                using var text = opened;
+                using SafeFileHandle owned = OperatingSystem.IsWindows()
+                    ? File.OpenHandle(search.Filename, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, FileOptions.SequentialScan)
+                    : null;
+                long from = start == 0 && search.SkipBom ? 3 : start;
+                using var text = new ChunkTextReader(owned ?? search.File, from, end, search.DecodeAs, search.Token);
                 using var reader = new LineReader(text, false, search.Token);
-                while (reader.ReadLine(out ReadOnlySpan<char> span))
-                {
-                    lineNo++;
-                    if (MayMatch(span) == NotMatch)
-                    {
-                        continue;
-                    }
-
-                    string line = span.ToString();
-                    if (DoMatch(line, out MatchInfo match))
-                    {
-                        match.Path = search.Filename;
-                        if (output.Found.Count == MaxHeldMatches || search.Held.AddHeld(1) > MaxHeldMatchesPerRecord)
-                        {
-                            // Too many to hold: drop them; the pipeline thread searches this chunk again.
-                            search.Held.AddHeld(-output.Found.Count - (output.Found.Count == MaxHeldMatches ? 0 : 1));
-                            output.Found = new List<(ulong, MatchInfo)>();
-                            output.Heavy = true;
-                            return output;
-                        }
-
-                        output.Found.Add((lineNo, match));
-                    }
-                }
+                chunk.Lines = SearchLines(reader, new NoContextTracker(), chunk, offset.HasValue ? null : search.Held,
+                    search.Filters?.Value, offset.GetValueOrDefault());
             }
             catch (OperationCanceledException)
             {
-                // Cancelled: the matches held so far will not be written, so they are released here.
-                search.Held.AddHeld(-output.Found.Count);
+                search.Held.AddHeld(-chunk.Held);
                 throw;
             }
             catch (Exception e)
             {
-                output.Error = e;
-            }
-            finally
-            {
-                owned?.Dispose();
+                // Publish any matches before raising the failure in this chunk's turn.
+                chunk.Fatal = e;
             }
 
-            output.Lines = lineNo;
-            return output;
+            return chunk;
         }
 
-        /// <summary>
-        /// Search one chunk on the pipeline thread and write each match at once. Used for chunks with too many
-        /// matches to hold. Returns the chunk's line count and any read error, with no held matches.
-        /// </summary>
-        private ChunkOutput RewriteChunk(ChunkSearch search, int index, long start, long end, ulong before, FileResult result)
+        private void EmitMatches(IContextTracker tracker, FileResult result, RecordState record)
         {
-            var output = new ChunkOutput();
-            ulong lineNo = 0;
-            SafeFileHandle owned = null;
-            try
+            if (tracker.EmitQueue.Count == 0)
             {
-                (owned, var opened) = OpenChunk(search, index, start, end);
-                using var text = opened;
-                using var reader = new LineReader(text, false, search.Token);
-                var one = new MatchInfo[1];
-                while (reader.ReadLine(out ReadOnlySpan<char> span))
-                {
-                    lineNo++;
-                    if (MayMatch(span) == NotMatch)
-                    {
-                        continue;
-                    }
-
-                    string line = span.ToString();
-                    if (DoMatch(line, out MatchInfo match))
-                    {
-                        match.Path = search.Filename;
-                        match.LineNumber = before + lineNo;
-                        result.FoundMatch = true;
-                        one[0] = match;
-                        WriteBatch(one);
-                    }
-                }
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch (Exception e)
-            {
-                output.Error = e;
-            }
-            finally
-            {
-                owned?.Dispose();
+                return;
             }
 
-            output.Lines = lineNo;
-            return output;
-        }
-
-        /// <summary>
-        /// Hold the tracker's emit queue as one batch of the file's result. Returns false, and marks the file heavy
-        /// with nothing held, when the file or the record would then hold more matches than allowed.
-        /// </summary>
-        private static bool HoldQueue(IContextTracker contextTracker, FileResult result, RecordState record)
-        {
-            int count = contextTracker.EmitQueue.Count;
-            result.Held += count;
-            int recordHeld = record.AddHeld(count);
-            result.Batches.Add(new List<MatchInfo>(contextTracker.EmitQueue));
-            contextTracker.EmitQueue.Clear();
-            if (result.Held <= MaxHeldMatches && recordHeld <= MaxHeldMatchesPerRecord)
+            result.FoundMatch = true;
+            if (record == null)
             {
-                return true;
+                FlushTrackerQueue(tracker);
             }
-
-            record.AddHeld(-result.Held);
-            result.Held = 0;
-            result.Batches.Clear();
-            result.Heavy = true;
-            return false;
+            else
+            {
+                result.HoldMatches(tracker.EmitQueue, record);
+            }
         }
 
         /// <summary>
         /// The same yes or no answer DoMatchWorker gives for a line when -NotMatch is not set,
         /// computed on the line in place.
         /// </summary>
-        private bool MayMatch(ReadOnlySpan<char> line)
+        private bool MayMatch(ReadOnlySpan<char> line, Regex[] filters)
         {
             if (!SimpleMatch)
             {
-                foreach (Regex r in _regexPattern)
+                foreach (Regex r in filters)
                 {
                     if (r.IsMatch(line))
                     {
@@ -2505,146 +2164,6 @@ namespace Microsoft.PowerShell.Commands
         }
 
         /// <summary>
-        /// Splits text into lines exactly as StreamReader.ReadLine does (a line ends at \r, \n or \r\n; a last
-        /// line without an end is returned when it is not empty) without making a string for each line.
-        /// The returned span is valid until the next call.
-        /// </summary>
-        private sealed class LineReader : IDisposable
-        {
-            private readonly TextReader _reader;
-            private readonly bool _readAsBefore;
-            private readonly CancellationToken _token;
-
-            // Reused between files; buffers of 85 KB or more go to the large-object heap, which only a full
-            // collection frees, and one per file made the search several times slower.
-            private char[] _buffer;
-
-            private int _start;
-            private int _end;
-            private bool _eof;
-            private int _linesSinceCheck;
-
-            /// <param name="reader">The text to split.</param>
-            /// <param name="readAsBefore">Read with TextReader.ReadLine, line by line, as the original loop did.</param>
-            /// <param name="token">Checked on every read, so a stopped search ends promptly.</param>
-            public LineReader(TextReader reader, bool readAsBefore, CancellationToken token)
-            {
-                _reader = reader;
-                _readAsBefore = readAsBefore;
-                _token = token;
-                if (!readAsBefore)
-                {
-                    _buffer = System.Buffers.ArrayPool<char>.Shared.Rent(16 * 1024);
-                }
-            }
-
-            public void Dispose()
-            {
-                char[] buffer = _buffer;
-                _buffer = null;
-                if (buffer != null)
-                {
-                    System.Buffers.ArrayPool<char>.Shared.Return(buffer);
-                }
-            }
-
-            public bool ReadLine(out ReadOnlySpan<char> line)
-            {
-                if (_readAsBefore)
-                {
-                    if (++_linesSinceCheck == 1024)
-                    {
-                        _linesSinceCheck = 0;
-                        _token.ThrowIfCancellationRequested();
-                    }
-
-                    string text = _reader.ReadLine();
-                    line = text;
-                    return text != null;
-                }
-
-                // Characters after _start already looked at and known not to hold a line end.
-                int scanned = 0;
-                while (true)
-                {
-                    int i = _buffer.AsSpan(_start + scanned, _end - _start - scanned).IndexOfAny('\r', '\n');
-                    if (i >= 0)
-                    {
-                        int pos = _start + scanned + i;
-                        if (_buffer[pos] == '\r' && pos + 1 == _end && !_eof)
-                        {
-                            // A \r at the end of what has been read: the next character decides whether it is \r\n.
-                            scanned = pos - _start;
-                            Fill();
-                            continue;
-                        }
-
-                        line = _buffer.AsSpan(_start, pos - _start);
-                        int next = pos + 1;
-                        if (_buffer[pos] == '\r' && next < _end && _buffer[next] == '\n')
-                        {
-                            next++;
-                        }
-
-                        _start = next;
-                        return true;
-                    }
-
-                    scanned = _end - _start;
-                    if (_eof || !Fill())
-                    {
-                        if (_end > _start)
-                        {
-                            line = _buffer.AsSpan(_start, _end - _start);
-                            _start = _end;
-                            return true;
-                        }
-
-                        line = default;
-                        return false;
-                    }
-                }
-            }
-
-            // Moves unread text to the front, grows the buffer when one line fills it, and reads more.
-            private bool Fill()
-            {
-                _token.ThrowIfCancellationRequested();
-                if (_start > 0)
-                {
-                    Array.Copy(_buffer, _start, _buffer, 0, _end - _start);
-                    _end -= _start;
-                    _start = 0;
-                }
-
-                if (_end == _buffer.Length)
-                {
-                    // One line fills the buffer: take a larger one from the pool.
-                    // Doubling past Array.MaxLength would overflow; a line longer than that cannot be held as before.
-                    if (_buffer.Length >= Array.MaxLength)
-                    {
-                        throw new OutOfMemoryException();
-                    }
-
-                    char[] larger = System.Buffers.ArrayPool<char>.Shared.Rent((int)Math.Min((long)_buffer.Length * 2, Array.MaxLength));
-                    Array.Copy(_buffer, larger, _end);
-                    System.Buffers.ArrayPool<char>.Shared.Return(_buffer);
-                    _buffer = larger;
-                }
-
-                int n = _reader.Read(_buffer, _end, _buffer.Length - _end);
-                if (n == 0)
-                {
-                    _eof = true;
-                    return false;
-                }
-
-                _end += n;
-                return true;
-            }
-        }
-
-        /// <summary>
         /// Emit any objects which have been queued up, and clear the queue.
         /// </summary>
         /// <param name="contextTracker">The context tracker to operate on.</param>
@@ -2663,24 +2182,6 @@ namespace Microsoft.PowerShell.Commands
         }
 
         /// <summary>
-        /// Whether an encoding decodes every invalid byte to at most one character and never throws, as the default
-        /// (UTF-8 with replacement) does. Only then may text be decoded ahead of the line being searched.
-        /// </summary>
-        private static bool IsPlainDecoding(Encoding encoding)
-        {
-            // Only the runtime's own encoding classes: another class can report a replacement fallback while its
-            // decoder throws, and the larger reads would then raise that error before lines read as before.
-            if (encoding == null
-                || (encoding.GetType().Assembly != typeof(Encoding).Assembly
-                    && encoding.GetType().Assembly != typeof(CodePagesEncodingProvider).Assembly))
-            {
-                return false;
-            }
-
-            return encoding.DecoderFallback is DecoderReplacementFallback fallback && fallback.MaxCharCount <= 1;
-        }
-
-        /// <summary>
         /// Complete processing. Emits any objects which have been queued up
         /// due to -context tracking.
         /// </summary>
@@ -2692,22 +2193,6 @@ namespace Microsoft.PowerShell.Commands
             {
                 FlushTrackerQueue(_globalContextTracker);
             }
-        }
-
-        /// <summary>
-        /// Stop the searches still running when the command is stopped (Ctrl+C, or a later command such as
-        /// Select-Object -First that needs no more input).
-        /// </summary>
-        protected override void StopProcessing()
-        {
-            _cancel.Cancel();
-        }
-
-        /// <inheritdoc/>
-        public void Dispose()
-        {
-            // Not disposed itself: searches still finishing may read its token.
-            _cancel.Cancel();
         }
 
         private bool DoMatch(string operandString, out MatchInfo matchResult)
@@ -3070,6 +2555,274 @@ namespace Microsoft.PowerShell.Commands
             }
 
             return ok;
+        }
+
+        /// <summary>
+        /// One file of a record, as planned for searching: searched ahead on a worker (Search set), searched in its
+        /// turn on the pipeline thread (Search null), left out by -Include/-Exclude, or a filter error to raise in
+        /// its turn.
+        /// </summary>
+        private readonly struct PlannedFile
+        {
+            public PlannedFile(string name, Task<FileResult> search, bool leftOut, Exception filterError)
+            {
+                Name = name;
+                Search = search;
+                LeftOut = leftOut;
+                FilterError = filterError;
+            }
+
+            public string Name { get; }
+
+            public Task<FileResult> Search { get; }
+
+            public bool LeftOut { get; }
+
+            public Exception FilterError { get; }
+        }
+
+        /// <summary>
+        /// The state shared by the searches of one input record's files.
+        /// </summary>
+        private sealed class RecordState
+        {
+            private int _held;
+
+            /// <summary>Adds to the number of matches held by this record's searches and returns the new total.</summary>
+            public int AddHeld(int count) => Interlocked.Add(ref _held, count);
+        }
+
+        /// <summary>
+        /// The state of one large file's chunked search, shared by its chunk tasks.
+        /// </summary>
+        private sealed class ChunkSearch
+        {
+            public ChunkSearch(string filename, SafeFileHandle file, Encoding encoding, bool skipBom, RecordState held, CancellationToken token)
+            {
+                Filename = filename;
+                File = file;
+                DecodeAs = encoding;
+                SkipBom = skipBom;
+                Held = held;
+                Token = token;
+            }
+
+            public string Filename { get; }
+
+            // Held open for the whole search. On Windows nothing can rename or replace the file meanwhile (it is open
+            // without delete sharing), so chunks may open it again by name; elsewhere the chunks read through this
+            // handle, since positioned reads on one handle run concurrently there.
+            public SafeFileHandle File { get; }
+
+            public Encoding DecodeAs { get; }
+
+            public bool SkipBom { get; }
+
+            // Matches held until they are written, shared with the other searches of the same input record.
+            public RecordState Held { get; }
+
+            public CancellationToken Token { get; }
+
+            public ThreadLocal<Regex[]> Filters { get; init; }
+
+            public Queue<(long Start, long End, Task<FileResult> Task)> Pending { get; } = new();
+
+            public void WaitForPendingChunks()
+            {
+                foreach (var pending in Pending)
+                {
+                    try
+                    {
+                        FileResult chunk = pending.Task.GetAwaiter().GetResult();
+                        Held.AddHeld(-chunk.Held);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        // A canceled search returns its own reservation.
+                    }
+                }
+            }
+        }
+
+        private sealed class FileResult
+        {
+            public List<MatchInfo> Matches { get; private set; }
+
+            public ErrorRecord Error { get; set; }
+
+            public Exception Fatal { get; set; }
+
+            public bool FoundMatch { get; set; }
+
+            // A large file must wait for its turn. A file or chunk with too many matches must stream.
+            public bool SearchInTurn { get; set; }
+
+            public ulong Lines { get; set; }
+
+            public int Held => Matches?.Count ?? 0;
+
+            public string Filename { get; init; }
+
+            public bool MaybeDirectory { get; init; }
+
+            public void HoldMatches(IList<MatchInfo> matches, RecordState record)
+            {
+                // Workers have no context and -List and -Quiet stop at the first match. All their
+                // matches can therefore share one list, allocated only on the first hit.
+                int count = Held + matches.Count;
+                int recordHeld = record.AddHeld(matches.Count);
+                if (count > MaxHeldMatches || recordHeld > MaxHeldMatchesPerRecord)
+                {
+                    record.AddHeld(-count);
+                    Matches = null;
+                    SearchInTurn = true;
+                    return;
+                }
+
+                Matches ??= new List<MatchInfo>();
+                Matches.AddRange(matches);
+                matches.Clear();
+            }
+        }
+
+        /// <summary>
+        /// Splits text into lines exactly as StreamReader.ReadLine does (a line ends at \r, \n or \r\n; a last
+        /// line without an end is returned when it is not empty) without making a string for each line.
+        /// The returned span is valid until the next call.
+        /// </summary>
+        private sealed class LineReader : IDisposable
+        {
+            private readonly TextReader _reader;
+            private readonly bool _readAsBefore;
+            private readonly CancellationToken _token;
+
+            // Reused between files; buffers of 85 KB or more go to the large-object heap, which only a full
+            // collection frees, and one per file made the search several times slower.
+            private char[] _buffer;
+
+            private int _start;
+            private int _end;
+            private bool _eof;
+            private int _linesSinceCheck;
+
+            /// <param name="reader">The text to split.</param>
+            /// <param name="readAsBefore">Read with TextReader.ReadLine, line by line, as the original loop did.</param>
+            /// <param name="token">Checked on every read, so a stopped search ends promptly.</param>
+            public LineReader(TextReader reader, bool readAsBefore, CancellationToken token)
+            {
+                _reader = reader;
+                _readAsBefore = readAsBefore;
+                _token = token;
+                if (!readAsBefore)
+                {
+                    _buffer = System.Buffers.ArrayPool<char>.Shared.Rent(16 * 1024);
+                }
+            }
+
+            public void Dispose()
+            {
+                char[] buffer = _buffer;
+                _buffer = null;
+                if (buffer != null)
+                {
+                    System.Buffers.ArrayPool<char>.Shared.Return(buffer);
+                }
+            }
+
+            public bool ReadLine(out ReadOnlySpan<char> line)
+            {
+                if (_readAsBefore)
+                {
+                    if (++_linesSinceCheck == 1024)
+                    {
+                        _linesSinceCheck = 0;
+                        _token.ThrowIfCancellationRequested();
+                    }
+
+                    string text = _reader.ReadLine();
+                    line = text;
+                    return text != null;
+                }
+
+                // Characters after _start already looked at and known not to hold a line end.
+                int scanned = 0;
+                while (true)
+                {
+                    int i = _buffer.AsSpan(_start + scanned, _end - _start - scanned).IndexOfAny('\r', '\n');
+                    if (i >= 0)
+                    {
+                        int pos = _start + scanned + i;
+                        if (_buffer[pos] == '\r' && pos + 1 == _end && !_eof)
+                        {
+                            // A \r at the end of what has been read: the next character decides whether it is \r\n.
+                            scanned = pos - _start;
+                            Fill();
+                            continue;
+                        }
+
+                        line = _buffer.AsSpan(_start, pos - _start);
+                        int next = pos + 1;
+                        if (_buffer[pos] == '\r' && next < _end && _buffer[next] == '\n')
+                        {
+                            next++;
+                        }
+
+                        _start = next;
+                        return true;
+                    }
+
+                    scanned = _end - _start;
+                    if (_eof || !Fill())
+                    {
+                        if (_end > _start)
+                        {
+                            line = _buffer.AsSpan(_start, _end - _start);
+                            _start = _end;
+                            return true;
+                        }
+
+                        line = default;
+                        return false;
+                    }
+                }
+            }
+
+            // Moves unread text to the front, grows the buffer when one line fills it, and reads more.
+            private bool Fill()
+            {
+                _token.ThrowIfCancellationRequested();
+                if (_start > 0)
+                {
+                    Array.Copy(_buffer, _start, _buffer, 0, _end - _start);
+                    _end -= _start;
+                    _start = 0;
+                }
+
+                if (_end == _buffer.Length)
+                {
+                    // One line fills the buffer: take a larger one from the pool.
+                    // Doubling past Array.MaxLength would overflow; a line longer than that cannot be held as before.
+                    if (_buffer.Length >= Array.MaxLength)
+                    {
+                        throw new OutOfMemoryException();
+                    }
+
+                    char[] larger = System.Buffers.ArrayPool<char>.Shared.Rent((int)Math.Min((long)_buffer.Length * 2, Array.MaxLength));
+                    Array.Copy(_buffer, larger, _end);
+                    System.Buffers.ArrayPool<char>.Shared.Return(_buffer);
+                    _buffer = larger;
+                }
+
+                int n = _reader.Read(_buffer, _end, _buffer.Length - _end);
+                if (n == 0)
+                {
+                    _eof = true;
+                    return false;
+                }
+
+                _end += n;
+                return true;
+            }
         }
     }
 

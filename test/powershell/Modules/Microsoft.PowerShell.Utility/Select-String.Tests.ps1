@@ -395,8 +395,14 @@ Describe "Select-String" -Tags "CI" {
             ($limited -join "`n") | Should -BeExactly ($normal -join "`n")
         }
 
+        It "Should return every raw match in order from files searched ahead" {
+            $actual = Select-String -LiteralPath $manyFiles[0..2].FullName -Pattern 'match' -Raw
+            $actual | Should -BeExactly @('match 1', 'match again 1', 'match 2', 'match again 2')
+        }
+
         It "Should return one -Quiet result for files named together in -Path" {
             Select-String -Path $manyFiles.FullName -Pattern 'match' -Quiet | Should -BeExactly $true
+            Select-String -Path $manyFiles.FullName -Pattern '^match 299$' -Quiet | Should -BeExactly $true
             Select-String -Path $manyFiles.FullName -Pattern 'not present anywhere' -Quiet | Should -BeExactly $false
         }
 
@@ -580,6 +586,7 @@ Describe "Select-String" -Tags "CI" {
             @{ name = 'simple match';     arguments = @{ Pattern = "caf`u{00E9}"; SimpleMatch = $true } }
             @{ name = 'regex';            arguments = @{ Pattern = '^\d+ \S+ beta$' } }
             @{ name = 'all matches';      arguments = @{ Pattern = 'needle'; AllMatches = $true } }
+            @{ name = 'multiple regexes'; arguments = @{ Pattern = 'no such word', 'nee(dle)', 'beta'; AllMatches = $true } }
             @{ name = 'not match';        arguments = @{ Pattern = 'a'; NotMatch = $true } }
             @{ name = 'list';             arguments = @{ Pattern = 'beta'; List = $true } }
             @{ name = 'quiet';            arguments = @{ Pattern = "`u{1F600}"; Quiet = $true } }
@@ -639,6 +646,30 @@ Describe "Select-String" -Tags "CI" {
             }
 
             Test-Path $copy | Should -BeFalse
+        }
+
+        It "Should release the file after the first match stops a chunked search" {
+            $copy = Join-Path $TestDrive 'chunked-stop.txt'
+            Copy-Item -LiteralPath $chunkedFile -Destination $copy
+            $before = Get-ChunksStarted
+            Set-SplitHooks 1024 256 0
+            try {
+                $first = Select-String -LiteralPath $copy -Pattern 'needle' | Select-Object -First 1
+
+                # A worker can allow deletion while still reading. Check for an open handle as well.
+                if ($IsWindows) {
+                    [System.IO.File]::Open($copy, 'Open', 'Read', 'None').Dispose()
+                }
+
+                Remove-Item -LiteralPath $copy -ErrorAction Stop
+            }
+            finally {
+                Set-SplitHooks 0 0 0
+            }
+
+            $first.LineNumber | Should -Be 1
+            (Get-ChunksStarted) - $before | Should -BeGreaterThan 1
+            Test-Path -LiteralPath $copy | Should -BeFalse
         }
 
         It "Should give the same results when large files hold too many matches together" {
