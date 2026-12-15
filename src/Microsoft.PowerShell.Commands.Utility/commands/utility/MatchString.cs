@@ -409,9 +409,6 @@ namespace Microsoft.PowerShell.Commands
         private const string ParameterSetLiteralFileRaw = "LiteralFileRaw";
         private const int FileBufferSize = 16 * 1024;
 
-        private bool _shouldEmphasize;
-        private CompareInfo _compareInfo;
-
         // Bound the lookahead so a slow first file cannot queue an entire directory tree.
         private static int MaxQueued { get; } = Math.Max(256, Environment.ProcessorCount * 256);
 
@@ -1138,6 +1135,8 @@ namespace Microsoft.PowerShell.Commands
         private string _cultureName = CultureInfo.CurrentCulture.Name;
         private StringComparison _stringComparison = StringComparison.CurrentCultureIgnoreCase;
         private CompareOptions _compareOptions = CompareOptions.IgnoreCase;
+        private bool _shouldEmphasize;
+        private CompareInfo _compareInfo;
 
         private delegate int CultureInfoIndexOf(string source, string value, int startIndex, int count, CompareOptions options);
 
@@ -1162,6 +1161,7 @@ namespace Microsoft.PowerShell.Commands
                     ? info.Length
                     : 0;
 #endif
+
                 // Use the metadata already fetched above. This only sizes the buffers, never limits the read.
                 return length > 0 ? (int)Math.Clamp(length, 1024, FileBufferSize) : 0;
             }
@@ -1809,6 +1809,7 @@ namespace Microsoft.PowerShell.Commands
             {
                 System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(result.Fatal).Throw();
             }
+
             return result.FoundMatch;
         }
 
