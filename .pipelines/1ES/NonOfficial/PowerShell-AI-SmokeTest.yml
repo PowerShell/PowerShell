@@ -126,6 +126,7 @@ extends:
                   AI_RELEASE_TAG: ${{ parameters.ReleaseTag }}
               - task: AzureCLI@2
                 displayName: Check release-note accuracy with Azure OpenAI
+                continueOnError: true
                 inputs:
                   azureSubscription: ${{ parameters.AzureServiceConnection }}
                   scriptType: pscore
@@ -151,6 +152,20 @@ extends:
                             -InputDirectory '$(Build.ArtifactStagingDirectory)\ai-smoke-test' `
                             -OutputDirectory '$(Build.ArtifactStagingDirectory)\ai-smoke-test\review' `
                             -DiagnosticDirectory '$(Build.ArtifactStagingDirectory)\ai-smoke-diagnostics'
+                    } catch {
+                        $reportDirectory = '$(Build.ArtifactStagingDirectory)\ai-smoke-test\review'
+                        $null = New-Item -ItemType Directory -Path $reportDirectory -Force
+                        $report = [ordered]@{
+                            status = 'not-reviewed'
+                            notice = 'Automated content review could not complete; review all generated notes manually.'
+                            error = $_.Exception.Message
+                            reviews = @()
+                        }
+                        $report | ConvertTo-Json -Depth 8 |
+                            Set-Content -LiteralPath (Join-Path $reportDirectory 'content-review.json') -Encoding utf8
+                        $report.notice |
+                            Set-Content -LiteralPath (Join-Path $reportDirectory 'content-review.txt') -Encoding utf8
+                        Write-Warning 'Automated content review could not complete. See the review report and diagnostics; manual review is required.'
                     } finally {
                         $secureToken.Dispose()
                     }

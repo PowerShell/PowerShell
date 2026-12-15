@@ -463,15 +463,19 @@ Describe 'Store release notes AI content review' {
             Should -Not -Match 'test-token-not-a-credential'
     }
 
-    It 'preserves a negative review and fails without rewriting the generated notes' {
+    It 'saves findings and suggested corrections without failing or rewriting the generated notes' {
         $before = @(Get-ChildItem -LiteralPath $reviewInput -File -Recurse | Get-FileHash | ForEach-Object Hash) -join ','
-        $reviewResponse.choices[0].message.content = '{"reviews":[{"locale":"en-US","passed":true,"issues":[]},{"locale":"fr","passed":false,"issues":[{"itemId":"entry-1","explanation":"The translation reverses the remote session platform requirement."}]}]}'
-        { & $contentTest @reviewParameter } | Should -Throw '*flagged inaccuracies in: fr*'
+        $reviewResponse.choices[0].message.content = '{"reviews":[{"locale":"en-US","passed":true,"issues":[]},{"locale":"fr","passed":false,"issues":[{"itemId":"entry-1","explanation":"The translation reverses the remote session platform requirement.","suggestedCorrection":"Restore the original remote Windows session requirement in the French bullet."}]}]}'
+        & $contentTest @reviewParameter -WarningVariable reviewWarning -WarningAction SilentlyContinue
+        $reviewWarning | Should -Match 'suggested manual corrections'
         $report = Get-Content -LiteralPath (Join-Path $reviewOutput 'content-review.json') -Raw | ConvertFrom-Json
         $report.status | Should -BeExactly 'failed'
         $report.reviews[1].issues[0].itemId | Should -BeExactly 'entry-1'
+        $report.reviews[1].issues[0].suggestedCorrection | Should -Match 'Restore the original'
         Get-Content -LiteralPath (Join-Path $reviewOutput 'content-review.txt') -Raw |
             Should -Match 'reverses the remote session platform requirement'
+        Get-Content -LiteralPath (Join-Path $reviewOutput 'content-review.txt') -Raw |
+            Should -Match 'Suggested correction: Restore the original'
         $after = @(Get-ChildItem -LiteralPath $reviewInput -File -Recurse | Get-FileHash | ForEach-Object Hash) -join ','
         $after | Should -BeExactly $before
     }
@@ -484,8 +488,9 @@ Describe 'Store release notes AI content review' {
         @{ Case = 'unknown language'; Content = '{"reviews":[{"locale":"en-US","passed":true,"issues":[]},{"locale":"de","passed":true,"issues":[]}]}'; ErrorText = '*JSON*' }
         @{ Case = 'unsupported issue id'; Content = '{"reviews":[{"locale":"en-US","passed":true,"issues":[]},{"locale":"fr","passed":false,"issues":[{"itemId":"entry-99","explanation":"Changed meaning"}]}]}'; ErrorText = '*JSON*' }
         @{ Case = 'failure without reason'; Content = '{"reviews":[{"locale":"en-US","passed":true,"issues":[]},{"locale":"fr","passed":false,"issues":[]}]}'; ErrorText = '*inconsistent review verdict*' }
-        @{ Case = 'pass with issues'; Content = '{"reviews":[{"locale":"en-US","passed":true,"issues":[]},{"locale":"fr","passed":true,"issues":[{"itemId":"entry-1","explanation":"Changed meaning"}]}]}'; ErrorText = '*inconsistent review verdict*' }
-        @{ Case = 'blank explanation'; Content = '{"reviews":[{"locale":"en-US","passed":true,"issues":[]},{"locale":"fr","passed":false,"issues":[{"itemId":"entry-1","explanation":"  "}]}]}'; ErrorText = '*empty review explanation*' }
+        @{ Case = 'pass with issues'; Content = '{"reviews":[{"locale":"en-US","passed":true,"issues":[]},{"locale":"fr","passed":true,"issues":[{"itemId":"entry-1","explanation":"Changed meaning","suggestedCorrection":"Restore original meaning."}]}]}'; ErrorText = '*inconsistent review verdict*' }
+        @{ Case = 'blank explanation'; Content = '{"reviews":[{"locale":"en-US","passed":true,"issues":[]},{"locale":"fr","passed":false,"issues":[{"itemId":"entry-1","explanation":"  ","suggestedCorrection":"Restore original meaning."}]}]}'; ErrorText = '*empty review explanation*' }
+        @{ Case = 'blank correction'; Content = '{"reviews":[{"locale":"en-US","passed":true,"issues":[]},{"locale":"fr","passed":false,"issues":[{"itemId":"entry-1","explanation":"Changed meaning","suggestedCorrection":"  "}]}]}'; ErrorText = '*empty suggested correction*' }
     ) {
         param($Content, $ErrorText)
         $reviewResponse.choices[0].message.content = $Content

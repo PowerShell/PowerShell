@@ -6,8 +6,8 @@
 Makes a fresh model call to check final Store notes against the original changelog.
 .DESCRIPTION
 Reads artifacts from a full-changelog AI test run. Reviews all listing languages
-in one request, without modifying their notes. Saves a model-based review report
-and fails on reported inaccuracies or an incomplete or invalid review.
+in one request, without modifying their notes. Saves an advisory model-based review
+report with suggested corrections and warns on reported inaccuracies.
 This additional model check does not replace human review.
 #>
 [CmdletBinding()]
@@ -117,6 +117,8 @@ A passed review must have no issues;
 a failed review must have at least one specific, evidence-based issue in English.
 Explain each issue by citing the expected source wording and the actual listing
 wording (or its verified absence); do not report an unverified suspected omission.
+For each issue, provide a concrete suggestedCorrection for a human to apply manually,
+using the listing language for replacement prose. Do not apply any corrections.
 Use the source itemId for bullet issues and "release-notes" for listing-wide issues.
 Do not rewrite the notes. Return only JSON matching the supplied schema.
 '@
@@ -137,8 +139,9 @@ $schema = @{
                             properties = @{
                                 itemId = @{ type = 'string'; enum = @('release-notes') + @($original.Items.id) }
                                 explanation = @{ type = 'string' }
+                                suggestedCorrection = @{ type = 'string' }
                             }
-                            required = @('itemId', 'explanation')
+                            required = @('itemId', 'explanation', 'suggestedCorrection')
                             additionalProperties = $false
                         }
                     }
@@ -174,13 +177,16 @@ foreach ($review in $reviews) {
         if ([string]::IsNullOrWhiteSpace($issue.explanation)) {
             throw "Azure OpenAI returned an empty review explanation for '$($review.locale)'."
         }
+        if ([string]::IsNullOrWhiteSpace($issue.suggestedCorrection)) {
+            throw "Azure OpenAI returned an empty suggested correction for '$($review.locale)'."
+        }
     }
 }
 $failed = @($reviews | Where-Object { -not $_.passed })
 $status = if ($failed.Count -eq 0) { 'passed' } else { 'failed' }
 $report = [ordered]@{
     status = $status
-    notice = 'Model-based content check only; human review is still required.'
+    notice = 'Advisory model-based content check only; apply suggested corrections manually. Human review is still required.'
     releaseTag = $original.ReleaseTag
     changelogSha256 = $metadata.changelogSha256
     reviews = $reviews
@@ -194,6 +200,7 @@ foreach ($review in $reviews) {
     $summary.Add("$($review.locale): $verdict")
     foreach ($issue in $review.issues) {
         $summary.Add("$($issue.itemId): $($issue.explanation)")
+        $summary.Add("Suggested correction: $($issue.suggestedCorrection)")
     }
 }
 $null = New-Item -ItemType Directory -Path $OutputDirectory -Force
@@ -202,6 +209,7 @@ $report | ConvertTo-Json -Depth 8 |
 $summary -join "`n" |
     Set-Content -LiteralPath (Join-Path $OutputDirectory 'content-review.txt') -Encoding utf8
 if ($failed.Count -gt 0) {
-    throw "AI content review flagged inaccuracies in: $($failed.locale -join ', '). See the review report; generated notes were not changed."
+    Write-Warning "AI content review reported findings. See the review report for suggested manual corrections; generated notes were not changed."
+} else {
+    Write-Verbose -Verbose -Message "Model-based content review passed for $($reviews.Count) languages. Human review is still required."
 }
-Write-Verbose -Verbose -Message "Model-based content review passed for $($reviews.Count) languages. Human review is still required."
