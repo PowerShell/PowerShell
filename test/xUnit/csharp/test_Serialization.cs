@@ -4,14 +4,68 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Management.Automation;
+using System.Management.Automation.Language;
 using Xunit;
+using BindingFlags = System.Reflection.BindingFlags;
 
 namespace PSTests.Parallel
 {
     public static class SerializationTests
     {
+        // This is a serialization test because it writes the module analysis cache to its binary
+        // format and reads it back. Module discovery can succeed even when the cache is corrupt,
+        // so test this round trip directly.
+        [Theory]
+        [InlineData("Cafe", "Get-Example", "Example")]
+        [InlineData("Caf\u00e9", "Get-Example", "Example")]
+        [InlineData("Cafe", "Get-\u6a21\u5757", "Example")]
+        [InlineData("Cafe", "Get-Example", "Example\U00010400")]
+        public static void TestModuleAnalysisCacheSerializerRoundTrip(string moduleName, string commandName, string typeName)
+        {
+            string modulePath = Path.Combine("Modules", moduleName + ".psm1");
+            // The cache serializer only reads and writes file paths, so use a temporary file.
+            string cachePath = Path.GetTempFileName();
+            try
+            {
+                var cache = (AnalysisCacheData)Activator.CreateInstance(typeof(AnalysisCacheData), nonPublic: true);
+                cache.LastReadTime = File.GetLastWriteTime(cachePath);
+                cache.Entries = new()
+                {
+                    [modulePath] = new ModuleCacheEntry
+                    {
+                        ModulePath = modulePath,
+                        Commands = new() { [commandName] = CommandTypes.Function },
+                        TypesAnalyzed = true,
+                        // PowerShell's Language.TypeAttributes, not System.Reflection.TypeAttributes.
+                        Types = new() { [typeName] = TypeAttributes.Class }
+                    }
+                };
+
+                // Serialize is private, so use reflection to write synchronously to an isolated file
+                // instead of queuing a delayed save to the user's cache. Reflection is brittle: renaming
+                // Serialize breaks this test at run time rather than compile time. We accept that rather
+                // than widening production access only for testing. BindingFlags is aliased because
+                // importing System.Reflection would make TypeAttributes ambiguous.
+                typeof(AnalysisCacheData).GetMethod("Serialize", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(cache, new object[] { cachePath });
+
+                var loaded = AnalysisCacheData.Deserialize(cachePath);
+                var entries = loaded.Entries.ToArray();
+                loaded.Entries.Clear(); // Prevent delayed cleanup from queuing a save for the synthetic path.
+                var entry = Assert.Single(entries);
+                Assert.Equal(modulePath, entry.Key);
+                Assert.Equal(new KeyValuePair<string, CommandTypes>(commandName, CommandTypes.Function), Assert.Single(entry.Value.Commands));
+                Assert.Equal(new KeyValuePair<string, TypeAttributes>(typeName, TypeAttributes.Class), Assert.Single(entry.Value.Types));
+            }
+            finally
+            {
+                File.Delete(cachePath);
+            }
+        }
+
         [Fact]
         public static void TestSerializerEnumerate()
         {
