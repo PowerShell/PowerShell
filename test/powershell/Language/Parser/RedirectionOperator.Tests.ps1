@@ -239,3 +239,51 @@ Describe "Redirection and Set-Variable -append tests" -tags CI {
         }
     }
 }
+
+Describe "Null redirection in a session without the FileSystem provider" -Tags CI {
+    BeforeAll {
+        $iss = [initialsessionstate]::Create()
+        $iss.Commands.Add([System.Management.Automation.Runspaces.SessionStateCmdletEntry]::new('Get-Date', [Microsoft.PowerShell.Commands.GetDateCommand], $null))
+        $iss.Commands.Add([System.Management.Automation.Runspaces.SessionStateFunctionEntry]::new('Test-Null', 'param() Get-Date > $null; "after"'))
+        # CreateRunspace clones the session state, so this one keeps the default NoLanguage mode.
+        $rsRestricted = [runspacefactory]::CreateRunspace($iss)
+        $rsRestricted.Open()
+        $iss.LanguageMode = 'FullLanguage'
+        $rs = [runspacefactory]::CreateRunspace($iss)
+        $rs.Open()
+        $ps = [powershell]::Create($rs)
+    }
+    AfterAll {
+        $ps.Dispose()
+        $rs.Dispose()
+        $rsRestricted.Dispose()
+    }
+
+    It "'<Redirection>' to `$null does not require a provider" -TestCases @(
+        @{ Redirection = '>'; ExpectedCount = 1 }
+        @{ Redirection = '>>'; ExpectedCount = 1 }
+        @{ Redirection = '*>'; ExpectedCount = 1 }
+        # 2> discards only errors, so the date is still output.
+        @{ Redirection = '2>'; ExpectedCount = 2 }
+    ) {
+        param($Redirection, $ExpectedCount)
+        $ps.Commands.Clear()
+        $null = $ps.AddScript("Get-Date $Redirection `$null; 'after'")
+        $result = @($ps.Invoke())
+        $result.Count | Should -Be $ExpectedCount
+        $result[-1] | Should -Be 'after'
+        $ps.HadErrors | Should -BeFalse
+    }
+
+    It "Redirection to `$null works inside a function" {
+        $psRestricted = [powershell]::Create($rsRestricted)
+        try {
+            $null = $psRestricted.AddCommand('Test-Null')
+            $psRestricted.Invoke() | Should -Be 'after'
+            $psRestricted.HadErrors | Should -BeFalse
+        }
+        finally {
+            $psRestricted.Dispose()
+        }
+    }
+}
