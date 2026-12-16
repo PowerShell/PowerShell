@@ -22,11 +22,10 @@ namespace Microsoft.PowerShell
         public static int Start(string? bannerText, string? helpText, string[] args)
         {
             return StartImpl(
-                initialSessionState: InitialSessionState.CreateDefault2(),
+                initialSessionState: null,
                 bannerText,
                 helpText,
-                args,
-                issProvided: false);
+                args);
         }
 
         /// <summary>Entry point in to ConsoleShell. Used to create a custom Powershell console application.</summary>
@@ -37,12 +36,16 @@ namespace Microsoft.PowerShell
         /// <returns>An integer value which should be used as exit code for the process.</returns>
         public static int Start(InitialSessionState initialSessionState, string? bannerText, string? helpText, string[] args)
         {
+            if (initialSessionState == null)
+            {
+                throw PSTraceSource.NewArgumentNullException(nameof(initialSessionState));
+            }
+
             return StartImpl(
                 initialSessionState,
                 bannerText,
                 helpText,
-                args,
-                issProvided: true);
+                args);
         }
 
         /// <summary>
@@ -53,20 +56,13 @@ namespace Microsoft.PowerShell
         /// <param name="bannerText">Banner text to be displayed by ConsoleHost.</param>
         /// <param name="helpText">Help text for the shell.</param>
         /// <param name="args">Commandline parameters specified by user.</param>
-        /// <param name="issProvided">True when the InitialSessionState object is provided by caller.</param>
         /// <returns>An integer value which should be used as exit code for the process.</returns>
         private static int StartImpl(
-            InitialSessionState initialSessionState,
+            InitialSessionState? initialSessionState,
             string? bannerText,
             string? helpText,
-            string[] args,
-            bool issProvided)
+            string[] args)
         {
-            if (initialSessionState == null)
-            {
-                throw PSTraceSource.NewArgumentNullException(nameof(initialSessionState));
-            }
-
             if (args == null)
             {
                 throw PSTraceSource.NewArgumentNullException(nameof(args));
@@ -75,7 +71,7 @@ namespace Microsoft.PowerShell
             ConsoleHost.ParseCommandLine(args);
             ConsoleHost.DefaultInitialSessionState = initialSessionState;
 
-            return ConsoleHost.Start(bannerText, helpText, issProvided);
+            return ConsoleHost.Start(bannerText, helpText, initialSessionState is { });
         }
     }
 }

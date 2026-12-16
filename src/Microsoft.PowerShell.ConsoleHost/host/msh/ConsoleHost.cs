@@ -72,7 +72,6 @@ namespace Microsoft.PowerShell
         /// <param name="issProvidedExternally">
         /// True when an external caller provides an InitialSessionState object, which can conflict with '-ConfigurationFile' argument.
         /// </param>
-        /// <param name="createDefaultInitialSessionState">Whether the CLI needs a default initial session state.</param>
         /// <returns>
         /// The exit code for the shell.
         ///
@@ -102,8 +101,7 @@ namespace Microsoft.PowerShell
         internal static int Start(
             string bannerText,
             string helpText,
-            bool issProvidedExternally,
-            bool createDefaultInitialSessionState = false)
+            bool issProvidedExternally)
         {
 #if DEBUG
             if (Environment.GetEnvironmentVariable("POWERSHELL_DEBUG_STARTUP") != null)
@@ -312,7 +310,7 @@ namespace Microsoft.PowerShell
                 }
 
                 Task<InitialSessionState> defaultInitialSessionStateTask = null;
-                if (createDefaultInitialSessionState && !s_cpp.AbortStartup && string.IsNullOrEmpty(s_cpp.ConfigurationFile))
+                if (!issProvidedExternally && !s_cpp.AbortStartup && string.IsNullOrEmpty(s_cpp.ConfigurationFile))
                 {
                     defaultInitialSessionStateTask = Task.Run(InitialSessionState.CreateDefault2);
                 }

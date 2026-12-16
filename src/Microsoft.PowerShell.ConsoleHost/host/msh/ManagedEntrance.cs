@@ -84,8 +84,7 @@ namespace Microsoft.PowerShell
                 exitCode = ConsoleHost.Start(
                     bannerText: banner,
                     helpText: ManagedEntranceStrings.UsageHelp,
-                    issProvidedExternally: false,
-                    createDefaultInitialSessionState: true);
+                    issProvidedExternally: false);
             }
             catch (HostException e)
             {
