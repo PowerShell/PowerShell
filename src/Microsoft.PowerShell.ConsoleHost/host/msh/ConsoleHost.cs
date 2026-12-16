@@ -312,6 +312,8 @@ namespace Microsoft.PowerShell
                 Task<InitialSessionState> defaultInitialSessionStateTask = null;
                 if (!issProvidedExternally && !s_cpp.AbortStartup && string.IsNullOrEmpty(s_cpp.ConfigurationFile))
                 {
+                    // Overlap creation of the default initial session state with console startup.
+                    // The state isn't needed until DoCreateRunspace creates the runspace.
                     defaultInitialSessionStateTask = Task.Run(InitialSessionState.CreateDefault2);
                 }
 
