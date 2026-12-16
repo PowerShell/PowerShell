@@ -486,22 +486,19 @@ namespace System.Management.Automation.Language
                     object constantValue = null;
 
                     // This is a single argument
-                    AstPair argumentAstPair = bindingInfo.BoundArguments[item.Key] as AstPair;
-                    if (argumentAstPair != null)
+                    if (bindingInfo.BoundArguments[item.Key] is AstPair argumentAstPair)
                     {
                         value = argumentAstPair.Argument;
                     }
 
                     // This is a parameter that took an argument, as well as ValueFromRemainingArguments.
                     // Merge the arguments into a single fake argument.
-                    AstArrayPair argumentAstArrayPair = bindingInfo.BoundArguments[item.Key] as AstArrayPair;
-                    if (argumentAstArrayPair != null)
+                    if (bindingInfo.BoundArguments[item.Key] is AstArrayPair argumentAstArrayPair)
                     {
                         List<ExpressionAst> arguments = new List<ExpressionAst>();
                         foreach (ExpressionAst expression in argumentAstArrayPair.Argument)
                         {
-                            ArrayLiteralAst expressionArray = expression as ArrayLiteralAst;
-                            if (expressionArray != null)
+                            if (expression is ArrayLiteralAst expressionArray)
                             {
                                 foreach (ExpressionAst newExpression in expressionArray.Elements)
                                 {

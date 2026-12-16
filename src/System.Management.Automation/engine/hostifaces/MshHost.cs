@@ -267,15 +267,6 @@ namespace System.Management.Automation.Host
         public abstract void NotifyEndApplication();
 
         /// <summary>
-        /// Used by hosting applications to notify PowerShell engine that it is
-        /// being hosted in a console based application and the Pipeline execution
-        /// thread should call SetThreadUILanguage(0). This property is currently
-        /// used by ConsoleHost only and in future releases we may consider
-        /// exposing this publicly.
-        /// </summary>
-        internal bool ShouldSetThreadUILanguageToZero { get; set; }
-
-        /// <summary>
         /// This property enables and disables the host debugger if debugging is supported.
         /// </summary>
         public virtual bool DebuggerEnabled
