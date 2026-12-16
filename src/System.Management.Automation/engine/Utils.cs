@@ -183,9 +183,9 @@ namespace System.Management.Automation
                 {
                     switch (digits.Length)
                     {
-                        // Only accept sign bits at these lengths:
-                        case 8: // byte
-                        case 16: // short
+                        // Only accept sign bits at these lengths (aligned with hex parsing):
+                        // 8-bit and 16-bit literals are treated as unsigned so that
+                        // 0b11111111 => 255 and 0b1111111111111111 => 65535.
                         case 32: // int
                         case 64: // long
                         case 96: // decimal
