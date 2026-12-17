@@ -810,7 +810,7 @@ Fix steps:
     Write-LogGroupStart -Title "Generate PowerShell Configuration"
     $config = [ordered]@{}
 
-    if ($Options.Runtime -like "*win*") {
+    if (Test-IsWindowsConfigurationRuntime -Runtime $Options.Runtime -IsWindowsHost $environment.IsWindows) {
         # Execution Policy and WinCompat feature are only supported on Windows.
         $config.Add("Microsoft.PowerShell:ExecutionPolicy", "RemoteSigned")
         $config.Add("WindowsPowerShellCompatibilityModuleDenyList", @("PSScheduledJob", "BestPractices", "UpdateServices"))
@@ -4920,4 +4920,18 @@ function Set-PipelineVariable {
 
     # also set in the current session
     Set-Item -Path "env:$Name" -Value $Value
+}
+
+function Test-IsWindowsConfigurationRuntime
+{
+    param(
+        [Parameter(Mandatory)]
+        [string] $Runtime,
+
+        [Parameter(Mandatory)]
+        [bool] $IsWindowsHost
+    )
+
+    return ($Runtime -like "*win*" -or
+        ($Runtime -eq "fxdependent" -and $IsWindowsHost))
 }
