@@ -22,6 +22,7 @@ namespace System.Management.Automation
         internal const string EngineSource = "PSEngine";
         internal const string PSSerializeJSONLongEnumAsNumber = nameof(PSSerializeJSONLongEnumAsNumber);
         internal const string PSProfileDSCResource = "PSProfileDSCResource";
+        internal const string PSSafeConfirmPromptDefault = nameof(PSSafeConfirmPromptDefault);
 
         #endregion
 
@@ -114,7 +115,11 @@ namespace System.Management.Automation
                 new ExperimentalFeature(
                     name: PSProfileDSCResource,
                     description: "DSC v3 resources for managing PowerShell profile."
-                )
+                ), 
+                new ExperimentalFeature(
+                    name: PSSafeConfirmPromptDefault,
+                    description: "Default -Confirm prompts to 'No' instead of 'Yes' so an accidental Enter never executes a destructive action."
+    )
             };
 
             EngineExperimentalFeatures = new ReadOnlyCollection<ExperimentalFeature>(engineFeatures);
