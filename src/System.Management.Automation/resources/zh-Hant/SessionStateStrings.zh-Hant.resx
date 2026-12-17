@@ -507,6 +507,9 @@
   <data name="CopyContainerItemToLeafError" xml:space="preserve">
     <value>容器無法複製到現有的分葉項目。</value>
   </data>
+  <data name="CopyItemDestinationIsNotContainer" xml:space="preserve">
+    <value>Cannot copy multiple items to '{0}' because the destination is not an existing container.</value>
+  </data>
   <data name="CopyContainerToContainerWithoutRecurseOrContainer" xml:space="preserve">
     <value>容器無法複製到另一個容器。未指定 -Recurse 或 -Container 參數。</value>
   </data>

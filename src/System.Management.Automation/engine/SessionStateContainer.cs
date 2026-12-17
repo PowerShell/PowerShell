@@ -4246,8 +4246,7 @@ namespace System.Management.Automation
 
             s_tracer.WriteLine("providerDestinationPath = {0}", providerDestinationPath);
 
-            ProviderInfo provider = null;
-            CmdletProvider providerInstance = null;
+            var resolvedPaths = new System.Collections.Generic.List<(CmdletProvider ProviderInstance, Collection<string> ProviderPaths)>(paths.Length);
 
             foreach (string path in paths)
             {
@@ -4257,6 +4256,7 @@ namespace System.Management.Automation
                 }
 
                 Collection<string> providerPaths;
+                CmdletProvider providerInstance;
 
                 if (sourceIsRemote)
                 {
@@ -4278,41 +4278,96 @@ namespace System.Management.Automation
                         path,
                         false,
                         context,
-                        out provider,
+                        out ProviderInfo provider,
                         out providerInstance);
+
+                    // Ensure that the source and destination are the same provider. Copying between
+                    // providers is not supported
+
+                    if (!destinationIsRemote && provider != destinationProvider)
+                    {
+                        ArgumentException argException =
+                            PSTraceSource.NewArgumentException(
+                                "path",
+                                SessionStateStrings.CopyItemSourceAndDestinationNotSameProvider);
+
+                        context.WriteError(
+                            new ErrorRecord(
+                                argException,
+                                "CopyItemSourceAndDestinationNotSameProvider",
+                                ErrorCategory.InvalidArgument,
+                                providerPaths));
+
+                        return;
+                    }
                 }
 
-                // Ensure that the source and destination are the same provider. Copying between
-                // providers is not supported
+                resolvedPaths.Add((providerInstance, providerPaths));
+            }
 
-                if (!sourceIsRemote && !destinationIsRemote && provider != destinationProvider)
+            bool destinationIsContainer = false;
+
+            if (!destinationIsRemote && resolvedPaths.Count > 0)
+            {
+                destinationIsContainer = IsItemContainer(
+                    resolvedPaths[0].ProviderInstance,
+                    providerDestinationPath,
+                    context);
+
+                s_tracer.WriteLine("destinationIsContainer = {0}", destinationIsContainer);
+            }
+
+            if (!sourceIsRemote && !destinationIsRemote && !destinationIsContainer)
+            {
+                int totalSourceItems = 0;
+                foreach (var resolvedPath in resolvedPaths)
                 {
-                    ArgumentException argException =
-                        PSTraceSource.NewArgumentException(
-                            "path",
-                            SessionStateStrings.CopyItemSourceAndDestinationNotSameProvider);
+                    totalSourceItems += resolvedPath.ProviderPaths.Count;
+                }
 
-                    context.WriteError(
-                        new ErrorRecord(
-                            argException,
-                            "CopyItemSourceAndDestinationNotSameProvider",
+                if (totalSourceItems > 1)
+                {
+                    bool anySourceIsContainer = false;
+                    foreach (var resolvedPath in resolvedPaths)
+                    {
+                        foreach (string providerPath in resolvedPath.ProviderPaths)
+                        {
+                            if (IsItemContainer(resolvedPath.ProviderInstance, providerPath, context))
+                            {
+                                anySourceIsContainer = true;
+                                break;
+                            }
+                        }
+
+                        if (anySourceIsContainer)
+                        {
+                            break;
+                        }
+                    }
+
+                    if (anySourceIsContainer)
+                    {
+                        PSArgumentException e =
+                            PSTraceSource.NewArgumentException(
+                                "path",
+                                SessionStateStrings.CopyItemDestinationIsNotContainer,
+                                providerDestinationPath);
+
+                        context.WriteError(new ErrorRecord(
+                            e,
+                            "CopyItemDestinationIsNotContainer",
                             ErrorCategory.InvalidArgument,
-                            providerPaths));
+                            providerDestinationPath));
 
-                    return;
+                        return;
+                    }
                 }
+            }
 
-                bool destinationIsContainer = false;
-
-                if (!destinationIsRemote)
-                {
-                    destinationIsContainer = IsItemContainer(
-                        providerInstance,
-                        providerDestinationPath,
-                        context);
-
-                    s_tracer.WriteLine("destinationIsContainer = {0}", destinationIsContainer);
-                }
+            foreach (var resolvedPath in resolvedPaths)
+            {
+                CmdletProvider providerInstance = resolvedPath.ProviderInstance;
+                Collection<string> providerPaths = resolvedPath.ProviderPaths;
 
                 foreach (string providerPath in providerPaths)
                 {
