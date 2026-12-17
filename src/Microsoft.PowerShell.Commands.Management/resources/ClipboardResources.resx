@@ -97,6 +97,9 @@
   <data name="UnsupportedPlatform" xml:space="preserve">
     <value>The clipboard is not supported on this platform.</value>
   </data>
+  <data name="SystemClipboardUnavailable" xml:space="preserve">
+    <value>The system clipboard is not available. Get-Clipboard falls back to PowerShell's internal clipboard, which is populated only by Set-Clipboard.</value>
+  </data>
   <data name="AsHtmlUnsupported" xml:space="preserve">
     <value>The '-AsHtml' switch is not supported on this platform.</value>
   </data>
