@@ -177,7 +177,7 @@ namespace Microsoft.PowerShell.Commands
 
         private ErrorRecord NewError(string errorId, string resourceId, object targetObject, params object[] args)
         {
-            ErrorDetails details = new(this.GetType().Assembly, "UpdateListStrings", resourceId, args);
+            ErrorDetails details = new(this.GetType().Assembly, "Microsoft.PowerShell.Commands.Utility.resources.UpdateListStrings", resourceId, args);
             ErrorRecord errorRecord = new(
                 new InvalidOperationException(details.Message),
                 errorId,
