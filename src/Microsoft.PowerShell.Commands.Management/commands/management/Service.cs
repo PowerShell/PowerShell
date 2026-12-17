@@ -1,7 +1,12 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-#if !UNIX // Not built on Unix
+#if UNIX
+// On Unix the service cmdlets run through a Unix service-manager facade; the
+// aliases below make the cmdlet implementation in this file work unchanged.
+using NativeMethods = Microsoft.PowerShell.Commands.UnixServiceNativeMethods;
+using ServiceController = Microsoft.PowerShell.Commands.UnixServiceController;
+#endif
 
 using System;
 using System.Collections.Generic;
@@ -24,8 +29,32 @@ namespace Microsoft.PowerShell.Commands
     /// <summary>
     /// This class implements the base for service commands.
     /// </summary>
+#if UNIX
+    public abstract class ServiceBaseCommand : Cmdlet, IDisposable
+#else
     public abstract class ServiceBaseCommand : Cmdlet
+#endif
     {
+#if UNIX
+        /// <summary>
+        /// Registers the invocation, so the service manager commands it launches can be
+        /// cancelled until it ends. A cmdlet that is constructed and never runs registers
+        /// nothing: an instance nobody disposes of leaves nothing behind.
+        /// </summary>
+        protected override void BeginProcessing()
+        {
+            UnixServiceController.BeginInvocation(ServiceInvocationToken);
+        }
+
+        /// <summary>
+        /// Releases the invocation's cancellation state once its records are processed.
+        /// </summary>
+        protected override void EndProcessing()
+        {
+            UnixServiceController.EndInvocation(ServiceInvocationToken);
+        }
+#endif
+
         #region Internal
 
         /// <summary>
@@ -111,11 +140,28 @@ namespace Microsoft.PowerShell.Commands
             WriteError(new ErrorRecord(exception, errorId, category, targetObject));
         }
 
+        /// <summary>
+        /// Reports that no service manager was found, as the documented terminating error. On
+        /// Unix that's a failure of the infrastructure, whether it comes to light when the
+        /// services are looked for or when one is acted on.
+        /// </summary>
+        /// <param name="exception">The exception that says so, tagged as such.</param>
+        internal void ThrowNoServiceManagerFound(InvalidOperationException exception)
+        {
+            ErrorRecord err = new ErrorRecord(
+                exception,
+                "NoServiceManagerFound",
+                ErrorCategory.ObjectNotFound,
+                null);
+            ThrowTerminatingError(err);
+        }
+
         internal void SetServiceSecurityDescriptor(
             ServiceController service,
             string securityDescriptorSddl,
             NakedWin32Handle hService)
         {
+#if !UNIX
             var rawSecurityDescriptor = new RawSecurityDescriptor(securityDescriptorSddl);
             RawAcl rawDiscretionaryAcl = rawSecurityDescriptor.DiscretionaryAcl;
             var discretionaryAcl = new DiscretionaryAcl(false, false, rawDiscretionaryAcl);
@@ -143,7 +189,37 @@ namespace Microsoft.PowerShell.Commands
                     StringUtil.Format(ServiceResources.CouldNotSetServiceSecurityDescriptorSddl, service.ServiceName, exception.Message),
                     accessDenied ? ErrorCategory.PermissionDenied : ErrorCategory.InvalidOperation);
             }
+#endif // !UNIX
         }
+
+#if UNIX
+        /// <summary>
+        /// Gets the invocation token that correlates this cmdlet run with its in-flight
+        /// service manager commands, so a pipeline stop cancels exactly this run's commands.
+        /// </summary>
+        internal Guid ServiceInvocationToken { get; } = Guid.NewGuid();
+
+        /// <summary>
+        /// Cancels a blocking service-manager command when the pipeline is stopped,
+        /// so a hung init script or manager command can't keep the pipeline waiting
+        /// after <see cref="Cmdlet.StopProcessing"/> or remoting cancellation.
+        /// </summary>
+        protected override void StopProcessing()
+        {
+            UnixServiceController.CancelActiveCommand(ServiceInvocationToken);
+        }
+
+        /// <summary>
+        /// Releases the invocation's cancellation state when the pipeline ends before the
+        /// records were processed, as after a terminating error or a cancellation: the
+        /// engine disposes of the command in that case, where it doesn't call EndProcessing.
+        /// </summary>
+        void IDisposable.Dispose()
+        {
+            UnixServiceController.EndInvocation(ServiceInvocationToken);
+            GC.SuppressFinalize(this);
+        }
+#endif
         #endregion Internal
     }
     #endregion ServiceBaseCommand
@@ -300,9 +376,49 @@ namespace Microsoft.PowerShell.Commands
         /// but it is reasonable to expect that SecurityException is
         /// among them.  Errors here will terminate the cmdlet.
         /// </exception>
+#if UNIX
+        internal ServiceController[] AllServices
+        {
+            get
+            {
+                if (_allServices is null)
+                {
+                    _allServices = ServiceController.GetServices(ServiceInvocationToken);
+                    foreach (ServiceController service in _allServices)
+                    {
+                        // Correlate each service with this cmdlet run so a pipeline stop
+                        // cancels the commands launched through it.
+                        ((UnixServiceController)service).OwnerToken = ServiceInvocationToken;
+                    }
+                }
+
+                return _allServices;
+            }
+        }
+#else
         internal ServiceController[] AllServices => _allServices ??= ServiceController.GetServices();
+#endif
 
         private ServiceController[] _allServices;
+
+#if UNIX
+        // Whether the enumeration was taken for a record before the one being processed.
+        private bool _enumerationFromEarlierRecord;
+
+        // The patterns with wildcards of -Include and -Exclude for names, each prepared
+        // once per kind of service manager.
+        private readonly Dictionary<(string Pattern, ServiceManagerKind Manager), NamePattern> _namePatterns = new();
+
+        // What the manager said about a unit that -Include or -Exclude names and that
+        // isn't listed: an alias leads to its unit, and nothing else does. Asked once
+        // within a record, where one literal filters every service.
+        private readonly Dictionary<string, UnixServiceController> _unitsByName = new();
+        private readonly HashSet<string> _unitsNotFoundByName = new();
+
+        // The listing of a manager that a literal needed, taken once for a record, for the
+        // same reason: a listing is the costliest answer a literal can need.
+        private readonly Dictionary<ServiceManagerKind, UnixServiceController[]> _listingsByManager = new();
+#endif
 
         internal ServiceController GetOneService(string nameOfService)
         {
@@ -310,15 +426,76 @@ namespace Microsoft.PowerShell.Commands
 
             try
             {
+#if UNIX
+                // Look the name up in the cmdlet's enumeration first: resolving each name
+                // through a new controller would enumerate the whole catalog again for
+                // every name.
+                UnixServiceController sc;
+                if (AllServices.Length > 0)
+                {
+                    (sc, bool byOtherName) = UnixServiceController.FindService(nameOfService, AllServices, ServiceInvocationToken);
+                    if (sc is null)
+                    {
+                        // An enumeration that doesn't contain the name is conclusive, unless
+                        // it was taken for an earlier record: the service may have been
+                        // added since.
+                        if (!_enumerationFromEarlierRecord)
+                        {
+                            return null;
+                        }
+
+                        RenewEnumeration();
+                        return GetOneService(nameOfService);
+                    }
+
+                    if (_enumerationFromEarlierRecord)
+                    {
+                        if (byOtherName)
+                        {
+                            // The name was matched by a service listed under another name,
+                            // without its unit suffix or in another case. A service of
+                            // exactly the name may have been added since, and goes before it,
+                            // as it does for the first record.
+                            RenewEnumeration();
+                            return GetOneService(nameOfService);
+                        }
+
+                        // An enumeration of an earlier record says that the service exists,
+                        // but not what state it is in now.
+                        sc = sc.CreateInvocationLocal(ServiceInvocationToken);
+                        if (!sc.Exists)
+                        {
+                            // It's gone since, as one is whose unit became an alias of
+                            // another. A name isn't kept to the service an earlier record
+                            // knew, the way a service object is: it's resolved again, as the
+                            // name of a first record is.
+                            RenewEnumeration();
+                            return GetOneService(nameOfService);
+                        }
+                    }
+                }
+                else
+                {
+                    sc = new UnixServiceController(nameOfService, ServiceInvocationToken);
+                }
+#else
                 var sc = new ServiceController(nameOfService);
+#endif
                 // This will throw if the service doesn't exist
                 var unused = sc.Status;
 
                 // No exception, then this is an existing, valid service. Return it.
                 return sc;
             }
-            catch (InvalidOperationException) { }
-            catch (ArgumentException) { }
+            catch (InvalidOperationException e) when (!e.Data.Contains("NoServiceManagerFound"))
+            {
+                // The service doesn't exist. A tagged exception means no service manager
+                // was found at all, which is an infrastructure failure that must not be
+                // reported as a missing service.
+            }
+            catch (ArgumentException)
+            {
+            }
 
             return null;
         }
@@ -331,18 +508,43 @@ namespace Microsoft.PowerShell.Commands
         internal List<ServiceController> MatchingServices()
         {
             List<ServiceController> matchingServices;
-            switch (selectionMode)
+#if UNIX
+            // This is called once per record. An enumeration that is already there was
+            // taken for an earlier record: names that arrive through the pipeline come one
+            // record at a time, and an earlier record, or a cmdlet further up the pipeline,
+            // may have changed a service since.
+            _enumerationFromEarlierRecord = _allServices is not null;
+
+            // What the manager said about an unlisted unit goes by that record as well: an
+            // alias can be created or pointed elsewhere while a pipeline runs.
+            _unitsByName.Clear();
+            _unitsNotFoundByName.Clear();
+            _listingsByManager.Clear();
+#endif
+            try
             {
-                case SelectionMode.DisplayName:
-                    matchingServices = MatchingServicesByDisplayName();
-                    break;
-                case SelectionMode.InputObject:
-                    matchingServices = MatchingServicesByInput();
-                    break;
-                default:
-                    matchingServices = MatchingServicesByServiceName();
-                    break;
+                switch (selectionMode)
+                {
+                    case SelectionMode.DisplayName:
+                        matchingServices = MatchingServicesByDisplayName();
+                        break;
+                    case SelectionMode.InputObject:
+                        matchingServices = MatchingServicesByInput();
+                        break;
+                    default:
+                        matchingServices = MatchingServicesByServiceName();
+                        break;
+                }
             }
+            catch (InvalidOperationException e) when (e.Data.Contains("NoServiceManagerFound"))
+            {
+                // On Unix, no supported service manager was found on PATH. Report the
+                // documented terminating error for every service cmdlet instead of
+                // letting the tagged exception escape with a generic error ID.
+                ThrowNoServiceManagerFound(e);
+                throw;
+            }
+
             // 2004/12/16 Note that the services will be sorted
             //  before being stopped.  JimTru confirms that this is OK.
             matchingServices.Sort(ServiceComparison);
@@ -389,11 +591,31 @@ namespace Microsoft.PowerShell.Commands
 
                 if (WildcardPattern.ContainsWildcardCharacters(pattern))
                 {
+#if UNIX
+                    // A pattern is matched against every service, so the enumeration has to
+                    // be the one of this record.
+                    RenewEnumeration();
+                    ServiceController[] allServices = AllServices;
+
+                    // The pattern is adapted to the way the manager reports names, which the
+                    // services of the enumeration all have in common. It is prepared once.
+                    NamePattern namePattern = allServices.Length > 0
+                        ? NamePattern.Create(pattern, allServices[0])
+                        : NamePattern.Create(pattern, null);
+                    foreach (ServiceController service in allServices)
+                    {
+                        if (!namePattern.IsMatch(service.ServiceName))
+                        {
+                            continue;
+                        }
+#else
                     WildcardPattern wildcard = WildcardPattern.Get(pattern, WildcardOptions.IgnoreCase);
                     foreach (ServiceController service in AllServices)
                     {
                         if (!wildcard.IsMatch(service.ServiceName))
                             continue;
+#endif
+
                         found = true;
                         IncludeExcludeAdd(matchingServices, service, true);
                     }
@@ -446,6 +668,11 @@ namespace Microsoft.PowerShell.Commands
                 WildcardPattern wildcard =
                     WildcardPattern.Get(pattern, WildcardOptions.IgnoreCase);
                 bool found = false;
+#if UNIX
+                // A pattern is matched against every service, so the enumeration has to be
+                // the one of this record.
+                RenewEnumeration();
+#endif
                 foreach (ServiceController service in AllServices)
                 {
                     if (!wildcard.IsMatch(service.DisplayName))
@@ -484,11 +711,23 @@ namespace Microsoft.PowerShell.Commands
                 throw PSTraceSource.NewInvalidOperationException();
             }
 
+#if UNIX
+            // Create invocation-local controllers for the input objects: they carry the
+            // producer run's owner token, so refresh and mutation must run under the
+            // consuming run's token and stay cancellable by it. Each record is brought up
+            // to date when it is processed, by the service controller.
+            foreach (ServiceController service in InputObject)
+            {
+                UnixServiceController local = ((UnixServiceController)service).CreateInvocationLocal(ServiceInvocationToken);
+                IncludeExcludeAdd(matchingServices, local, false);
+            }
+#else
             foreach (ServiceController service in InputObject)
             {
                 service.Refresh();
                 IncludeExcludeAdd(matchingServices, service, false);
             }
+#endif
 
             return matchingServices;
         }
@@ -540,14 +779,202 @@ namespace Microsoft.PowerShell.Commands
             string serviceID = (selectionMode == SelectionMode.DisplayName)
                                 ? service.DisplayName
                                 : service.ServiceName;
+            // Patterns for names get the same treatment as the names themselves.
+            bool byDisplayName = selectionMode == SelectionMode.DisplayName;
+#if UNIX
+            // The patterns of the cmdlet are matched against every service, so each is
+            // prepared once, for each kind of service manager: a pattern means something
+            // else for one that leaves the unit suffix off its names.
             foreach (string pattern in matchList)
             {
-                WildcardPattern wildcard = WildcardPattern.Get(pattern, WildcardOptions.IgnoreCase);
+                if (byDisplayName)
+                {
+                    if (WildcardPattern.Get(pattern, WildcardOptions.IgnoreCase).IsMatch(serviceID))
+                    {
+                        return true;
+                    }
+
+                    continue;
+                }
+
+                if (!WildcardPattern.ContainsWildcardCharacters(pattern))
+                {
+                    if (LiteralNames(pattern, service))
+                    {
+                        return true;
+                    }
+
+                    continue;
+                }
+
+                ServiceManagerKind manager = ((UnixServiceController)service).ManagerKind;
+                if (!_namePatterns.TryGetValue((pattern, manager), out NamePattern namePattern))
+                {
+                    namePattern = NamePattern.Create(pattern, service);
+                    _namePatterns[(pattern, manager)] = namePattern;
+                }
+
+                if (namePattern.IsMatch(serviceID))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+#else
+            foreach (string pattern in matchList)
+            {
+                WildcardPattern wildcard = WildcardPattern.Get(
+                    byDisplayName ? pattern : NormalizeServiceNamePattern(pattern, service),
+                    WildcardOptions.IgnoreCase);
                 if (wildcard.IsMatch(serviceID))
                     return true;
             }
 
             return false;
+#endif
+        }
+
+#if UNIX
+        /// <summary>
+        /// Tells whether a literal of <c>-Include</c> or <c>-Exclude</c> names a service. A
+        /// literal names services the way <c>-Name</c> does: by the name of the service, by
+        /// that of its unit, through an alias, and only then by a differently cased name,
+        /// which names one service. So '-Exclude sshd' excludes 'ssh' when 'sshd.service' is
+        /// an alias of it.
+        ///
+        /// What the manager has to say about it is asked for each record, as the record's
+        /// services are brought up to date: a service can come into being, and a unit can go
+        /// or be turned into an alias, while a pipeline runs.
+        /// </summary>
+        private bool LiteralNames(string name, ServiceController service)
+        {
+            UnixServiceController unixService = (UnixServiceController)service;
+
+            // The listing is asked for only where unit queries can't settle the literal, and
+            // is then the answer of the service's own manager for this record: what the
+            // listing of an earlier record said, or the one of whichever manager answered the
+            // cmdlet, isn't that. It's taken once for a record, whatever number of services
+            // the literal is tested against.
+            UnixServiceController[] Listing()
+            {
+                if (!_listingsByManager.TryGetValue(unixService.ManagerKind, out UnixServiceController[] listed))
+                {
+                    listed = UnixServiceController.ListServicesOf(unixService.ManagerKind, unixService.OwnerToken);
+                    _listingsByManager[unixService.ManagerKind] = listed;
+                }
+
+                return listed;
+            }
+
+            return UnixServiceController.LiteralNames(name, unixService, Listing, QueryUnitOnce);
+        }
+
+        /// <summary>
+        /// Asks the manager about a unit once per record, as a literal filters each service
+        /// of a record: what it says about a unit that isn't listed, as an alias, can change
+        /// between records, but not while one is processed.
+        /// </summary>
+        private UnixServiceController QueryUnitOnce(string unit)
+        {
+            if (_unitsNotFoundByName.Contains(unit))
+            {
+                return null;
+            }
+
+            if (!_unitsByName.TryGetValue(unit, out UnixServiceController found))
+            {
+                found = UnixServiceController.QueryUnit(unit, ServiceInvocationToken);
+                if (found is null)
+                {
+                    _unitsNotFoundByName.Add(unit);
+                }
+                else
+                {
+                    _unitsByName[unit] = found;
+                }
+            }
+
+            return found;
+        }
+#endif
+
+#if UNIX
+        /// <summary>
+        /// Takes the enumeration again when the one there was taken for an earlier record,
+        /// so that whatever goes by it next sees the services of this record.
+        /// </summary>
+        private void RenewEnumeration()
+        {
+            if (_enumerationFromEarlierRecord)
+            {
+                _allServices = null;
+                _enumerationFromEarlierRecord = false;
+            }
+        }
+#endif
+
+#if UNIX
+        /// <summary>
+        /// A pattern given for service names, prepared once. It matches a name as the
+        /// pattern was given, and, for a manager that leaves the unit suffix off its names,
+        /// with the suffix left off the pattern.
+        /// </summary>
+        private sealed class NamePattern
+        {
+            private readonly WildcardPattern _asGiven;
+            private readonly WildcardPattern _withoutSuffix;
+
+            private NamePattern(WildcardPattern asGiven, WildcardPattern withoutSuffix)
+            {
+                _asGiven = asGiven;
+                _withoutSuffix = withoutSuffix;
+            }
+
+            /// <summary>
+            /// Prepares a pattern for the names of the services of one enumeration.
+            /// </summary>
+            /// <param name="pattern">The pattern given for a name.</param>
+            /// <param name="service">A service of the enumeration, which tells the manager.
+            /// It can be null when there is none.</param>
+            /// <returns>The prepared pattern.</returns>
+            internal static NamePattern Create(string pattern, ServiceController service)
+            {
+                WildcardPattern asGiven = WildcardPattern.Get(pattern, WildcardOptions.IgnoreCase);
+                string withoutSuffix = service is null ? pattern : NormalizeServiceNamePattern(pattern, service);
+                return withoutSuffix == pattern
+                    ? new NamePattern(asGiven, null)
+                    : new NamePattern(asGiven, WildcardPattern.Get(withoutSuffix, WildcardOptions.IgnoreCase));
+            }
+
+            /// <summary>Tells whether the pattern matches a service name.</summary>
+            internal bool IsMatch(string serviceName)
+            {
+                return _asGiven.IsMatch(serviceName)
+                    || (_withoutSuffix is not null && _withoutSuffix.IsMatch(serviceName));
+            }
+        }
+#endif
+
+        /// <summary>
+        /// Adapts a service name pattern to the way the platform reports service names.
+        /// </summary>
+        /// <param name="pattern">The pattern given for a service name.</param>
+        /// <param name="service">The service the pattern is matched against.</param>
+        /// <returns>The pattern to match against the reported name.</returns>
+        private static string NormalizeServiceNamePattern(string pattern, ServiceController service)
+        {
+#if UNIX
+            // systemd unit suffixes are left off service names, so they are left off
+            // patterns too: 'ssh*.service' matches the same services as 'ssh*'. Only the
+            // manager that reported the service decides whether names carry the suffix;
+            // this must not require an enumeration.
+            return UnixServiceController.RemoveUnitSuffixFromPattern(
+                pattern,
+                ((UnixServiceController)service).ManagerKind == ServiceManagerKind.Systemd);
+#else
+            return pattern;
+#endif
         }
         #endregion Internal
 
@@ -610,6 +1037,7 @@ namespace Microsoft.PowerShell.Commands
         /// </summary>
         protected override void ProcessRecord()
         {
+#if !UNIX
             nint scManagerHandle = nint.Zero;
             if (!DependentServices && !RequiredServices)
             {
@@ -669,12 +1097,48 @@ namespace Microsoft.PowerShell.Commands
                     Diagnostics.Assert(succeeded, "SCManager handle close failed");
                 }
             }
+#else
+            // On Unix the enumeration and status come from the service manager facade.
+            try
+            {
+                foreach (ServiceController service in MatchingServices())
+                {
+                    if (!DependentServices.IsPresent && !RequiredServices.IsPresent)
+                    {
+                        WriteObject(service);
+                    }
+                    else
+                    {
+                        if (DependentServices.IsPresent)
+                        {
+                            foreach (ServiceController dependantserv in service.DependentServices)
+                            {
+                                WriteObject(dependantserv);
+                            }
+                        }
+
+                        if (RequiredServices.IsPresent)
+                        {
+                            foreach (ServiceController servicedependedon in service.ServicesDependedOn)
+                            {
+                                WriteObject(servicedependedon);
+                            }
+                        }
+                    }
+                }
+            }
+            catch (InvalidOperationException e) when (e.Data.Contains("NoServiceManagerFound"))
+            {
+                ThrowNoServiceManagerFound(e);
+            }
+#endif
         }
 
         #endregion Overrides
 
 #nullable enable
 
+#if !UNIX
         /// <summary>
         /// Writes a verbose message when a service property query fails.
         /// </summary>
@@ -799,6 +1263,7 @@ namespace Microsoft.PowerShell.Commands
 
             return serviceAsPSObj;
         }
+#endif // !UNIX
     }
 #nullable disable
     #endregion GetServiceCommand
@@ -910,7 +1375,11 @@ namespace Microsoft.PowerShell.Commands
                         );
                     return true; // service reached target status
                 }
+#if UNIX
+                catch (System.TimeoutException) // still waiting
+#else
                 catch (System.ServiceProcess.TimeoutException) // still waiting
+#endif
                 {
                     if (serviceController.Status != pendingStatus
                         // NTRAID#Windows Out Of Band Releases-919945-2005/09/27-JonN
@@ -947,13 +1416,25 @@ namespace Microsoft.PowerShell.Commands
             {
                 serviceController.Start();
             }
+#if UNIX
+            catch (InvalidOperationException e) when (e.Data.Contains("SudoRequired"))
+            {
+                WriteError(new ErrorRecord(
+                    new ServiceCommandException(e.Message) { ServiceName = serviceController.ServiceName },
+                    "SudoRequired",
+                    ErrorCategory.PermissionDenied,
+                    serviceController));
+                return false;
+            }
+#endif
             catch (Win32Exception e)
             {
                 if (e.NativeErrorCode != NativeMethods.ERROR_SERVICE_ALREADY_RUNNING)
                     exception = e;
             }
-            catch (InvalidOperationException e)
+            catch (InvalidOperationException e) when (!e.Data.Contains("NoServiceManagerFound"))
             {
+                // A manager that's gone is left to the cmdlet, which reports it as such.
                 if (e.InnerException is not Win32Exception eInner
                     || eInner.NativeErrorCode != NativeMethods.ERROR_SERVICE_ALREADY_RUNNING)
                 {
@@ -1002,6 +1483,7 @@ namespace Microsoft.PowerShell.Commands
             // if the service is not running, but this is not an error.
 
             List<ServiceController> stoppedServices = new();
+#if !UNIX
             ServiceController[] dependentServices = null;
 
             try
@@ -1057,19 +1539,42 @@ namespace Microsoft.PowerShell.Commands
                     }
                 }
             }
+#else
+            // On Unix, the system service manager handles service ordering and dependencies
+            // itself, so the Windows dependency precheck is skipped and **Force** is accepted
+            // for script compatibility. Dependent services can still be queried explicitly
+            // through **DependentServices**.
+#endif
 
+#if UNIX
+            // -NoWait has systemd queue the stop rather than wait for the job to be done.
+            serviceController.StopWithoutWaiting = !waitForServiceToStop;
+#endif
             Exception exception = null;
             try
             {
                 serviceController.Stop();
             }
+#if UNIX
+            catch (InvalidOperationException e) when (e.Data.Contains("SudoRequired"))
+            {
+                WriteError(new ErrorRecord(
+                    new ServiceCommandException(e.Message) { ServiceName = serviceController.ServiceName },
+                    "SudoRequired",
+                    ErrorCategory.PermissionDenied,
+                    serviceController));
+                RemoveNotStoppedServices(stoppedServices);
+                return stoppedServices;
+            }
+#endif
             catch (Win32Exception e)
             {
                 if (e.NativeErrorCode != NativeMethods.ERROR_SERVICE_NOT_ACTIVE)
                     exception = e;
             }
-            catch (InvalidOperationException e)
+            catch (InvalidOperationException e) when (!e.Data.Contains("NoServiceManagerFound"))
             {
+                // A manager that's gone is left to the cmdlet, which reports it as such.
                 if (e.InnerException is not Win32Exception eInner
                     || eInner.NativeErrorCode != NativeMethods.ERROR_SERVICE_NOT_ACTIVE)
                 {
@@ -1116,6 +1621,7 @@ namespace Microsoft.PowerShell.Commands
             return stoppedServices;
         }
 
+#if !UNIX
         /// <summary>
         /// Check if all dependent services are stopped.
         /// </summary>
@@ -1128,6 +1634,7 @@ namespace Microsoft.PowerShell.Commands
         {
             return Array.TrueForAll(dependentServices, static service => service.Status == ServiceControllerStatus.Stopped);
         }
+#endif
 
         /// <summary>
         /// This removes all services that are not stopped from a list of services.
@@ -1338,6 +1845,25 @@ namespace Microsoft.PowerShell.Commands
         /// </summary>
         protected override void ProcessRecord()
         {
+#if UNIX
+            // What's done for the services can come up against a manager that's gone in the
+            // meantime, in a refresh after a command as in the command itself. It's reported
+            // as the manager not being found, wherever it comes to light.
+            try
+            {
+                StopServices();
+            }
+            catch (InvalidOperationException e) when (e.Data.Contains("NoServiceManagerFound"))
+            {
+                ThrowNoServiceManagerFound(e);
+            }
+#else
+            StopServices();
+#endif
+        }
+
+        private void StopServices()
+        {
             foreach (ServiceController serviceController in MatchingServices())
             {
                 // confirm the operation first
@@ -1353,6 +1879,24 @@ namespace Microsoft.PowerShell.Commands
                 {
                     foreach (ServiceController service in stoppedServices)
                     {
+#if UNIX
+                        // Report the state the manager sees rather than the one assumed after
+                        // the command, as the start and restart paths do. A job launchd is
+                        // still to let go of is pending. A unit or job the manager let go of
+                        // with the stop isn't reported. A stop that was only queued is
+                        // pending too, and the manager hasn't a word on it yet.
+                        if (service.StopWasQueued)
+                        {
+                            WriteObject(service);
+                            continue;
+                        }
+
+                        service.Refresh();
+                        if (!service.Exists)
+                        {
+                            continue;
+                        }
+#endif
                         WriteObject(service);
                     }
                 }
@@ -1374,6 +1918,24 @@ namespace Microsoft.PowerShell.Commands
         /// </summary>
         protected override void ProcessRecord()
         {
+#if UNIX
+            // As in Stop-Service: a manager that's gone while the services are acted on is
+            // reported as not found, wherever it comes to light.
+            try
+            {
+                StartServices();
+            }
+            catch (InvalidOperationException e) when (e.Data.Contains("NoServiceManagerFound"))
+            {
+                ThrowNoServiceManagerFound(e);
+            }
+#else
+            StartServices();
+#endif
+        }
+
+        private void StartServices()
+        {
             foreach (ServiceController serviceController in MatchingServices())
             {
                 // confirm the operation first
@@ -1385,6 +1947,20 @@ namespace Microsoft.PowerShell.Commands
 
                 if (DoStartService(serviceController))
                 {
+#if UNIX
+                    // Report the state the manager sees rather than the one assumed after
+                    // the command: a oneshot unit, for example, can have completed and be
+                    // inactive again already. A transient unit can have been collected with
+                    // what it did, and isn't passed through then.
+                    if (PassThru)
+                    {
+                        serviceController.Refresh();
+                        if (!serviceController.Exists)
+                        {
+                            continue;
+                        }
+                    }
+#endif
                     if (PassThru)
                         WriteObject(serviceController);
                 }
@@ -1393,6 +1969,7 @@ namespace Microsoft.PowerShell.Commands
     }
     #endregion StartServiceCommand
 
+#if !UNIX
     #region SuspendServiceCommand
     /// <summary>
     /// This class implements the suspend-service command.
@@ -1424,7 +2001,9 @@ namespace Microsoft.PowerShell.Commands
         }
     }
     #endregion SuspendServiceCommand
+#endif // !UNIX
 
+#if !UNIX
     #region ResumeServiceCommand
     /// <summary>
     /// This class implements the resume-service command.
@@ -1457,6 +2036,7 @@ namespace Microsoft.PowerShell.Commands
         }
     }
     #endregion ResumeServiceCommand
+#endif // !UNIX
 
     #region RestartServiceCommand
 
@@ -1484,6 +2064,90 @@ namespace Microsoft.PowerShell.Commands
         /// </summary>
         protected override void ProcessRecord()
         {
+#if UNIX
+            // As in Stop-Service: a manager that's gone while the services are acted on is
+            // reported as not found, wherever it comes to light.
+            try
+            {
+                RestartServices();
+            }
+            catch (InvalidOperationException e) when (e.Data.Contains("NoServiceManagerFound"))
+            {
+                ThrowNoServiceManagerFound(e);
+            }
+#else
+            RestartServices();
+#endif
+        }
+
+        private void RestartServices()
+        {
+#if UNIX
+            // On Unix the service manager's native restart operation is used, so that the
+            // manager's dependency semantics (for example systemd's PartOf=) are preserved:
+            // a stop followed by a start would leave services stopped through such a
+            // dependency down.
+            foreach (ServiceController serviceController in MatchingServices())
+            {
+                // confirm the operation first
+                // this is always false if WhatIf is set
+                if (!ShouldProcessServiceOperation(serviceController))
+                {
+                    continue;
+                }
+
+                Exception exception = null;
+                try
+                {
+                    serviceController.Restart();
+                }
+                catch (InvalidOperationException e) when (e.Data.Contains("SudoRequired"))
+                {
+                    WriteError(new ErrorRecord(
+                        new ServiceCommandException(e.Message) { ServiceName = serviceController.ServiceName },
+                        "SudoRequired",
+                        ErrorCategory.PermissionDenied,
+                        serviceController));
+                    continue;
+                }
+                catch (InvalidOperationException e) when (!e.Data.Contains("NoServiceManagerFound"))
+                {
+                    // The service is gone, for a saved object. That's this service's
+                    // failure; the services after it are still restarted.
+                    exception = e;
+                }
+                catch (Win32Exception e)
+                {
+                    exception = e;
+                }
+
+                if (exception != null)
+                {
+                    // This service refused to accept the restart command,
+                    // so write a non-terminating error.
+                    WriteNonTerminatingError(serviceController,
+                        exception,
+                        "CouldNotRestartService",
+                        ServiceResources.CouldNotRestartService,
+                        ErrorCategory.OpenError);
+                    continue;
+                }
+
+                if (PassThru)
+                {
+                    // Report the state the manager sees rather than the one assumed after
+                    // the command. A transient unit can have been collected with what it
+                    // did, and isn't passed through then.
+                    serviceController.Refresh();
+                    if (!serviceController.Exists)
+                    {
+                        continue;
+                    }
+
+                    WriteObject(serviceController);
+                }
+            }
+#else
             foreach (ServiceController serviceController in MatchingServices())
             {
                 // confirm the operation first
@@ -1508,10 +2172,12 @@ namespace Microsoft.PowerShell.Commands
                     }
                 }
             }
+#endif
         }
     }
     #endregion RestartServiceCommand
 
+#if !UNIX
     #region SetServiceCommand
 
     /// <summary>
@@ -2030,7 +2696,9 @@ namespace Microsoft.PowerShell.Commands
 
     }
     #endregion SetServiceCommand
+#endif // !UNIX
 
+#if !UNIX
     #region NewServiceCommand
     /// <summary>
     /// This class implements the New-Service command.
@@ -2396,7 +3064,9 @@ namespace Microsoft.PowerShell.Commands
         #endregion Overrides
     }
     #endregion NewServiceCommand
+#endif // !UNIX
 
+#if !UNIX
     #region RemoveServiceCommand
     /// <summary>
     /// This class implements the Remove-Service command.
@@ -2565,6 +3235,7 @@ namespace Microsoft.PowerShell.Commands
         #endregion Overrides
     }
     #endregion RemoveServiceCommand
+#endif // !UNIX
 
     #region ServiceCommandException
     /// <summary>
@@ -2636,6 +3307,7 @@ namespace Microsoft.PowerShell.Commands
     }
     #endregion ServiceCommandException
 
+#if !UNIX
     #region NativeMethods
     internal static class NativeMethods
     {
@@ -2922,6 +3594,7 @@ namespace Microsoft.PowerShell.Commands
         }
     }
     #endregion NativeMethods
+#endif // !UNIX
 
     #region ServiceStartupType
     /// <summary>
@@ -2942,5 +3615,3 @@ namespace Microsoft.PowerShell.Commands
     }
     #endregion ServiceStartupType
 }
-
-#endif // Not built on Unix
