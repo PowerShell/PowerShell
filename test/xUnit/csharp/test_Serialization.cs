@@ -26,6 +26,7 @@ namespace PSTests.Parallel
         public static void TestModuleAnalysisCacheSerializerRoundTrip(string moduleName, string commandName, string typeName)
         {
             string modulePath = Path.Combine("Modules", moduleName + ".psm1");
+
             // The cache serializer only reads and writes file paths, so use a temporary file.
             string cachePath = Path.GetTempFileName();
             try
@@ -39,9 +40,10 @@ namespace PSTests.Parallel
                         ModulePath = modulePath,
                         Commands = new() { [commandName] = CommandTypes.Function },
                         TypesAnalyzed = true,
+
                         // PowerShell's Language.TypeAttributes, not System.Reflection.TypeAttributes.
-                        Types = new() { [typeName] = TypeAttributes.Class }
-                    }
+                        Types = new() { [typeName] = TypeAttributes.Class },
+                    },
                 };
 
                 // Serialize is private, so use reflection to write synchronously to an isolated file
