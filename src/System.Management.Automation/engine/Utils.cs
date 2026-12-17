@@ -1284,7 +1284,9 @@ namespace System.Management.Automation
             return false;
 #else
             // device paths can be network paths, we would need windows to parse it.
-            return path.StartsWith(@"\\.\") || path.StartsWith(@"\\?\") || path.StartsWith(@"\\;");
+            return path.StartsWith(@"\\.\", StringComparison.Ordinal)
+                || path.StartsWith(@"\\?\", StringComparison.Ordinal)
+                || path.StartsWith(@"\\;", StringComparison.Ordinal);
 #endif
         }
 
