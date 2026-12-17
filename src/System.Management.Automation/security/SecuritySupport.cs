@@ -1338,6 +1338,26 @@ namespace System.Management.Automation
 
     internal static class AmsiUtils
     {
+        internal static void WarmUp()
+        {
+#if !UNIX
+            lock (s_amsiLockObject)
+            {
+                if (s_amsiContext != IntPtr.Zero || s_amsiInitFailed)
+                {
+                    return;
+                }
+
+                IntPtr session = IntPtr.Zero;
+                if (CheckAmsiInit(ref session))
+                {
+                    // Closing the temporary session triggers provider initialization that opening it alone can defer.
+                    AmsiNativeMethods.AmsiCloseSession(s_amsiContext, session);
+                }
+            }
+#endif
+        }
+
         internal static bool InitAmsiContext()
         {
             lock (s_amsiLockObject)
@@ -1383,14 +1403,11 @@ namespace System.Management.Automation
 #if UNIX
             return AmsiNativeMethods.AMSI_RESULT.AMSI_RESULT_NOT_DETECTED;
 #else
-            return WinScanContent(content, sourceMetadata, warmUp: false);
+            return WinScanContent(content, sourceMetadata);
 #endif
         }
 
-        internal static AmsiNativeMethods.AMSI_RESULT WinScanContent(
-            string content,
-            string sourceMetadata,
-            bool warmUp)
+        internal static AmsiNativeMethods.AMSI_RESULT WinScanContent(string content, string sourceMetadata)
         {
             if (string.IsNullOrEmpty(sourceMetadata))
             {
@@ -1423,15 +1440,8 @@ namespace System.Management.Automation
 
                 try
                 {
-                    if (!CheckAmsiInit(warmUp))
+                    if (!CheckAmsiInit(ref s_amsiSession))
                     {
-                        return AmsiNativeMethods.AMSI_RESULT.AMSI_RESULT_NOT_DETECTED;
-                    }
-
-                    if (warmUp)
-                    {
-                        // We are warming up the AMSI component in console startup, and that means we initialize AMSI
-                        // and create a AMSI session, but don't really scan anything.
                         return AmsiNativeMethods.AMSI_RESULT.AMSI_RESULT_NOT_DETECTED;
                     }
 
@@ -1509,7 +1519,7 @@ namespace System.Management.Automation
 
                 try
                 {
-                    if (!CheckAmsiInit(warmup: false))
+                    if (!CheckAmsiInit(ref s_amsiSession))
                     {
                         return false;
                     }
@@ -1556,11 +1566,10 @@ namespace System.Management.Automation
             }
         }
 
-        private static bool CheckAmsiInit(bool warmup)
+        private static bool CheckAmsiInit(ref IntPtr session)
         {
-            if (s_amsiContext != IntPtr.Zero && s_amsiSession != IntPtr.Zero)
+            if (s_amsiContext != IntPtr.Zero && session != IntPtr.Zero)
             {
-                s_isWarmupSession = false;
                 return true;
             }
 
@@ -1573,15 +1582,14 @@ namespace System.Management.Automation
                 }
 
                 // Initialize the session, if one isn't already started.
-                if (!s_amsiInitFailed && s_amsiSession == IntPtr.Zero)
+                if (!s_amsiInitFailed && session == IntPtr.Zero)
                 {
                     IntPtr amsiSession = IntPtr.Zero;
                     int hr = AmsiNativeMethods.AmsiOpenSession(s_amsiContext, ref amsiSession);
 
                     if (Utils.Succeeded(hr))
                     {
-                        s_amsiSession = amsiSession;
-                        s_isWarmupSession = warmup;
+                        session = amsiSession;
                     }
                     else
                     {
@@ -1592,11 +1600,11 @@ namespace System.Management.Automation
             catch (DllNotFoundException)
             {
                 s_amsiInitFailed = true;
-                PSEtwLog.LogAmsiUtilStateEvent("DllNotFoundException", $"{s_amsiContext}-{s_amsiSession}");
+                PSEtwLog.LogAmsiUtilStateEvent("DllNotFoundException", $"{s_amsiContext}-{session}");
                 return false;
             }
 
-            PSEtwLog.LogAmsiUtilStateEvent($"init-{s_amsiInitFailed}", $"{s_amsiContext}-{s_amsiSession}");
+            PSEtwLog.LogAmsiUtilStateEvent($"init-{s_amsiInitFailed}", $"{s_amsiContext}-{session}");
             return !s_amsiInitFailed;
         }
 
@@ -1605,7 +1613,6 @@ namespace System.Management.Automation
         private static IntPtr s_amsiContext = IntPtr.Zero;
         private static IntPtr s_amsiSession = IntPtr.Zero;
 
-        private static bool s_isWarmupSession;
         private static bool s_amsiInitFailed;
         private static bool s_amsiNotifyFailed;
         private static readonly object s_amsiLockObject = new();
@@ -1613,7 +1620,7 @@ namespace System.Management.Automation
         /// <summary>
         /// Reset the AMSI session (used to track related script invocations)
         /// </summary>
-        internal static void CloseSession(bool resetSession)
+        internal static void CloseSession()
         {
 #if UNIX
             return;
@@ -1623,12 +1630,6 @@ namespace System.Management.Automation
                 // Clean up the session if one was open.
                 if (s_amsiContext != IntPtr.Zero && s_amsiSession != IntPtr.Zero)
                 {
-                    if (resetSession && s_isWarmupSession)
-                    {
-                        // The session created by warmup hasn't been used yet, and thus don't need to be reset.
-                        return;
-                    }
-
                     AmsiNativeMethods.AmsiCloseSession(s_amsiContext, s_amsiSession);
                     s_amsiSession = IntPtr.Zero;
                 }
@@ -1648,7 +1649,7 @@ namespace System.Management.Automation
             {
                 if (s_amsiContext != IntPtr.Zero)
                 {
-                    CloseSession(resetSession: false);
+                    CloseSession();
 
                     // Unregister the event handler.
                     AppDomain.CurrentDomain.ProcessExit -= CurrentDomain_ProcessExit;

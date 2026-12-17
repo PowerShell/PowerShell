@@ -64,14 +64,13 @@ namespace PSTests.Parallel
         }
 
         [Theory]
-        [InlineData("CloseSession", true)]
-        [InlineData("CloseSession", false)]
-        [InlineData("Uninitialize", null)]
-        public void CleanupDoesNotInitializeAmsi(string method, bool? resetSession)
+        [InlineData("CloseSession")]
+        [InlineData("Uninitialize")]
+        public void CleanupDoesNotInitializeAmsi(string method)
         {
             failOnAmsiLoad = 1;
 
-            Invoke(method, resetSession.HasValue ? new object[] { resetSession.Value } : Array.Empty<object>());
+            Invoke(method);
 
             Assert.Equal(0, amsiLoadAttempts);
             Assert.Equal(IntPtr.Zero, ReadField<IntPtr>("s_amsiContext"));
@@ -93,6 +92,7 @@ namespace PSTests.Parallel
             Assert.Equal(IntPtr.Zero, ReadField<IntPtr>("s_amsiSession"));
             Assert.Equal(1, amsiLoadAttempts);
 
+            Invoke("WarmUp");
             Assert.Equal(1, Convert.ToInt32(Invoke("ScanContent", "content", "source")));
             Assert.False((bool)Invoke("ReportContent", "source", "content"));
             Assert.Equal(1, amsiLoadAttempts);
@@ -104,7 +104,7 @@ namespace PSTests.Parallel
             // Let AmsiInitialize bind, but fail when AmsiOpenSession first binds.
             failOnAmsiLoad = 2;
 
-            Invoke("WinScanContent", string.Empty, string.Empty, true);
+            Invoke("WarmUp");
 
             Assert.True(ReadField<bool>("s_amsiInitFailed"));
             Assert.NotEqual(IntPtr.Zero, ReadField<IntPtr>("s_amsiContext"));
@@ -133,7 +133,7 @@ namespace PSTests.Parallel
                 Assert.NotEqual(IntPtr.Zero, context);
                 Assert.NotEqual(IntPtr.Zero, ReadField<IntPtr>("s_amsiSession"));
 
-                Invoke("CloseSession", true);
+                Invoke("CloseSession");
                 Assert.Equal(context, ReadField<IntPtr>("s_amsiContext"));
                 Assert.Equal(IntPtr.Zero, ReadField<IntPtr>("s_amsiSession"));
 
@@ -148,55 +148,57 @@ namespace PSTests.Parallel
         }
 
         [Fact]
-        public void FirstPipelineReusesUnusedWarmupSession()
+        public void WarmupClosesTemporarySessionAndFirstScanReusesContext()
         {
-            Invoke("WinScanContent", string.Empty, string.Empty, true);
+            Invoke("WarmUp");
 
             IntPtr context = ReadField<IntPtr>("s_amsiContext");
-            IntPtr session = ReadField<IntPtr>("s_amsiSession");
             Assert.NotEqual(IntPtr.Zero, context);
-            Assert.NotEqual(IntPtr.Zero, session);
+            Assert.Equal(IntPtr.Zero, ReadField<IntPtr>("s_amsiSession"));
+            // Warmup binds the initialize, open, and close imports.
+            Assert.Equal(3, amsiLoadAttempts);
 
-            Invoke("CloseSession", true);
-            Assert.Equal(context, ReadField<IntPtr>("s_amsiContext"));
-            Assert.Equal(session, ReadField<IntPtr>("s_amsiSession"));
-
-            Invoke("ScanContent", "1", "test");
-            Assert.Equal(session, ReadField<IntPtr>("s_amsiSession"));
-
-            Invoke("CloseSession", true);
+            Invoke("CloseSession");
             Assert.Equal(context, ReadField<IntPtr>("s_amsiContext"));
             Assert.Equal(IntPtr.Zero, ReadField<IntPtr>("s_amsiSession"));
+
+            Invoke("ScanContent", "1", "test");
+
+            Assert.Equal(context, ReadField<IntPtr>("s_amsiContext"));
+            Assert.NotEqual(IntPtr.Zero, ReadField<IntPtr>("s_amsiSession"));
+            Assert.Equal(4, amsiLoadAttempts);
         }
 
         [Theory]
         [InlineData("ScanContent")]
         [InlineData("ReportContent")]
-        public void LateWarmupSessionIsResetAfterUse(string method)
+        public void LateWarmupDoesNotResetAnActiveSession(string method)
         {
-            // The first pipeline is constructed before the background warmup runs.
-            Invoke("CloseSession", true);
-            Invoke("WinScanContent", string.Empty, string.Empty, true);
+            Invoke(method, "1", "test");
 
             IntPtr context = ReadField<IntPtr>("s_amsiContext");
             IntPtr session = ReadField<IntPtr>("s_amsiSession");
             Assert.NotEqual(IntPtr.Zero, context);
             Assert.NotEqual(IntPtr.Zero, session);
 
-            Invoke(method, "1", "test");
-            Assert.Equal(session, ReadField<IntPtr>("s_amsiSession"));
+            int previousLoadAttempts = amsiLoadAttempts;
+            Invoke("WarmUp");
 
-            Invoke("CloseSession", true);
+            Assert.Equal(context, ReadField<IntPtr>("s_amsiContext"));
+            Assert.Equal(session, ReadField<IntPtr>("s_amsiSession"));
+            Assert.Equal(previousLoadAttempts, amsiLoadAttempts);
+
+            Invoke("CloseSession");
             Assert.Equal(context, ReadField<IntPtr>("s_amsiContext"));
             Assert.Equal(IntPtr.Zero, ReadField<IntPtr>("s_amsiSession"));
         }
 
         [Fact]
-        public void ProcessExitClosesUnusedWarmupSession()
+        public void ProcessExitReleasesWarmedContextWithoutAnActiveSession()
         {
-            Invoke("WinScanContent", string.Empty, string.Empty, true);
+            Invoke("WarmUp");
             Assert.NotEqual(IntPtr.Zero, ReadField<IntPtr>("s_amsiContext"));
-            Assert.NotEqual(IntPtr.Zero, ReadField<IntPtr>("s_amsiSession"));
+            Assert.Equal(IntPtr.Zero, ReadField<IntPtr>("s_amsiSession"));
 
             Invoke("CurrentDomain_ProcessExit", null, EventArgs.Empty);
 
