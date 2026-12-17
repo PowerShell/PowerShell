@@ -4278,3 +4278,10 @@ function Test-Func {
         }
     }
 }
+
+Describe "Hidden types" -Tag CI {
+    It "Should not complete types decorated with HiddenAttribute" {
+        $completions = [System.Management.Automation.CompletionCompleters]::CompleteType("System.Management.Automation.Internal.Auto")
+        $completions.CompletionText | Should -Not -Contain "System.Management.Automation.Internal.AutomationNull"
+    }
+}

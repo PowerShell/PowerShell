@@ -7715,6 +7715,9 @@ namespace System.Management.Automation
                         // Ignore non-public types
                         if (!TypeResolver.IsPublic(type)) { continue; }
 
+                        // Ignore types with Hidden attribute
+                        if (type.IsDefined(typeof(HiddenAttribute), false)) { continue; }
+
                         HandleNamespace(entries, type.Namespace);
                         HandleType(entries, type.FullName, type.Name, type);
                     }

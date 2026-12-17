@@ -1,5 +1,8 @@
 # Copyright (c) Microsoft Corporation.
 # Licensed under the MIT License.
+
+using namespace System.Management.Automation
+
 Describe "ComparisonOperator" -Tag "CI" {
 
     It "Should be <result> for <lhs> <operator> <rhs>" -TestCases @(
@@ -135,5 +138,65 @@ Describe "Bytewise Operator" -Tag "CI" {
         $result = [System.Management.Automation.CommandTypes]::Alias -bxor `
                   [System.Management.Automation.CommandTypes]::Application
         $result.ToString() | Should -BeExactly "Alias, Application"
+    }
+}
+
+Describe "AutomationNull type detection" -Tag "CI" {
+    It "detects the result of an empty script block with -is" {
+        $result = & {}
+        $result -is [AutomationNull] | Should -BeTrue
+    }
+
+    It "detects a direct empty script block result with -is" {
+        (& {}) -is [AutomationNull] | Should -BeTrue
+    }
+
+    It "returns false for -isnot on AutomationNull" {
+        (& {}) -isnot [AutomationNull] | Should -BeFalse
+    }
+
+    It "supports a type supplied at runtime" {
+        $type = [AutomationNull]
+        (& {}) -is $type | Should -BeTrue
+        (& {}) -isnot $type | Should -BeFalse
+    }
+
+    It "supports the full type name" {
+        (& {}) -is [System.Management.Automation.AutomationNull] | Should -BeTrue
+    }
+
+    It "does not treat null as AutomationNull" {
+        $null -is [AutomationNull] | Should -BeFalse
+        $null -isnot [AutomationNull] | Should -BeTrue
+    }
+
+    It "does not treat other values as AutomationNull: <Value>" -TestCases @(
+        @{ Value = 1 }
+        @{ Value = "string" }
+        @{ Value = $true }
+        @{ Value = [pscustomobject]@{ Name = "value" } }
+        @{ Value = @() }
+    ) {
+        param($Value)
+
+        $Value -is [AutomationNull] | Should -BeFalse
+        $Value -isnot [AutomationNull] | Should -BeTrue
+    }
+
+    It "returns the singleton instance from the compatibility type" {
+        [object]::ReferenceEquals(
+            [AutomationNull]::Value,
+            [System.Management.Automation.Internal.AutomationNull]::Value) | Should -BeTrue
+    }
+
+    It "preserves PSObject and null-like semantics" {
+        [AutomationNull]::Value -is [psobject] | Should -BeTrue
+        $null -eq [AutomationNull]::Value | Should -BeTrue
+        @([AutomationNull]::Value).Count | Should -Be 0
+    }
+
+    It "still produces no pipeline output" {
+        $result = & {} | ForEach-Object { "input" }
+        @($result).Count | Should -Be 0
     }
 }
