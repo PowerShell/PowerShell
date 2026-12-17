@@ -1358,36 +1358,33 @@ namespace System.Management.Automation
 #endif
         }
 
-        internal static bool InitAmsiContext()
+        private static bool InitAmsiContext()
         {
-            lock (s_amsiLockObject)
+            Diagnostics.Assert(s_amsiContext == IntPtr.Zero, "The AMSI context must not already be initialized");
+
+            string appName;
+            try
             {
-                Diagnostics.Assert(s_amsiContext == IntPtr.Zero, "The AMSI context must not already be initialized");
-
-                string appName;
-                try
-                {
-                    appName = string.Concat("PowerShell_", Environment.ProcessPath, "_", PSVersionInfo.ProductVersion);
-                }
-                catch (Exception)
-                {
-                    // Fall back to 'Process.ProcessName' in case 'Environment.ProcessPath' throws exception.
-                    Process currentProcess = Process.GetCurrentProcess();
-                    appName = string.Concat("PowerShell_", currentProcess.ProcessName, ".exe_", PSVersionInfo.ProductVersion);
-                }
-
-                IntPtr amsiContext = IntPtr.Zero;
-                int hr = AmsiNativeMethods.AmsiInitialize(appName, ref amsiContext);
-
-                bool succeeded = Utils.Succeeded(hr);
-                if (succeeded)
-                {
-                    s_amsiContext = amsiContext;
-                    AppDomain.CurrentDomain.ProcessExit += CurrentDomain_ProcessExit;
-                }
-
-                return succeeded;
+                appName = string.Concat("PowerShell_", Environment.ProcessPath, "_", PSVersionInfo.ProductVersion);
             }
+            catch (Exception)
+            {
+                // Fall back to 'Process.ProcessName' in case 'Environment.ProcessPath' throws exception.
+                Process currentProcess = Process.GetCurrentProcess();
+                appName = string.Concat("PowerShell_", currentProcess.ProcessName, ".exe_", PSVersionInfo.ProductVersion);
+            }
+
+            IntPtr amsiContext = IntPtr.Zero;
+            int hr = AmsiNativeMethods.AmsiInitialize(appName, ref amsiContext);
+
+            bool succeeded = Utils.Succeeded(hr);
+            if (succeeded)
+            {
+                s_amsiContext = amsiContext;
+                AppDomain.CurrentDomain.ProcessExit += CurrentDomain_ProcessExit;
+            }
+
+            return succeeded;
         }
 
         /// <summary>
