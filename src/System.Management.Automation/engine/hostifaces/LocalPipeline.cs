@@ -970,14 +970,14 @@ namespace System.Management.Automation.Runspaces
         }
 
         // History object for this pipeline
-        private DateTime _pipelineStartTime;
+        private DateTimeOffset _pipelineStartTime;
 
         /// <summary>
         /// Adds an entry in history for this pipeline.
         /// </summary>
         private void RecordPipelineStartTime()
         {
-            _pipelineStartTime = DateTime.Now;
+            _pipelineStartTime = DateTimeOffset.Now;
         }
 
         /// <summary>
@@ -989,7 +989,7 @@ namespace System.Management.Automation.Runspaces
             // History id is greater than zero if entry was added to history
             if (AddToHistory)
             {
-                LocalRunspace.History.AddEntry(InstanceId, HistoryString, PipelineState, _pipelineStartTime, DateTime.Now, skipIfLocked);
+                LocalRunspace.History.AddEntry(InstanceId, HistoryString, PipelineState, _pipelineStartTime, DateTimeOffset.Now, skipIfLocked);
             }
         }
 
@@ -1018,7 +1018,7 @@ namespace System.Management.Automation.Runspaces
 
             if (AddToHistory)
             {
-                _historyIdForThisPipeline = LocalRunspace.History.AddEntry(InstanceId, HistoryString, PipelineState, _pipelineStartTime, DateTime.Now, false);
+                _historyIdForThisPipeline = LocalRunspace.History.AddEntry(InstanceId, HistoryString, PipelineState, _pipelineStartTime, DateTimeOffset.Now, false);
             }
         }
 
@@ -1032,7 +1032,7 @@ namespace System.Management.Automation.Runspaces
         {
             if (AddToHistory && _historyIdForThisPipeline != -1)
             {
-                LocalRunspace.History.UpdateEntry(_historyIdForThisPipeline, PipelineState, DateTime.Now, skipIfLocked);
+                LocalRunspace.History.UpdateEntry(_historyIdForThisPipeline, PipelineState, DateTimeOffset.Now, skipIfLocked);
             }
         }
 
