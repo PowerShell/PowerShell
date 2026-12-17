@@ -291,6 +291,16 @@ Describe "Adapter XML Tests" -tags "CI" {
             }
         }
     }
+
+    It "Surfaces a <!DOCTYPE> declaration as an XmlDocumentType node, not an empty string" {
+        [xml]$doc = @'
+<!DOCTYPE Configure PUBLIC "foo" "http://bar">
+<baz />
+'@
+        $doc.Configure | Should -BeOfType System.Xml.XmlDocumentType
+        $doc.Configure.Name | Should -BeExactly 'Configure'
+        $doc.Configure.PublicId | Should -BeExactly 'foo'
+    }
 }
 
 Describe "DataRow and DataRowView Adapter tests" -tags "CI" {
