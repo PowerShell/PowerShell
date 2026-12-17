@@ -377,3 +377,23 @@ Describe 'Get-Module -ListAvailable with path' -Tags "CI" {
         $modules[0].Version | Should -Be $Version
     }
 }
+
+Describe 'Get-Module -ListAvailable error for a missing module path' -Tags "CI" {
+    It "Reports the <Parameter> parameter in the not-found error" -TestCases @(
+        @{ Parameter = 'Name' }
+        @{ Parameter = 'FullyQualifiedName' }
+    ) {
+        param([string]$Parameter)
+
+        # Use a non-module extension so Get-Module errors instead of returning a module.
+        $missingPath = Join-Path $TestDrive 'missing.psm1x'
+        $params = @{ ListAvailable = $true; $Parameter = $missingPath }
+
+        $err = $null
+        Get-Module @params -ErrorVariable err -ErrorAction SilentlyContinue
+
+        $err | Should -HaveCount 1
+        $err[0].FullyQualifiedErrorId | Should -BeExactly 'Modules_ModuleNotFoundForGetModule,Microsoft.PowerShell.Commands.GetModuleCommand'
+        $err[0].Exception.Message | Should -BeLike "*Update the $Parameter parameter*"
+    }
+}
