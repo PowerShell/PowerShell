@@ -2506,6 +2506,23 @@ namespace Microsoft.PowerShell.Commands
                         return;
                     }
 
+                    // Junction targets must reside on an NTFS volume.
+                    try
+                    {
+                        DriveInfo targetDrive = new DriveInfo(Path.GetPathRoot(strTargetPath));
+                        if (!string.Equals(targetDrive.DriveFormat, "NTFS", StringComparison.OrdinalIgnoreCase))
+                        {
+                            string formatMessage = StringUtil.Format(FileSystemProviderStrings.JunctionTargetNotNtfs, strTargetPath, targetDrive.DriveFormat);
+                            WriteError(new ErrorRecord(new ArgumentException(formatMessage), "JunctionTargetNotNtfs", ErrorCategory.InvalidArgument, strTargetPath));
+                            return;
+                        }
+                    }
+                    catch (Exception)
+                    {
+                        // If the volume cannot be probed (UNC, unmapped, malformed root, etc.),
+                        // fall through to the existing code path.
+                    }
+
                     bool isPathDirectory = false;
                     FileSystemInfo pathDirInfo;
 
