@@ -152,15 +152,28 @@ namespace Microsoft.PowerShell.Commands
             // close the writer
             _writer.Flush();
             _writer.Dispose();
+            _writer = null;
 
             if (!_stream)
                 this.WriteObject(_buffer.ToString());
         }
 
         /// <summary>
+        /// InternalDispose.
+        /// </summary>
+        protected override void InternalDispose()
+        {
+            base.InternalDispose();
+            _writer?.Dispose();
+            _writer = null;
+        }
+
+        /// <summary>
         /// Writer used by the LineOutput.
         /// </summary>
+#pragma warning disable CA2213 // Disposable fields should be disposed - disposed in EndProcessing() and InternalDispose()
         private StreamingTextWriter _writer = null;
+#pragma warning restore CA2213 // https://github.com/PowerShell/PowerShell/issues/15803
 
         /// <summary>
         /// Buffer used when buffering until the end.

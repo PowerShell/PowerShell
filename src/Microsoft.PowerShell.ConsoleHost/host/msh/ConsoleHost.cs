@@ -1378,6 +1378,8 @@ namespace Microsoft.PowerShell
                     _outputSerializer?.End();
                     _errorSerializer?.End();
 
+                    _consoleWriter?.Dispose();
+
                     if (_runspaceRef != null)
                     {
                         // NTRAID#Windows Out Of Band Releases-925297-2005/12/14
@@ -3093,7 +3095,9 @@ namespace Microsoft.PowerShell
         private bool _displayDebuggerBanner;
         private DebuggerStopEventArgs _debuggerStopEventArgs;
         private bool _inPushedConfiguredSession;
+#pragma warning disable CA2213 // Disposable fields should be disposed - owned by the remote runspace, not the console host
         internal Pipeline runningCmd;
+#pragma warning restore CA2213 // https://github.com/PowerShell/PowerShell/issues/15803
 
         // The ConsoleHost class is a singleton.  Note that there is not a thread-safety issue with these statics as there can
         // only be one console host per process.

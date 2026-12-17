@@ -1073,6 +1073,16 @@ namespace Microsoft.PowerShell.Cmdletization.Cim
                     this.Finished.WaitOne();
                 }
 
+                // Ensure the retry timer is released even if the job already completed.
+                lock (_jobStateLock)
+                {
+                    if (_sleepAndRetryTimer != null)
+                    {
+                        _sleepAndRetryTimer.Dispose();
+                        _sleepAndRetryTimer = null;
+                    }
+                }
+
                 _cimSensitiveValueConverter.Dispose();
                 _cancellationTokenSource.Dispose();
             }
