@@ -60,6 +60,12 @@ namespace System.Management.Automation
         /// </summary>
         public void Dispose()
         {
+            if (_matchingClass != null)
+            {
+                _matchingClass.Dispose();
+                _matchingClass = null;
+            }
+
             Reset();
             GC.SuppressFinalize(this);
         }

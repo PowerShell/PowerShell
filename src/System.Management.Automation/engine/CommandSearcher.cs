@@ -428,6 +428,14 @@ namespace System.Management.Automation
                 _pathSearcher = null;
             }
 
+            // Dispose any in-progress enumerators before resetting the searcher.
+            _matchingCmdlet?.Dispose();
+            _matchingCmdlet = null;
+            _matchingAlias?.Dispose();
+            _matchingAlias = null;
+            _matchingFunctionEnumerator?.Dispose();
+            _matchingFunctionEnumerator = null;
+
             Reset();
             GC.SuppressFinalize(this);
         }
@@ -1477,7 +1485,9 @@ namespace System.Management.Automation
         /// The enumerator that uses the Path to
         /// search for commands.
         /// </summary>
+#pragma warning disable CA2213 // Disposable fields should be disposed - the analyzer does not recognize the conditional disposal in Dispose()
         private CommandPathSearch? _pathSearcher;
+#pragma warning restore CA2213 // https://github.com/PowerShell/PowerShell/issues/15803
 
         /// <summary>
         /// The execution context instance for the current engine...

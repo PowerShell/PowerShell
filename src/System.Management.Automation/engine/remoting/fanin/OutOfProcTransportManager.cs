@@ -660,6 +660,7 @@ namespace System.Management.Automation.Remoting.Client
                 _cmdTransportManagers.Clear();
                 _closeTimeOutTimer.Dispose();
                 DisposeMessageQueue();
+                _tracer.Dispose();
             }
         }
 
@@ -1655,7 +1656,9 @@ namespace System.Management.Automation.Remoting.Client
         private StreamReader _stdOutReader;
         private StreamReader _stdErrReader;
         private bool _connectionEstablished;
+#pragma warning disable CA2213 // Disposable fields should be disposed - disposed in CloseConnection()
         private Timer _connectionTimer;
+#pragma warning restore CA2213 // https://github.com/PowerShell/PowerShell/issues/15803
 
         private const string _threadName = "SSHTransport Reader Thread";
 
