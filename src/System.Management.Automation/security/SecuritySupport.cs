@@ -1348,11 +1348,10 @@ namespace System.Management.Automation
                     return;
                 }
 
-                IntPtr session = IntPtr.Zero;
-                if (CheckAmsiInit(ref session))
+                if (CheckAmsiInit())
                 {
                     // Closing the temporary session triggers provider initialization that opening it alone can defer.
-                    AmsiNativeMethods.AmsiCloseSession(s_amsiContext, session);
+                    CloseSession();
                 }
             }
 #endif
@@ -1437,7 +1436,7 @@ namespace System.Management.Automation
 
                 try
                 {
-                    if (!CheckAmsiInit(ref s_amsiSession))
+                    if (!CheckAmsiInit())
                     {
                         return AmsiNativeMethods.AMSI_RESULT.AMSI_RESULT_NOT_DETECTED;
                     }
@@ -1516,7 +1515,7 @@ namespace System.Management.Automation
 
                 try
                 {
-                    if (!CheckAmsiInit(ref s_amsiSession))
+                    if (!CheckAmsiInit())
                     {
                         return false;
                     }
@@ -1563,9 +1562,9 @@ namespace System.Management.Automation
             }
         }
 
-        private static bool CheckAmsiInit(ref IntPtr session)
+        private static bool CheckAmsiInit()
         {
-            if (s_amsiContext != IntPtr.Zero && session != IntPtr.Zero)
+            if (s_amsiContext != IntPtr.Zero && s_amsiSession != IntPtr.Zero)
             {
                 return true;
             }
@@ -1579,14 +1578,14 @@ namespace System.Management.Automation
                 }
 
                 // Initialize the session, if one isn't already started.
-                if (!s_amsiInitFailed && session == IntPtr.Zero)
+                if (!s_amsiInitFailed && s_amsiSession == IntPtr.Zero)
                 {
                     IntPtr amsiSession = IntPtr.Zero;
                     int hr = AmsiNativeMethods.AmsiOpenSession(s_amsiContext, ref amsiSession);
 
                     if (Utils.Succeeded(hr))
                     {
-                        session = amsiSession;
+                        s_amsiSession = amsiSession;
                     }
                     else
                     {
@@ -1597,11 +1596,11 @@ namespace System.Management.Automation
             catch (DllNotFoundException)
             {
                 s_amsiInitFailed = true;
-                PSEtwLog.LogAmsiUtilStateEvent("DllNotFoundException", $"{s_amsiContext}-{session}");
+                PSEtwLog.LogAmsiUtilStateEvent("DllNotFoundException", $"{s_amsiContext}-{s_amsiSession}");
                 return false;
             }
 
-            PSEtwLog.LogAmsiUtilStateEvent($"init-{s_amsiInitFailed}", $"{s_amsiContext}-{session}");
+            PSEtwLog.LogAmsiUtilStateEvent($"init-{s_amsiInitFailed}", $"{s_amsiContext}-{s_amsiSession}");
             return !s_amsiInitFailed;
         }
 
