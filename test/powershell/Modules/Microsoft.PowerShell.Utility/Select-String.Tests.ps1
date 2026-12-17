@@ -297,4 +297,75 @@ Describe "Select-String" -Tags "CI" {
             }
        }
     }
+
+    Context "Matches switch" {
+        It "Should return only the matching parts as strings instead of MatchInfo objects" {
+            $result = 'xxhelloxx world' | Select-String -Pattern 'hello' -Matches
+            $result | Should -BeExactly 'hello'
+            $result | Should -BeOfType System.String
+            @('a1' | Select-String -Pattern '\d' -Matches | Where-Object { $_ -is [Microsoft.PowerShell.Commands.MatchInfo] }) | Should -BeNullOrEmpty
+        }
+
+        It "Should be equivalent to accessing Matches.Value on the regular output" {
+            $testInput = 'a1b2', 'x9', 'no digits here'
+            $viaSwitch = @($testInput | Select-String -Pattern '\d' -AllMatches -Matches)
+            $viaProperty = @(($testInput | Select-String -Pattern '\d' -AllMatches).Matches.Value)
+            ($viaSwitch -join ',') | Should -BeExactly ($viaProperty -join ',')
+        }
+
+        It "Should return only the matching part, not the whole line" {
+            'abc123def' | Select-String -Pattern '\d+' -Matches | Should -BeExactly '123'
+        }
+
+        It "Should return only the first match per line by default" {
+            'a1b2c3' | Select-String -Pattern '\d' -Matches | Should -BeExactly '1'
+        }
+
+        It "Should return every match on a line when -AllMatches is used" {
+            'a1b2c3' | Select-String -Pattern '\d' -Matches -AllMatches | Should -BeExactly '1', '2', '3'
+        }
+
+        It "Should flatten matches across multiple input lines in order" {
+            'x1x', 'y22y', 'zzz', 'a3' | Select-String -Pattern '\d+' -Matches -AllMatches | Should -BeExactly '1', '22', '3'
+        }
+
+        It "Should support multiple patterns" {
+            'foo bar' | Select-String -Pattern 'foo', 'bar' -Matches | Should -BeExactly 'foo'
+        }
+
+        It "Should preserve the case of the matched text by default" {
+            'FOO foo' | Select-String -Pattern 'foo' -Matches -AllMatches | Should -BeExactly 'FOO', 'foo'
+        }
+
+        It "Should honor -CaseSensitive" {
+            'FOO foo' | Select-String -Pattern 'foo' -Matches -AllMatches -CaseSensitive | Should -BeExactly 'foo'
+        }
+
+        It "Should produce no output when there are no matches" {
+            'abc' | Select-String -Pattern '\d' -Matches | Should -BeNullOrEmpty
+        }
+
+        It "Should produce no output when -NotMatch is used" {
+            'foo' | Select-String -Pattern 'zzz' -NotMatch -Matches | Should -BeNullOrEmpty
+        }
+
+        It "Should produce no output when -SimpleMatch is used" {
+            'aXbXc' | Select-String -Pattern 'X' -SimpleMatch -Matches | Should -BeNullOrEmpty
+        }
+
+        It "Should work with the -m alias" {
+            'abc123' | Select-String -Pattern '\d+' -m | Should -BeExactly '123'
+        }
+
+        It "Should work with file input" {
+            $testFile = Join-Path $TestDrive 'matches.txt'
+            "alpha 123 beta${nl}no digits${nl}omega 456" | Set-Content -Path $testFile
+            Select-String -Pattern '\d+' -Path $testFile -Matches -AllMatches | Should -BeExactly '123', '456'
+            Select-String -Pattern '\d+' -LiteralPath $testFile -Matches -AllMatches | Should -BeExactly '123', '456'
+        }
+
+        It "Should not be combinable with -Raw" {
+            { 'a1' | Select-String -Pattern '\d' -Raw -Matches -ErrorAction Stop } | Should -Throw -ExceptionType ([System.Management.Automation.ParameterBindingException])
+        }
+    }
 }
