@@ -485,9 +485,10 @@ namespace Microsoft.PowerShell.Commands
                                     ? reply.RoundtripTime
                                     : timer.ElapsedMilliseconds,
 
-                                // If we use the empty buffer, then .NET actually uses a 32 byte buffer so we want to show
-                                // as the result object the actual buffer size used instead of 0.
-                                buffer.Length == 0 ? DefaultSendBufferSize : buffer.Length,
+                                // The default send buffer is intentionally empty (see s_DefaultSendBuffer),
+                                // so buffer.Length cannot distinguish the default from an explicit
+                                // BufferSize of 0. Report the requested size instead.
+                                BufferSize,
                                 pingNum: i);
                             WriteObject(new TraceStatus(
                                 currentHop,
@@ -732,7 +733,10 @@ namespace Microsoft.PowerShell.Commands
                         resolvedTargetName,
                         reply,
                         reply.RoundtripTime,
-                        buffer.Length == 0 ? DefaultSendBufferSize : buffer.Length,
+                        // The default send buffer is intentionally empty (see s_DefaultSendBuffer),
+                        // so buffer.Length cannot distinguish the default from an explicit
+                        // BufferSize of 0. Report the requested size instead.
+                        BufferSize,
                         pingNum: (uint)i));
                 }
 
