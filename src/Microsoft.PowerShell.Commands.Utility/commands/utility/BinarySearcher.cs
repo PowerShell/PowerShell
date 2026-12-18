@@ -1,8 +1,6 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-// -SkipBinary and -IncludeBinary inspect up to 8 KiB at the beginning of a seekable file.
-// Explicit UTF-16 and UTF-32 encodings and their byte-order marks take precedence over zero bytes.
 // Literal search checks UTF-8 and UTF-16LE at every byte offset. Regex search uses a one-to-one
 // byte mapping and both alignments of UTF-16LE.
 using System;
@@ -12,78 +10,11 @@ using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
+
 using Microsoft.Win32.SafeHandles;
 
 namespace Microsoft.PowerShell.Commands
 {
-    internal static class BinaryFiles
-    {
-        internal const int SniffLength = 8192;
-
-        internal static bool IsBinary(SafeFileHandle handle, Encoding encoding)
-        {
-            int codePage = encoding?.CodePage ?? 0;
-            if (codePage == 1200 || codePage == 1201 || codePage == 12000 || codePage == 12001)
-            {
-                return false;
-            }
-
-            Span<byte> head = stackalloc byte[SniffLength];
-            int n = 0;
-            while (n < head.Length)
-            {
-                int got = RandomAccess.Read(handle, head.Slice(n), n);
-                if (got == 0)
-                {
-                    break;
-                }
-
-                n += got;
-            }
-
-            head = head.Slice(0, n);
-            if (head.Length >= 2 && ((head[0] == 0xFF && head[1] == 0xFE) || (head[0] == 0xFE && head[1] == 0xFF)))
-            {
-                return false;
-            }
-
-            if (head.Length >= 4 && head[0] == 0 && head[1] == 0 && head[2] == 0xFE && head[3] == 0xFF)
-            {
-                return false;
-            }
-
-            return head.IndexOf((byte)0) >= 0;
-        }
-    }
-
-    /// <summary>One hit in a binary file.</summary>
-    internal readonly struct BinaryHit
-    {
-        public BinaryHit(long offset, int length, string encoding, int pattern, int[] groups = null)
-        {
-            Offset = offset;
-            Length = length;
-            Encoding = encoding;
-            Pattern = pattern;
-            Groups = groups;
-        }
-
-        /// <summary>
-        /// For a regex hit, each group's start relative to the match and its length, in characters, as the search
-        /// found them (start -1 for a group that did not take part). Lets the hit's Matches be checked against the
-        /// search without holding the decoded text.
-        /// </summary>
-        public int[] Groups { get; }
-
-        public long Offset { get; }
-
-        public int Length { get; }
-
-        public string Encoding { get; }
-
-        public int Pattern { get; }
-    }
-
     internal sealed class BinarySearcher
     {
         private const int Piece = 1 << 20;
@@ -182,27 +113,18 @@ namespace Microsoft.PowerShell.Commands
             }
         }
 
-        private void FindBytes(ReadOnlySpan<byte> span, byte[] needle, int own, long baseOffset, string encoding, int pattern, List<BinaryHit> hits)
+        /// <summary>Each group's start relative to the match and its length; start -1 if the group did not match.</summary>
+        internal static int[] GroupSpans(Match m)
         {
-            if (needle.Length == 0)
+            var spans = new int[m.Groups.Count * 2];
+            for (int g = 0; g < m.Groups.Count; g++)
             {
-                return;
+                Group group = m.Groups[g];
+                spans[2 * g] = group.Success ? group.Index - m.Index : -1;
+                spans[(2 * g) + 1] = group.Success ? group.Length : 0;
             }
 
-            int pos = 0;
-            while (pos < own)
-            {
-                int i = _caseSensitive
-                    ? span.Slice(pos).IndexOf(needle)
-                    : IndexOfAsciiIgnoreCase(span.Slice(pos), needle, encoding == "UTF-16");
-                if (i < 0 || pos + i >= own)
-                {
-                    return;
-                }
-
-                hits.Add(new BinaryHit(baseOffset + pos + i, needle.Length, encoding, pattern));
-                pos += i + 1;
-            }
+            return spans;
         }
 
         // Letters A to Z match either case; every other byte must be equal.
@@ -258,6 +180,29 @@ namespace Microsoft.PowerShell.Commands
             return true;
         }
 
+        private void FindBytes(ReadOnlySpan<byte> span, byte[] needle, int own, long baseOffset, string encoding, int pattern, List<BinaryHit> hits)
+        {
+            if (needle.Length == 0)
+            {
+                return;
+            }
+
+            int pos = 0;
+            while (pos < own)
+            {
+                int i = _caseSensitive
+                    ? span.Slice(pos).IndexOf(needle)
+                    : IndexOfAsciiIgnoreCase(span.Slice(pos), needle, encoding == "UTF-16");
+                if (i < 0 || pos + i >= own)
+                {
+                    return;
+                }
+
+                hits.Add(new BinaryHit(baseOffset + pos + i, needle.Length, encoding, pattern));
+                pos += i + 1;
+            }
+        }
+
         private void FindRegex(byte[] buffer, int got, int own, long baseOffset, List<BinaryHit> hits)
         {
             // UTF-8 and other single-byte text: one character per byte.
@@ -300,20 +245,6 @@ namespace Microsoft.PowerShell.Commands
             }
         }
 
-        /// <summary>Each group's start relative to the match and its length; start -1 if the group did not match.</summary>
-        internal static int[] GroupSpans(Match m)
-        {
-            var spans = new int[m.Groups.Count * 2];
-            for (int g = 0; g < m.Groups.Count; g++)
-            {
-                Group group = m.Groups[g];
-                spans[2 * g] = group.Success ? group.Index - m.Index : -1;
-                spans[(2 * g) + 1] = group.Success ? group.Length : 0;
-            }
-
-            return spans;
-        }
-
         private sealed class HitOrder : IComparer<BinaryHit>
         {
             public static readonly HitOrder Instance = new();
@@ -321,6 +252,7 @@ namespace Microsoft.PowerShell.Commands
             public int Compare(BinaryHit a, BinaryHit b)
             {
                 int c = a.Offset.CompareTo(b.Offset);
+
                 // At one offset "UTF-8" before "UTF-16" (ordinal order would put UTF-16 first).
                 return c != 0 ? c : string.CompareOrdinal(b.Encoding, a.Encoding);
             }

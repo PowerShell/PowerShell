@@ -1588,7 +1588,11 @@ namespace Microsoft.PowerShell.Commands
             // Read once here: worker threads must not touch the host. A host may have no UI.
             _shouldEmphasize = !NoEmphasis && Host?.UI?.SupportsVirtualTerminal == true;
             _compareInfo = (CompareInfo)_cultureInfoIndexOf.Target;
+            InitializeBinarySearch();
+        }
 
+        private void InitializeBinarySearch()
+        {
             if (SkipBinary && IncludeBinary)
             {
                 InvalidOperationException exception = new(MatchStringStrings.CannotSpecifySkipBinaryWithIncludeBinary);
@@ -1931,12 +1935,12 @@ namespace Microsoft.PowerShell.Commands
         private void SearchFileCore(FileResult result, RecordState record, bool writeNow, int bufferSize, CancellationToken token)
         {
             RecordState hold = writeNow ? null : record;
-            IContextTracker tracker = GetContextTracker();
+            IContextTracker tracker;
             using (var stream = new FileStream(result.Filename, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 1, FileOptions.SequentialScan))
             {
                 // A pipe must deliver its first line without waiting for a sample. Check seekable
                 // files before dispatching chunks, including files reopened on the pipeline thread.
-                if (_checkBinary && stream.CanSeek && BinaryFiles.IsBinary(stream.SafeFileHandle, Encoding))
+                if (IsBinaryFile(stream))
                 {
                     if (SkipBinary || NotMatch)
                     {
@@ -1944,32 +1948,19 @@ namespace Microsoft.PowerShell.Commands
                     }
 
                     // Context lines do not apply to byte offsets.
-                    if (tracker is not NoContextTracker)
-                    {
-                        tracker = new NoContextTracker();
-                    }
+                    tracker = new NoContextTracker();
 
                     SearchBinary(stream, tracker, result, hold, token);
                 }
                 else
                 {
+                    tracker = GetContextTracker();
+
                     // Preserve the original read boundaries for pipes and for decoders that can throw or expand
                     // invalid bytes. Reading ahead in those cases could block or hide an earlier match.
                     bool readLine = !IsPlainDecoding(Encoding) || !stream.CanSeek;
-                    if (!readLine && tracker is NoContextTracker && !Quiet && !List
-                        && ChunkedFile.CanSplit(stream, Encoding, out bool skipBom) && !IsReachedThroughLink(result.Filename))
+                    if (!readLine && tracker is NoContextTracker && TrySearchChunks(stream, result, record, writeNow, token))
                     {
-                        // A worker must defer a large file until its turn. Reopen and recheck at that point.
-                        // On the pipeline thread keep the checked handle for the whole chunk search.
-                        if (writeNow)
-                        {
-                            WriteChunked(result, stream.SafeFileHandle, skipBom, record, token);
-                        }
-                        else
-                        {
-                            result.SearchInTurn = true;
-                        }
-
                         return;
                     }
 
@@ -1987,6 +1978,31 @@ namespace Microsoft.PowerShell.Commands
             }
         }
 
+        private bool IsBinaryFile(FileStream stream)
+        {
+            return _checkBinary && stream.CanSeek && BinaryFiles.IsBinary(stream.SafeFileHandle, Encoding);
+        }
+
+        private bool TrySearchChunks(FileStream stream, FileResult result, RecordState record, bool writeNow, CancellationToken token)
+        {
+            if (Quiet || List || !ChunkedFile.CanSplit(stream, Encoding, out bool skipBom) || IsReachedThroughLink(result.Filename))
+            {
+                return false;
+            }
+
+            // A worker defers the file until its turn. The pipeline thread can reuse the open handle.
+            if (writeNow)
+            {
+                WriteChunked(result, stream.SafeFileHandle, skipBom, record, token);
+            }
+            else
+            {
+                result.SearchInTurn = true;
+            }
+
+            return true;
+        }
+
         private void SearchBinary(FileStream stream, IContextTracker tracker, FileResult result, RecordState record, CancellationToken token)
         {
             SafeFileHandle handle = stream.SafeFileHandle;
@@ -1995,8 +2011,14 @@ namespace Microsoft.PowerShell.Commands
             {
                 token.ThrowIfCancellationRequested();
                 tracker.TrackMatch(BinaryMatchInfo.Create(
-                    handle, length, hit, result.Filename, Pattern[hit.Pattern],
-                    SimpleMatch ? null : _regexPattern[hit.Pattern], !CaseSensitive, _shouldEmphasize));
+                    handle,
+                    length,
+                    hit,
+                    result.Filename,
+                    Pattern[hit.Pattern],
+                    SimpleMatch ? null : _regexPattern[hit.Pattern],
+                    !CaseSensitive,
+                    _shouldEmphasize));
 
                 if (Quiet || List)
                 {

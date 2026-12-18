@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
+
 using Microsoft.Win32.SafeHandles;
 
 namespace Microsoft.PowerShell.Commands
@@ -36,6 +37,35 @@ namespace Microsoft.PowerShell.Commands
 
         internal static BinaryMatchInfo Create(SafeFileHandle handle, long length, BinaryHit hit, string path, string pattern, Regex regex, bool ignoreCase, bool emphasize)
         {
+            string raw = ReadSnippet(handle, length, hit, regex, out int matchIndex, out int matchLength);
+
+            var info = emphasize
+                ? new BinaryMatchInfo(new[] { matchIndex }, new[] { matchLength })
+                : new BinaryMatchInfo();
+            info.Path = path;
+            info.LineNumber = 0;
+            info.Line = string.Create(raw.Length, raw, static (line, value) =>
+            {
+                for (int i = 0; i < value.Length; i++)
+                {
+                    line[i] = char.IsControl(value[i]) ? '.' : value[i];
+                }
+            });
+            info.Pattern = pattern;
+            info.IgnoreCase = ignoreCase;
+            info.ByteOffset = hit.Offset;
+            info.Encoding = hit.Encoding;
+
+            if (regex != null && matchLength > 0)
+            {
+                info.SetVerifiedMatch(regex, raw, matchIndex, matchLength, hit.Groups);
+            }
+
+            return info;
+        }
+
+        private static string ReadSnippet(SafeFileHandle handle, long length, BinaryHit hit, Regex regex, out int matchIndex, out int matchLength)
+        {
             int unit = hit.Encoding == "UTF-16" ? 2 : 1;
             long start = Math.Max(0, hit.Offset - (Around * unit));
             if (unit == 2 && ((hit.Offset - start) & 1) != 0)
@@ -64,52 +94,30 @@ namespace Microsoft.PowerShell.Commands
             int bytesMatched = Math.Min(hit.Length, used - startInBytes);
             Encoding decoder = unit == 2 ? System.Text.Encoding.Unicode
                 : regex == null ? System.Text.Encoding.UTF8 : System.Text.Encoding.Latin1;
-            string raw = decoder.GetString(bytes, 0, used);
-            int matchIndex = decoder.GetCharCount(bytes, 0, startInBytes);
-            int matchLength = decoder.GetCharCount(bytes, startInBytes, bytesMatched);
+            matchIndex = decoder.GetCharCount(bytes, 0, startInBytes);
+            matchLength = decoder.GetCharCount(bytes, startInBytes, bytesMatched);
+            return decoder.GetString(bytes, 0, used);
+        }
 
-            var info = emphasize
-                ? new BinaryMatchInfo(new[] { matchIndex }, new[] { matchLength })
-                : new BinaryMatchInfo();
-            info.Path = path;
-            info.LineNumber = 0;
-            info.Line = string.Create(raw.Length, raw, static (line, value) =>
+        // Keep the snippet's regex match only when it reproduces the original hit and captures.
+        // A lookaround may need more text than the snippet contains.
+        private void SetVerifiedMatch(Regex regex, string raw, int matchIndex, int matchLength, int[] groups)
+        {
+            Match match;
+            try
             {
-                for (int i = 0; i < value.Length; i++)
-                {
-                    line[i] = char.IsControl(value[i]) ? '.' : value[i];
-                }
-            });
-            info.Pattern = pattern;
-            info.IgnoreCase = ignoreCase;
-            info.ByteOffset = hit.Offset;
-            info.Encoding = hit.Encoding;
-
-            // As for a line match, Matches holds the regex match (empty with -SimpleMatch). The regex is run again over
-            // the decoded text around the hit, starting at the hit, so lookarounds and anchors see the neighbouring
-            // characters; Index and Length point into Line. The match is kept only if it is exactly what the search
-            // found, every group included: a pattern that depends on more than the 40 characters either side, or on
-            // \G, can resolve differently here, and then Matches stays empty rather than wrong.
-            if (regex != null && matchLength > 0)
+                match = regex.Match(raw, matchIndex);
+            }
+            catch (RegexMatchTimeoutException)
             {
-                Match match;
-                try
-                {
-                    match = regex.Match(raw, matchIndex);
-                }
-                catch (RegexMatchTimeoutException)
-                {
-                    match = Match.Empty;
-                }
-
-                if (match.Success && match.Index == matchIndex && match.Length == matchLength
-                    && (hit.Groups == null || hit.Groups.AsSpan().SequenceEqual(BinarySearcher.GroupSpans(match))))
-                {
-                    info.Matches = new[] { match };
-                }
+                return;
             }
 
-            return info;
+            if (match.Success && match.Index == matchIndex && match.Length == matchLength
+                && (groups == null || groups.AsSpan().SequenceEqual(BinarySearcher.GroupSpans(match))))
+            {
+                Matches = new[] { match };
+            }
         }
     }
 }
