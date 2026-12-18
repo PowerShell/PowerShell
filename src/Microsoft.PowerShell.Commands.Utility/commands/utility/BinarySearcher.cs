@@ -209,7 +209,7 @@ namespace Microsoft.PowerShell.Commands
             if (resume != null)
             {
                 // A match starting in this block owns its entire span. NextMatch never overlaps it.
-                resume[3 * p + view] = offset + at + length;
+                resume[(3 * p) + view] = offset + at + length;
             }
 
             pending.Enqueue(match, new BinaryHit(offset + at, length, view == 0 ? "UTF-8" : "UTF-16", p, GroupSpans(match)));
@@ -319,7 +319,7 @@ namespace Microsoft.PowerShell.Commands
                 string text = decoder.GetString(buffer, shift, count * unit);
                 for (int p = 0; p < _regexes.Length; p++)
                 {
-                    long from = resume?[3 * p + view] ?? 0;
+                    long from = resume?[(3 * p) + view] ?? 0;
                     int start = (int)(Math.Max(0, from - offset - shift) / unit);
                     if (start < text.Length)
                     {
