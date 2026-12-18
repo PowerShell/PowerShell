@@ -1338,47 +1338,53 @@ namespace System.Management.Automation
 
     internal static class AmsiUtils
     {
-        static AmsiUtils()
+        internal static void WarmUp()
         {
 #if !UNIX
-            try
+            lock (s_amsiLockObject)
             {
-                s_amsiInitFailed = !CheckAmsiInit();
-            }
-            catch (DllNotFoundException)
-            {
-                PSEtwLog.LogAmsiUtilStateEvent("DllNotFoundException", $"{s_amsiContext}-{s_amsiSession}");
-                s_amsiInitFailed = true;
-                return;
-            }
+                if (s_amsiContext != IntPtr.Zero || s_amsiInitFailed)
+                {
+                    return;
+                }
 
-            PSEtwLog.LogAmsiUtilStateEvent($"init-{s_amsiInitFailed}", $"{s_amsiContext}-{s_amsiSession}");
+                if (CheckAmsiInit())
+                {
+                    // Startup traces suggest that closing the temporary session can trigger Defender's AMSI
+                    // provider initialization, which otherwise would be deferred until the first scan.
+                    CloseSession();
+                }
+            }
 #endif
         }
 
-        internal static int Init()
+        private static bool InitAmsiContext()
         {
-            Diagnostics.Assert(s_amsiContext == IntPtr.Zero, "Init should be called just once");
+            Diagnostics.Assert(s_amsiContext == IntPtr.Zero, "The AMSI context must not already be initialized");
 
-            lock (s_amsiLockObject)
+            string appName;
+            try
             {
-                string appName;
-                try
-                {
-                    appName = string.Concat("PowerShell_", Environment.ProcessPath, "_", PSVersionInfo.ProductVersion);
-                }
-                catch (Exception)
-                {
-                    // Fall back to 'Process.ProcessName' in case 'Environment.ProcessPath' throws exception.
-                    Process currentProcess = Process.GetCurrentProcess();
-                    appName = string.Concat("PowerShell_", currentProcess.ProcessName, ".exe_", PSVersionInfo.ProductVersion);
-                }
-
-                AppDomain.CurrentDomain.ProcessExit += CurrentDomain_ProcessExit;
-
-                var hr = AmsiNativeMethods.AmsiInitialize(appName, ref s_amsiContext);
-                return hr;
+                appName = string.Concat("PowerShell_", Environment.ProcessPath, "_", PSVersionInfo.ProductVersion);
             }
+            catch (Exception)
+            {
+                // Fall back to 'Process.ProcessName' in case 'Environment.ProcessPath' throws exception.
+                Process currentProcess = Process.GetCurrentProcess();
+                appName = string.Concat("PowerShell_", currentProcess.ProcessName, ".exe_", PSVersionInfo.ProductVersion);
+            }
+
+            IntPtr amsiContext = IntPtr.Zero;
+            int hr = AmsiNativeMethods.AmsiInitialize(appName, ref amsiContext);
+
+            bool succeeded = Utils.Succeeded(hr);
+            if (succeeded)
+            {
+                s_amsiContext = amsiContext;
+                AppDomain.CurrentDomain.ProcessExit += CurrentDomain_ProcessExit;
+            }
+
+            return succeeded;
         }
 
         /// <summary>
@@ -1394,14 +1400,11 @@ namespace System.Management.Automation
 #if UNIX
             return AmsiNativeMethods.AMSI_RESULT.AMSI_RESULT_NOT_DETECTED;
 #else
-            return WinScanContent(content, sourceMetadata, warmUp: false);
+            return WinScanContent(content, sourceMetadata);
 #endif
         }
 
-        internal static AmsiNativeMethods.AMSI_RESULT WinScanContent(
-            string content,
-            string sourceMetadata,
-            bool warmUp)
+        internal static AmsiNativeMethods.AMSI_RESULT WinScanContent(string content, string sourceMetadata)
         {
             if (string.IsNullOrEmpty(sourceMetadata))
             {
@@ -1436,13 +1439,6 @@ namespace System.Management.Automation
                 {
                     if (!CheckAmsiInit())
                     {
-                        return AmsiNativeMethods.AMSI_RESULT.AMSI_RESULT_NOT_DETECTED;
-                    }
-
-                    if (warmUp)
-                    {
-                        // We are warming up the AMSI component in console startup, and that means we initialize AMSI
-                        // and create a AMSI session, but don't really scan anything.
                         return AmsiNativeMethods.AMSI_RESULT.AMSI_RESULT_NOT_DETECTED;
                     }
 
@@ -1513,7 +1509,7 @@ namespace System.Management.Automation
 
             lock (s_amsiLockObject)
             {
-                if (s_amsiNotifyFailed)
+                if (s_amsiInitFailed || s_amsiNotifyFailed)
                 {
                     return false;
                 }
@@ -1559,7 +1555,7 @@ namespace System.Management.Automation
                     s_amsiNotifyFailed = true;
                     return false;
                 }
-                catch (System.EntryPointNotFoundException)
+                catch (EntryPointNotFoundException)
                 {
                     s_amsiNotifyFailed = true;
                     return false;
@@ -1569,77 +1565,73 @@ namespace System.Management.Automation
 
         private static bool CheckAmsiInit()
         {
-            // Initialize AntiMalware Scan Interface, if not already initialized.
-            // If we failed to initialize previously, just return the neutral result ("AMSI_RESULT_NOT_DETECTED")
-            if (s_amsiContext == IntPtr.Zero)
+            if (s_amsiContext != IntPtr.Zero && s_amsiSession != IntPtr.Zero)
             {
-                int hr = Init();
+                return true;
+            }
 
-                if (!Utils.Succeeded(hr))
+            try
+            {
+                // Initialize AntiMalware Scan Interface, if not already initialized.
+                if (s_amsiContext == IntPtr.Zero)
                 {
-                    return false;
+                    s_amsiInitFailed = !InitAmsiContext();
+                }
+
+                // Initialize the session, if one isn't already started.
+                if (!s_amsiInitFailed && s_amsiSession == IntPtr.Zero)
+                {
+                    IntPtr amsiSession = IntPtr.Zero;
+                    int hr = AmsiNativeMethods.AmsiOpenSession(s_amsiContext, ref amsiSession);
+
+                    if (Utils.Succeeded(hr))
+                    {
+                        s_amsiSession = amsiSession;
+                    }
+                    else
+                    {
+                        s_amsiInitFailed = true;
+                    }
                 }
             }
-
-            // Initialize the session, if one isn't already started.
-            // If we failed to initialize previously, just return the neutral result ("AMSI_RESULT_NOT_DETECTED")
-            if (s_amsiSession == IntPtr.Zero)
+            catch (DllNotFoundException)
             {
-                int hr = AmsiNativeMethods.AmsiOpenSession(s_amsiContext, ref s_amsiSession);
-                AmsiInitialized = true;
-
-                if (!Utils.Succeeded(hr))
-                {
-                    return false;
-                }
+                s_amsiInitFailed = true;
+                PSEtwLog.LogAmsiUtilStateEvent("DllNotFoundException", $"{s_amsiContext}-{s_amsiSession}");
+                return false;
             }
 
-            return true;
+            PSEtwLog.LogAmsiUtilStateEvent($"init-{s_amsiInitFailed}", $"{s_amsiContext}-{s_amsiSession}");
+            return !s_amsiInitFailed;
         }
 
-        internal static void CurrentDomain_ProcessExit(object sender, EventArgs e)
-        {
-            if (AmsiInitialized && !AmsiUninitializeCalled)
-            {
-                Uninitialize();
-            }
-        }
+        internal static void CurrentDomain_ProcessExit(object sender, EventArgs e) => Uninitialize();
 
         private static IntPtr s_amsiContext = IntPtr.Zero;
-
         private static IntPtr s_amsiSession = IntPtr.Zero;
 
-        private static readonly bool s_amsiInitFailed = false;
-        private static bool s_amsiNotifyFailed = false;
-        private static readonly object s_amsiLockObject = new object();
+        private static bool s_amsiInitFailed;
+        private static bool s_amsiNotifyFailed;
+        private static readonly object s_amsiLockObject = new();
 
         /// <summary>
         /// Reset the AMSI session (used to track related script invocations)
         /// </summary>
         internal static void CloseSession()
         {
-#if !UNIX
-            WinCloseSession();
-#endif
-        }
-
-        internal static void WinCloseSession()
-        {
-            if (!s_amsiInitFailed)
+#if UNIX
+            return;
+#else
+            lock (s_amsiLockObject)
             {
-                if ((s_amsiContext != IntPtr.Zero) && (s_amsiSession != IntPtr.Zero))
+                // Clean up the session if one was open.
+                if (s_amsiContext != IntPtr.Zero && s_amsiSession != IntPtr.Zero)
                 {
-                    lock (s_amsiLockObject)
-                    {
-                        // Clean up the session if one was open.
-                        if ((s_amsiContext != IntPtr.Zero) && (s_amsiSession != IntPtr.Zero))
-                        {
-                            AmsiNativeMethods.AmsiCloseSession(s_amsiContext, s_amsiSession);
-                            s_amsiSession = IntPtr.Zero;
-                        }
-                    }
+                    AmsiNativeMethods.AmsiCloseSession(s_amsiContext, s_amsiSession);
+                    s_amsiSession = IntPtr.Zero;
                 }
             }
+#endif
         }
 
         /// <summary>
@@ -1647,37 +1639,25 @@ namespace System.Management.Automation
         /// </summary>
         internal static void Uninitialize()
         {
-#if !UNIX
-            WinUninitialize();
-#endif
-        }
-
-        internal static void WinUninitialize()
-        {
-            AmsiUninitializeCalled = true;
-            if (!s_amsiInitFailed)
+#if UNIX
+            return;
+#else
+            lock (s_amsiLockObject)
             {
-                lock (s_amsiLockObject)
+                if (s_amsiContext != IntPtr.Zero)
                 {
-                    if (s_amsiContext != IntPtr.Zero)
-                    {
-                        CloseSession();
+                    CloseSession();
 
-                        // Unregister the event handler.
-                        AppDomain.CurrentDomain.ProcessExit -= CurrentDomain_ProcessExit;
+                    // Unregister the event handler.
+                    AppDomain.CurrentDomain.ProcessExit -= CurrentDomain_ProcessExit;
 
-                        // Uninitialize the AMSI interface.
-                        AmsiCleanedUp = true;
-                        AmsiNativeMethods.AmsiUninitialize(s_amsiContext);
-                        s_amsiContext = IntPtr.Zero;
-                    }
+                    // Uninitialize the AMSI interface.
+                    AmsiNativeMethods.AmsiUninitialize(s_amsiContext);
+                    s_amsiContext = IntPtr.Zero;
                 }
             }
+#endif
         }
-
-        public static bool AmsiUninitializeCalled = false;
-        public static bool AmsiInitialized = false;
-        public static bool AmsiCleanedUp = false;
 
         internal static class AmsiNativeMethods
         {
