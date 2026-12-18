@@ -4962,7 +4962,7 @@ namespace Microsoft.PowerShell.Commands
                 ps.AddCommand(new CmdletInfo("Invoke-Command", typeof(InvokeCommandCommand)));
                 ps.AddParameter("Session", compatSession);
                 var escapedPathArg = CodeGeneration.EscapeSingleQuotedStringContent(args.NewPath.Path);
-                ps.AddParameter("ScriptBlock", ScriptBlock.Create(string.Create(CultureInfo.InvariantCulture, $"Microsoft.PowerShell.Management\\Set-Location -Path '{escapedPathArg}'")));
+                ps.AddParameter("ScriptBlock", ScriptBlock.Create(string.Create(CultureInfo.InvariantCulture, $"Microsoft.PowerShell.Management\\Set-Location -LiteralPath '{escapedPathArg}'")));
                 ps.Invoke();
             }
         }

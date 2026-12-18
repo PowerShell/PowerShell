@@ -372,6 +372,25 @@ Describe "Import-Module from CompatiblePSEditions-checked paths" -Tag "CI" {
             }
         }
 
+        It "Current location in Windows PS mirrors a local current location containing wildcard characters" -TestCases $failCases -Skip:(-not $IsWindows) {
+            param($Editions, $ModuleName, $Result)
+            $parent = Join-Path $TestDrive (New-Guid).ToString()
+            $location = Join-Path $parent "dir[ab]"
+            $wildcardMatch = Join-Path $parent "dira"
+            $null = New-Item -Path $location, $wildcardMatch -ItemType Directory
+            Import-Module $ModuleName -UseWindowsPowerShell
+            $s = Get-PSSession -Name WinPSCompatSession
+            Push-Location -LiteralPath $location
+            try
+            {
+                (Invoke-Command -Session $s {Get-Location}).Path | Should -BeExactly $location
+            }
+            finally
+            {
+                Pop-Location
+            }
+        }
+
         It "-NoClobber and -Scope work with implicit WinCompat" -TestCases $failCases -Skip:(-not $IsWindows) {
             param($Editions, $ModuleName, $Result)
             try
