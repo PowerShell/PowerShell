@@ -735,9 +735,9 @@ namespace System.Management.Automation
 
         private static void Write(string val, byte[] bytes, FileStream stream)
         {
-            Write(val.Length, bytes, stream);
-            bytes = Encoding.UTF8.GetBytes(val);
-            stream.Write(bytes, 0, bytes.Length);
+            byte[] utf8Bytes = Encoding.UTF8.GetBytes(val);
+            Write(utf8Bytes.Length, bytes, stream);
+            stream.Write(utf8Bytes, 0, utf8Bytes.Length);
         }
 
         private void Serialize(string filename)
