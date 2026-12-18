@@ -1350,7 +1350,8 @@ namespace System.Management.Automation
 
                 if (CheckAmsiInit())
                 {
-                    // Closing the temporary session triggers provider initialization that opening it alone can defer.
+                    // Startup traces suggest that closing the temporary session can trigger Defender's AMSI
+                    // provider initialization, which otherwise would be deferred until the first scan.
                     CloseSession();
                 }
             }

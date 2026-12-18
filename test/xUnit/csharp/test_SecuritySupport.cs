@@ -155,6 +155,7 @@ namespace PSTests.Parallel
             IntPtr context = ReadField<IntPtr>("s_amsiContext");
             Assert.NotEqual(IntPtr.Zero, context);
             Assert.Equal(IntPtr.Zero, ReadField<IntPtr>("s_amsiSession"));
+
             // Warmup binds the initialize, open, and close imports.
             Assert.Equal(3, amsiLoadAttempts);
 
