@@ -250,10 +250,51 @@ Describe "ModuleIntrinsics.GetPSModulePath API tests" -tag @('CI', 'RequireAdmin
 
 Describe 'ModuleIntrinsics.GetModulePath environment interaction' -tag @('CI') {
 
-    It "GetModulePath does not crash when MyDocuments special folder is empty" {
+    BeforeAll {
+        $inheritedPath = Join-Path $TestDrive 'InheritedModules'
+        $userPathOverride = Join-Path $TestDrive 'UserModules'
+        $expectedSystemPath = Join-Path -Path $PSHOME -ChildPath 'Modules'
+
+        if ($IsWindows) {
+            $expectedSharedPath = Join-Path -Path $env:ProgramFiles -ChildPath 'PowerShell\Modules'
+        }
+        else {
+            $expectedUserPath = [System.Management.Automation.Platform]::SelectProductNameForDirectory('USER_MODULES')
+            $expectedSharedPath = [System.Management.Automation.Platform]::SelectProductNameForDirectory('SHARED_MODULES')
+        }
+
+        $testCases = @(
+            @{ Name = 'an unset PSModulePath'; ExistingPSModulePath = $null; UserModulePath = $null }
+            @{ Name = 'an empty PSModulePath'; ExistingPSModulePath = ''; UserModulePath = $null }
+            @{ Name = 'an inherited PSModulePath'; ExistingPSModulePath = $inheritedPath; UserModulePath = $null }
+            @{ Name = 'an inherited PSModulePath and empty user path'; ExistingPSModulePath = $inheritedPath; UserModulePath = '' }
+            @{ Name = 'an inherited PSModulePath and user override'; ExistingPSModulePath = $inheritedPath; UserModulePath = $userPathOverride }
+        )
+    }
+
+    It "GetModulePath handles an empty MyDocuments folder with <Name>" -TestCases $testCases {
+        param($Name, $ExistingPSModulePath, $UserModulePath)
+
+        # An empty MyDocuments folder means Windows has no default user module path.
+        # Any user override still comes first, then shared, built-in, and inherited paths.
+        $expectedPaths = @(
+            if ($UserModulePath) {
+                $UserModulePath
+            }
+            elseif (-not $IsWindows) {
+                $expectedUserPath
+            }
+            $expectedSharedPath
+            $expectedSystemPath
+            if ($ExistingPSModulePath) {
+                $ExistingPSModulePath
+            }
+        )
+
         try {
             [System.Management.Automation.Internal.InternalTestHooks]::SetTestHook('SetMyDocumentsSpecialFolderToBlank', $true)
-            [System.Management.Automation.ModuleIntrinsics]::GetModulePath($null, $null, $null)
+            $modulePath = [System.Management.Automation.ModuleIntrinsics]::GetModulePath($ExistingPSModulePath, $null, $UserModulePath)
+            $modulePath | Should -Be ($expectedPaths -join [System.IO.Path]::PathSeparator)
         }
         finally {
             [System.Management.Automation.Internal.InternalTestHooks]::SetTestHook('SetMyDocumentsSpecialFolderToBlank', $false)
