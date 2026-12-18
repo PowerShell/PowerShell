@@ -1,0 +1,38 @@
+name: Ready to Merge
+
+on:
+  workflow_call:
+    inputs:
+      needs_context:
+        description: JSON object containing required job results
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  ready:
+    name: Verify required jobs
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify required job results
+        env:
+          NEEDS_CONTEXT: ${{ inputs.needs_context }}
+        run: |
+          failed_jobs="$(
+            jq -r '
+              to_entries[]
+              | select(.value.result != "success" and .value.result != "skipped")
+              | "\(.key): \(.value.result)"
+            ' <<< "$NEEDS_CONTEXT"
+          )"
+
+          if [[ -n "$failed_jobs" ]]; then
+            echo "Required jobs did not succeed:"
+            echo "$failed_jobs"
+            exit 1
+          fi
+
+          echo "All required jobs succeeded or were skipped."
+        shell: bash
