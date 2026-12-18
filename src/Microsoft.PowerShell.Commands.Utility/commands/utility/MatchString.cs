@@ -2005,8 +2005,15 @@ namespace Microsoft.PowerShell.Commands
 
         private void SearchBinary(FileStream stream, IContextTracker tracker, FileResult result, RecordState record, CancellationToken token)
         {
-            SafeFileHandle handle = stream.SafeFileHandle;
             long length = stream.Length;
+            if (record != null && _binarySearcher.NeedsWholeFile(length))
+            {
+                // Only the pipeline thread should hold a large regex input. Reopen it in file order.
+                result.SearchInTurn = true;
+                return;
+            }
+
+            SafeFileHandle handle = stream.SafeFileHandle;
             foreach (BinaryHit hit in _binarySearcher.Search(handle, length, Quiet || List, token))
             {
                 token.ThrowIfCancellationRequested();

@@ -129,6 +129,9 @@
   <data name="InvalidRegex" xml:space="preserve">
     <value>The string {0} is not a valid regular expression: {1}</value>
   </data>
+  <data name="BinaryRegexInputTooLong" xml:space="preserve">
+    <value>The binary file is too large for a single .NET regular expression input. Use -SimpleMatch for a streaming literal search.</value>
+  </data>
   <data name="CannotSpecifySkipBinaryWithIncludeBinary" xml:space="preserve">
     <value>The -SkipBinary and -IncludeBinary parameters cannot be used together.</value>
   </data>

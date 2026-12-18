@@ -19,97 +19,87 @@ namespace Microsoft.PowerShell.Commands
     {
         private const int Piece = 1 << 20;
 
-        private readonly string[] _patterns;
+        // System.String.MaxLength. The narrow regex view needs one character per byte.
+        private const int MaxRegexBytes = 0x3FFFFFDF;
+
         private readonly Regex[] _regexes;
         private readonly bool _caseSensitive;
         private readonly byte[][] _utf8;
         private readonly byte[][] _utf16;
         private readonly int _overlap;
+        private readonly bool _wholeInput;
 
         public BinarySearcher(string[] patterns, Regex[] regexes, bool caseSensitive)
         {
-            _patterns = patterns;
             _regexes = regexes;
             _caseSensitive = caseSensitive;
-            _utf8 = Array.ConvertAll(patterns, p => System.Text.Encoding.UTF8.GetBytes(p));
-            _utf16 = Array.ConvertAll(patterns, p => System.Text.Encoding.Unicode.GetBytes(p));
 
-            // A regex hit has no fixed length; hits are found in pieces overlapping by 4 KB, and only hits that start
-            // in a piece's own part are kept, so a regex hit longer than that across a boundary can be missed.
-            int longest = 0;
-            for (int i = 0; i < patterns.Length; i++)
+            // Only plain ASCII regex literals have a known width and no dependencies on surrounding
+            // text here. In particular, no finite overlap can preserve arbitrary lookarounds or anchors.
+            _wholeInput = regexes != null && Array.Exists(patterns, static p => !Ascii.IsValid(p) || Regex.Escape(p) != p);
+            if (_wholeInput)
             {
-                longest = Math.Max(longest, Math.Max(_utf8[i].Length, _utf16[i].Length));
+                return;
             }
 
-            _overlap = regexes != null ? 4096 : Math.Max(longest - 1, 0);
+            int longest = 0;
+            foreach (string pattern in patterns)
+            {
+                longest = Math.Max(longest, pattern.Length * 2);
+            }
+
+            if (regexes == null)
+            {
+                _utf8 = Array.ConvertAll(patterns, Encoding.UTF8.GetBytes);
+                _utf16 = Array.ConvertAll(patterns, Encoding.Unicode.GetBytes);
+                foreach (byte[] pattern in _utf8)
+                {
+                    longest = Math.Max(longest, pattern.Length);
+                }
+            }
+
+            _overlap = Math.Max(longest - 1, 0);
         }
 
         /// <summary>
-        /// Hits in file order (by offset; for one offset UTF-8 before UTF-16). Stops after the first hit when
-        /// <paramref name="firstOnly"/>.
+        /// Hits in byte order. Each pattern and encoding contributes only its next candidate.
         /// </summary>
         public IEnumerable<BinaryHit> Search(SafeFileHandle handle, long length, bool firstOnly, CancellationToken token)
         {
-            var hits = new List<BinaryHit>();
-            byte[] buffer = ArrayPool<byte>.Shared.Rent(Piece + _overlap);
+            if (_wholeInput && length > MaxRegexBytes)
+            {
+                throw new NotSupportedException(MatchStringStrings.BinaryRegexInputTooLong);
+            }
+
+            int piece = _wholeInput ? (int)length : Piece;
+            int capacity = (int)Math.Min(length, (long)piece + _overlap);
+            bool pooled = !NeedsWholeFile(length);
+            byte[] buffer = pooled ? ArrayPool<byte>.Shared.Rent(capacity) : GC.AllocateUninitializedArray<byte>(capacity);
+            char[] scratch = null;
             try
             {
-                for (long offset = 0; offset < length; offset += Piece)
+                // The first nonempty match needs no Match object when there are no captures to verify.
+                // Reuse the same decoding space for all three views and all subsequent blocks.
+                if (firstOnly && _regexes != null && Array.TrueForAll(_regexes, static r => r.GetGroupNumbers().Length == 1))
                 {
-                    token.ThrowIfCancellationRequested();
-                    int want = (int)Math.Min(Piece + _overlap, length - offset);
-                    int got = 0;
-                    while (got < want)
-                    {
-                        int n = RandomAccess.Read(handle, buffer.AsSpan(got, want - got), offset + got);
-                        if (n == 0)
-                        {
-                            break;
-                        }
+                    scratch = pooled ? ArrayPool<char>.Shared.Rent(capacity) : GC.AllocateUninitializedArray<char>(capacity);
+                }
 
-                        got += n;
-                    }
-
-                    int own = (int)Math.Min(Piece, length - offset);
-                    hits.Clear();
-                    var span = new ReadOnlySpan<byte>(buffer, 0, got);
-                    if (_regexes == null)
-                    {
-                        for (int p = 0; p < _patterns.Length; p++)
-                        {
-                            FindBytes(span, _utf8[p], own, offset, "UTF-8", p, hits);
-                            FindBytes(span, _utf16[p], own, offset, "UTF-16", p, hits);
-                        }
-                    }
-                    else
-                    {
-                        FindRegex(buffer, got, own, offset, hits);
-                    }
-
-                    if (hits.Count > 1)
-                    {
-                        hits.Sort(HitOrder.Instance);
-                    }
-
-                    foreach (BinaryHit hit in hits)
-                    {
-                        yield return hit;
-                        if (firstOnly)
-                        {
-                            yield break;
-                        }
-                    }
-
-                    if (got < want)
-                    {
-                        break;
-                    }
+                foreach (BinaryHit hit in SearchBlocks(handle, length, buffer, scratch, capacity, piece, firstOnly, token))
+                {
+                    yield return hit;
                 }
             }
             finally
             {
-                ArrayPool<byte>.Shared.Return(buffer);
+                if (pooled)
+                {
+                    ArrayPool<byte>.Shared.Return(buffer);
+                    if (scratch != null)
+                    {
+                        ArrayPool<char>.Shared.Return(scratch);
+                    }
+                }
             }
         }
 
@@ -126,6 +116,8 @@ namespace Microsoft.PowerShell.Commands
 
             return spans;
         }
+
+        internal bool NeedsWholeFile(long length) => _wholeInput && length > Piece;
 
         // Letters A to Z match either case; every other byte must be equal.
         private static int IndexOfAsciiIgnoreCase(ReadOnlySpan<byte> span, byte[] needle, bool utf16)
@@ -180,67 +172,182 @@ namespace Microsoft.PowerShell.Commands
             return true;
         }
 
-        private void FindBytes(ReadOnlySpan<byte> span, byte[] needle, int own, long baseOffset, string encoding, int pattern, List<BinaryHit> hits)
+        private static int ReadBlock(SafeFileHandle handle, long offset, byte[] buffer, int want, CancellationToken token)
         {
-            if (needle.Length == 0)
+            int got = 0;
+            while (got < want)
+            {
+                token.ThrowIfCancellationRequested();
+                int n = RandomAccess.Read(handle, buffer.AsSpan(got, Math.Min(2 * Piece, want - got)), offset + got);
+                if (n == 0)
+                {
+                    break;
+                }
+
+                got += n;
+            }
+
+            return got;
+        }
+
+        private static void QueueRegex(Match match, int view, int p, int own, long offset, long[] resume, PriorityQueue<Match, BinaryHit> pending, CancellationToken token)
+        {
+            while (match.Success && match.Length == 0)
+            {
+                token.ThrowIfCancellationRequested();
+                match = match.NextMatch();
+            }
+
+            int unit = view == 0 ? 1 : 2;
+            int at = (view == 2 ? 1 : 0) + (match.Index * unit);
+            if (!match.Success || at >= own)
             {
                 return;
             }
 
-            int pos = 0;
-            while (pos < own)
+            int length = match.Length * unit;
+            if (resume != null)
             {
-                int i = _caseSensitive
-                    ? span.Slice(pos).IndexOf(needle)
-                    : IndexOfAsciiIgnoreCase(span.Slice(pos), needle, encoding == "UTF-16");
-                if (i < 0 || pos + i >= own)
+                // A match starting in this block owns its entire span. NextMatch never overlaps it.
+                resume[3 * p + view] = offset + at + length;
+            }
+
+            pending.Enqueue(match, new BinaryHit(offset + at, length, view == 0 ? "UTF-8" : "UTF-16", p, GroupSpans(match)));
+        }
+
+        private IEnumerable<BinaryHit> SearchBlocks(SafeFileHandle handle, long length, byte[] buffer, char[] scratch, int capacity, int piece, bool firstOnly, CancellationToken token)
+        {
+            var pending = new PriorityQueue<Match, BinaryHit>(HitOrder.Instance);
+            long[] resume = _regexes != null && length > piece ? new long[3 * _regexes.Length] : null;
+            for (long offset = 0; offset < length; offset += piece)
+            {
+                int want = (int)Math.Min(capacity, length - offset);
+                int got = ReadBlock(handle, offset, buffer, want, token);
+                int own = Math.Min(piece, got);
+                if (_regexes == null)
                 {
-                    return;
+                    StartLiterals(buffer.AsSpan(0, got), own, offset, pending, firstOnly);
+                }
+                else
+                {
+                    StartRegexes(buffer, scratch, got, own, offset, resume, pending, token);
                 }
 
-                hits.Add(new BinaryHit(baseOffset + pos + i, needle.Length, encoding, pattern));
-                pos += i + 1;
+                while (pending.TryDequeue(out Match match, out BinaryHit hit))
+                {
+                    token.ThrowIfCancellationRequested();
+                    yield return hit;
+                    if (firstOnly)
+                    {
+                        yield break;
+                    }
+
+                    if (match == null)
+                    {
+                        // Literal hits may overlap. Resume one byte after the start.
+                        int next = (int)(hit.Offset - offset) + 1;
+                        FindBytes(buffer.AsSpan(0, got), next, own, offset, hit.Encoding, hit.Pattern, pending);
+                    }
+                    else
+                    {
+                        int view = hit.Encoding == "UTF-8" ? 0 : 1 + (int)(hit.Offset & 1);
+                        QueueRegex(match.NextMatch(), view, hit.Pattern, own, offset, resume, pending, token);
+                    }
+                }
+
+                if (got < want)
+                {
+                    break;
+                }
             }
         }
 
-        private void FindRegex(byte[] buffer, int got, int own, long baseOffset, List<BinaryHit> hits)
+        private void StartLiterals(ReadOnlySpan<byte> span, int own, long offset, PriorityQueue<Match, BinaryHit> pending, bool firstOnly)
         {
-            // UTF-8 and other single-byte text: one character per byte.
-            string latin1 = System.Text.Encoding.Latin1.GetString(buffer, 0, got);
-            AddRegexHits(latin1, 1, 0, own, baseOffset, "UTF-8", hits);
-
-            // UTF-16LE text, starting at even and at odd byte offsets.
-            for (int shift = 0; shift < 2; shift++)
+            for (int p = 0; p < _utf8.Length; p++)
             {
-                int usable = (got - shift) & ~1;
-                if (usable <= 0)
+                FindBytes(span, 0, own, offset, "UTF-8", p, pending, firstOnly);
+                FindBytes(span, 0, own, offset, "UTF-16", p, pending, firstOnly);
+            }
+        }
+
+        private void FindBytes(ReadOnlySpan<byte> span, int start, int own, long offset, string encoding, int p, PriorityQueue<Match, BinaryHit> pending, bool firstOnly = false)
+        {
+            bool wide = encoding == "UTF-16";
+            byte[] needle = wide ? _utf16[p] : _utf8[p];
+            if (needle.Length == 0 || start >= own)
+            {
+                return;
+            }
+
+            // Later candidates cannot win. Keep enough bytes to finish a match starting at the same offset.
+            if (firstOnly && pending.TryPeek(out _, out BinaryHit best))
+            {
+                span = span.Slice(0, (int)Math.Min(span.Length, best.Offset - offset + needle.Length));
+            }
+
+            int i = _caseSensitive
+                ? span.Slice(start).IndexOf(needle)
+                : IndexOfAsciiIgnoreCase(span.Slice(start), needle, wide);
+            if (i >= 0 && start + i < own)
+            {
+                pending.Enqueue(null, new BinaryHit(offset + start + i, needle.Length, encoding, p));
+            }
+        }
+
+        private void StartRegexes(byte[] buffer, char[] scratch, int got, int own, long offset, long[] resume, PriorityQueue<Match, BinaryHit> pending, CancellationToken token)
+        {
+            for (int view = 0; view < 3; view++)
+            {
+                token.ThrowIfCancellationRequested();
+                int shift = view == 2 ? 1 : 0;
+                int unit = view == 0 ? 1 : 2;
+                int count = (got - shift) / unit;
+                if (count <= 0)
                 {
                     continue;
                 }
 
-                string utf16 = System.Text.Encoding.Unicode.GetString(buffer, shift, usable);
-                AddRegexHits(utf16, 2, shift, own, baseOffset, "UTF-16", hits);
+                Encoding decoder = view == 0 ? Encoding.Latin1 : Encoding.Unicode;
+                if (scratch != null)
+                {
+                    int decoded = decoder.GetChars(buffer.AsSpan(shift, count * unit), scratch);
+                    QueueFirstMatches(scratch.AsSpan(0, decoded), unit, shift, own, offset, pending, token);
+                    continue;
+                }
+
+                string text = decoder.GetString(buffer, shift, count * unit);
+                for (int p = 0; p < _regexes.Length; p++)
+                {
+                    long from = resume?[3 * p + view] ?? 0;
+                    int start = (int)(Math.Max(0, from - offset - shift) / unit);
+                    if (start < text.Length)
+                    {
+                        QueueRegex(_regexes[p].Match(text, start), view, p, own, offset, resume, pending, token);
+                    }
+                }
             }
         }
 
-        private void AddRegexHits(string text, int bytesPerChar, int shift, int own, long baseOffset, string encoding, List<BinaryHit> hits)
+        private void QueueFirstMatches(ReadOnlySpan<char> text, int unit, int shift, int own, long offset, PriorityQueue<Match, BinaryHit> pending, CancellationToken token)
         {
             for (int p = 0; p < _regexes.Length; p++)
             {
-                for (Match m = _regexes[p].Match(text); m.Success; m = m.NextMatch())
+                foreach (ValueMatch match in _regexes[p].EnumerateMatches(text))
                 {
-                    if (m.Length == 0)
+                    token.ThrowIfCancellationRequested();
+                    if (match.Length == 0)
                     {
                         continue;
                     }
 
-                    long at = shift + ((long)m.Index * bytesPerChar);
-                    if (at >= own)
+                    int at = shift + (match.Index * unit);
+                    if (at < own)
                     {
-                        break;
+                        pending.Enqueue(null, new BinaryHit(offset + at, match.Length * unit, unit == 1 ? "UTF-8" : "UTF-16", p));
                     }
 
-                    hits.Add(new BinaryHit(baseOffset + at, m.Length * bytesPerChar, encoding, p, GroupSpans(m)));
+                    break;
                 }
             }
         }
@@ -254,7 +361,12 @@ namespace Microsoft.PowerShell.Commands
                 int c = a.Offset.CompareTo(b.Offset);
 
                 // At one offset "UTF-8" before "UTF-16" (ordinal order would put UTF-16 first).
-                return c != 0 ? c : string.CompareOrdinal(b.Encoding, a.Encoding);
+                if (c == 0)
+                {
+                    c = string.CompareOrdinal(b.Encoding, a.Encoding);
+                }
+
+                return c != 0 ? c : a.Pattern.CompareTo(b.Pattern);
             }
         }
     }

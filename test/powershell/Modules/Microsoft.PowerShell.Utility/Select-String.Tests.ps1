@@ -877,6 +877,101 @@ Describe "Select-String" -Tags "CI" {
             $actual.ByteOffset | Should -Be (1MB - 3)
         }
 
+        It "Should preserve regex context at a block boundary for <View>" -TestCases @(
+            @{ View = 'single-byte'; Unit = 1; Shift = 0 }
+            @{ View = 'UTF-16LE even'; Unit = 2; Shift = 0 }
+            @{ View = 'UTF-16LE odd'; Unit = 2; Shift = 1 }
+        ) {
+            param($View, $Unit, $Shift)
+
+            $file = Join-Path $TestDrive 'regex-boundary.bin'
+            $encoding = if ($Unit -eq 1) { [Text.Encoding]::ASCII } else { [Text.Encoding]::Unicode }
+            $offset = 1MB + $Shift
+            $bytes = [byte[]]::new(1MB + 32)
+            $encoding.GetBytes('xneedle').CopyTo($bytes, $offset - $Unit)
+            [IO.File]::WriteAllBytes($file, $bytes)
+
+            $hit = Select-String -LiteralPath $file -Pattern '(?<=x)(needle)' -IncludeBinary
+            $hit.ByteOffset | Should -Be $offset
+            $hit.Matches[0].Groups[1].Value | Should -BeExactly 'needle'
+            Select-String -LiteralPath $file -Pattern '\bneedle', '\Aneedle' -IncludeBinary | Should -BeNullOrEmpty
+            (Select-String -LiteralPath $file -Pattern 'xneedle|needle' -IncludeBinary).ByteOffset | Should -Be @($offset - $Unit)
+        }
+
+        It "Should keep the preceding regex match when a repeated pattern crosses a block" {
+            $file = Join-Path $TestDrive 'regex-overlap.bin'
+            $bytes = [byte[]]::new(1MB + 8)
+            [Text.Encoding]::ASCII.GetBytes('aaaa').CopyTo($bytes, 1MB - 1)
+            [IO.File]::WriteAllBytes($file, $bytes)
+
+            $hits = Select-String -LiteralPath $file -Pattern 'aa' -IncludeBinary
+            $hits.ByteOffset | Should -Be @((1MB - 1), (1MB + 1))
+        }
+
+        It "Should follow a lookahead beyond the read buffer and only honor the real end of input" {
+            $file = Join-Path $TestDrive 'regex-lookahead.bin'
+            $bytes = [byte[]]::new(1MB + 8192)
+            $bytes[1MB - 1] = 65
+            $bytes[-1] = 90
+            [IO.File]::WriteAllBytes($file, $bytes)
+
+            (Select-String -LiteralPath $file -Pattern 'A(?=.{8191}Z\z)' -IncludeBinary -List).ByteOffset | Should -Be (1MB - 1)
+            Select-String -LiteralPath $file -Pattern 'A.{4096}\z' -IncludeBinary -Quiet | Should -BeFalse
+        }
+
+        It "Should choose the earliest offset across patterns and encodings with -List (SimpleMatch=<Simple>)" -TestCases @(
+            @{ Simple = $true }
+            @{ Simple = $false }
+        ) {
+            param($Simple)
+
+            $file = Join-Path $TestDrive 'binary-earliest.bin'
+            $bytes = [byte[]]::new(128)
+            [Text.Encoding]::Unicode.GetBytes('first').CopyTo($bytes, 3)
+            [Text.Encoding]::ASCII.GetBytes('later').CopyTo($bytes, 60)
+            [IO.File]::WriteAllBytes($file, $bytes)
+            $hit = Select-String -LiteralPath $file -Pattern 'later', 'first' -SimpleMatch:$Simple -IncludeBinary -List
+            $hit.ByteOffset | Should -Be 3
+            $hit.Pattern | Should -BeExactly 'first'
+            $hit.Encoding | Should -BeExactly 'UTF-16'
+        }
+
+        It "Should stop allocating hits after the first match for <Mode> (SimpleMatch=<Simple>)" -TestCases @(
+            @{ Mode = 'Quiet'; Simple = $true }
+            @{ Mode = 'List';  Simple = $true }
+            @{ Mode = 'Quiet'; Simple = $false }
+            @{ Mode = 'List';  Simple = $false }
+        ) {
+            param($Mode, $Simple)
+
+            $file = Join-Path $TestDrive 'binary-dense.bin'
+            $bytes = [byte[]]::new(64KB)
+            [Text.Encoding]::ASCII.GetBytes('a' * ($bytes.Length - 1)).CopyTo($bytes, 1)
+            [IO.File]::WriteAllBytes($file, $bytes)
+            $pattern = if ($Simple) { 'a' } else { 'a+?' }
+            $options = @{ LiteralPath = $file; Pattern = $pattern; SimpleMatch = $Simple; IncludeBinary = $true }
+            $options[$Mode] = $true
+
+            # One file runs on this thread. Warm up first. Buffering 65,535 hits alone would allocate over 4 MiB.
+            $null = Select-String @options
+            $before = [GC]::GetAllocatedBytesForCurrentThread()
+            $hit = Select-String @options
+            $allocated = [GC]::GetAllocatedBytesForCurrentThread() - $before
+            if ($Mode -eq 'Quiet') {
+                $hit | Should -BeTrue
+            } else {
+                $hit.ByteOffset | Should -Be 1
+            }
+            $allocated | Should -BeLessThan 2MB
+        }
+
+        It "Should skip empty regex hits and preserve captures with -List" {
+            $hit = Select-String -LiteralPath $binaryFile -Pattern '(?=x)|ne(e)dle' -IncludeBinary -List
+            $hit.ByteOffset | Should -Be 7
+            $hit.Matches[0].Groups[1].Value | Should -BeExactly 'e'
+            (Select-String -LiteralPath $binaryFile -Pattern '(?=x)|needle' -IncludeBinary -List).ByteOffset | Should -Be 7
+        }
+
         It "Should support -Quiet and -List with -IncludeBinary" {
             Select-String -Path $binaryFile -Pattern 'needle' -IncludeBinary -Quiet | Should -BeTrue
             (Select-String -Path $binaryFile -Pattern 'needle' -IncludeBinary -List).ByteOffset | Should -Be 7
