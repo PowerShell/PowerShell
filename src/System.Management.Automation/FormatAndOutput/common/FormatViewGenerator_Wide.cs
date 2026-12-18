@@ -126,7 +126,7 @@ namespace Microsoft.PowerShell.Commands.Internal.Format
             TypeMatch match = new TypeMatch(expressionFactory, this.dataBaseInfo.db, typeNames);
             foreach (WideControlEntryDefinition x in wideBody.optionalEntryList)
             {
-                if (match.PerfectMatch(new TypeMatchItem(x, x.appliesTo)))
+                if (match.PerfectMatch(new TypeMatchItem(x, x.appliesTo, so)))
                 {
                     return x;
                 }
@@ -144,7 +144,7 @@ namespace Microsoft.PowerShell.Commands.Internal.Format
                     match = new TypeMatch(expressionFactory, this.dataBaseInfo.db, typesWithoutPrefix);
                     foreach (WideControlEntryDefinition x in wideBody.optionalEntryList)
                     {
-                        if (match.PerfectMatch(new TypeMatchItem(x, x.appliesTo)))
+                        if (match.PerfectMatch(new TypeMatchItem(x, x.appliesTo, so)))
                         {
                             return x;
                         }
