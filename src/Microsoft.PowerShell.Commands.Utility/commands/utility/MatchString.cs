@@ -1144,6 +1144,8 @@ namespace Microsoft.PowerShell.Commands
         private CompareOptions _compareOptions = CompareOptions.IgnoreCase;
         private bool _shouldEmphasize;
         private CompareInfo _compareInfo;
+        private bool _checkBinary;
+        private BinarySearcher _binarySearcher;
 
         private delegate int CultureInfoIndexOf(string source, string value, int startIndex, int count, CompareOptions options);
 
@@ -1372,6 +1374,21 @@ namespace Microsoft.PowerShell.Commands
         public SwitchParameter NoEmphasis { get; set; }
 
         /// <summary>
+        /// Gets or sets a value indicating whether to skip binary files.
+        /// A zero byte in the first 8 KiB identifies a binary file unless a byte-order mark
+        /// or the specified encoding identifies UTF-16 or UTF-32 text.
+        /// </summary>
+        [Parameter]
+        public SwitchParameter SkipBinary { get; set; }
+
+        /// <summary>
+        /// Gets or sets a value indicating whether to search binary data for UTF-8 and UTF-16LE
+        /// patterns and return each occurrence as a <see cref="BinaryMatchInfo"/>.
+        /// </summary>
+        [Parameter]
+        public SwitchParameter IncludeBinary { get; set; }
+
+        /// <summary>
         /// Gets or sets files to include. Files matching
         /// one of these (if specified) are included.
         /// </summary>
@@ -1571,6 +1588,19 @@ namespace Microsoft.PowerShell.Commands
             // Read once here: worker threads must not touch the host. A host may have no UI.
             _shouldEmphasize = !NoEmphasis && Host?.UI?.SupportsVirtualTerminal == true;
             _compareInfo = (CompareInfo)_cultureInfoIndexOf.Target;
+
+            if (SkipBinary && IncludeBinary)
+            {
+                InvalidOperationException exception = new(MatchStringStrings.CannotSpecifySkipBinaryWithIncludeBinary);
+                ErrorRecord errorRecord = new(exception, "CannotSpecifySkipBinaryWithIncludeBinary", ErrorCategory.InvalidArgument, null);
+                this.ThrowTerminatingError(errorRecord);
+            }
+
+            _checkBinary = SkipBinary || IncludeBinary;
+            if (IncludeBinary)
+            {
+                _binarySearcher = new BinarySearcher(Pattern, SimpleMatch ? null : _regexPattern, CaseSensitive);
+            }
         }
 
         private readonly List<string> _inputObjectFileList = new(1) { string.Empty };
@@ -1904,29 +1934,49 @@ namespace Microsoft.PowerShell.Commands
             IContextTracker tracker = GetContextTracker();
             using (var stream = new FileStream(result.Filename, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 1, FileOptions.SequentialScan))
             {
-                // Preserve the original read boundaries for pipes and for decoders that can throw or expand
-                // invalid bytes. Reading ahead in those cases could block or hide an earlier match.
-                bool readLine = !IsPlainDecoding(Encoding) || !stream.CanSeek;
-                if (!readLine && tracker is NoContextTracker && !Quiet && !List
-                    && ChunkedFile.CanSplit(stream, Encoding, out bool skipBom) && !IsReachedThroughLink(result.Filename))
+                // A pipe must deliver its first line without waiting for a sample. Check seekable
+                // files before dispatching chunks, including files reopened on the pipeline thread.
+                if (_checkBinary && stream.CanSeek && BinaryFiles.IsBinary(stream.SafeFileHandle, Encoding))
                 {
-                    // A worker must defer a large file until its turn. Reopen and recheck at that point.
-                    // On the pipeline thread keep the checked handle for the whole chunk search.
-                    if (writeNow)
+                    if (SkipBinary || NotMatch)
                     {
-                        WriteChunked(result, stream.SafeFileHandle, skipBom, record, token);
-                    }
-                    else
-                    {
-                        result.SearchInTurn = true;
+                        return;
                     }
 
-                    return;
+                    // Context lines do not apply to byte offsets.
+                    if (tracker is not NoContextTracker)
+                    {
+                        tracker = new NoContextTracker();
+                    }
+
+                    SearchBinary(stream, tracker, result, hold, token);
                 }
+                else
+                {
+                    // Preserve the original read boundaries for pipes and for decoders that can throw or expand
+                    // invalid bytes. Reading ahead in those cases could block or hide an earlier match.
+                    bool readLine = !IsPlainDecoding(Encoding) || !stream.CanSeek;
+                    if (!readLine && tracker is NoContextTracker && !Quiet && !List
+                        && ChunkedFile.CanSplit(stream, Encoding, out bool skipBom) && !IsReachedThroughLink(result.Filename))
+                    {
+                        // A worker must defer a large file until its turn. Reopen and recheck at that point.
+                        // On the pipeline thread keep the checked handle for the whole chunk search.
+                        if (writeNow)
+                        {
+                            WriteChunked(result, stream.SafeFileHandle, skipBom, record, token);
+                        }
+                        else
+                        {
+                            result.SearchInTurn = true;
+                        }
 
-                using StreamReader text = readLine ? new(stream, Encoding) : new(stream, Encoding, true, bufferSize);
-                using var reader = new LineReader(text, readLine, token);
-                SearchLines(reader, tracker, result, hold, _regexPattern);
+                        return;
+                    }
+
+                    using StreamReader text = readLine ? new(stream, Encoding) : new(stream, Encoding, true, bufferSize);
+                    using var reader = new LineReader(text, readLine, token);
+                    SearchLines(reader, tracker, result, hold, _regexPattern);
+                }
             }
 
             // Close the file before publishing a -List or -Quiet result, including a match pending at EOF.
@@ -1934,6 +1984,31 @@ namespace Microsoft.PowerShell.Commands
             {
                 tracker.TrackEOF();
                 EmitMatches(tracker, result, hold);
+            }
+        }
+
+        private void SearchBinary(FileStream stream, IContextTracker tracker, FileResult result, RecordState record, CancellationToken token)
+        {
+            SafeFileHandle handle = stream.SafeFileHandle;
+            long length = stream.Length;
+            foreach (BinaryHit hit in _binarySearcher.Search(handle, length, Quiet || List, token))
+            {
+                token.ThrowIfCancellationRequested();
+                tracker.TrackMatch(BinaryMatchInfo.Create(
+                    handle, length, hit, result.Filename, Pattern[hit.Pattern],
+                    SimpleMatch ? null : _regexPattern[hit.Pattern], !CaseSensitive, _shouldEmphasize));
+
+                if (Quiet || List)
+                {
+                    // SearchFileCore emits this match after closing the file.
+                    return;
+                }
+
+                EmitMatches(tracker, result, record);
+                if (result.SearchInTurn)
+                {
+                    return;
+                }
             }
         }
 

@@ -730,6 +730,24 @@ Describe "Select-String" -Tags "CI" {
             ($chunked -join "`n") | Should -BeExactly ($onePass -join "`n")
         }
 
+        It "Should skip binary files before starting a chunk search" {
+            $path = Join-Path $TestDrive 'chunked-binary.dat'
+            $data = [System.Text.Encoding]::UTF8.GetBytes(('needle' + [char]10) * 3000)
+            $data[100] = 0
+            [System.IO.File]::WriteAllBytes($path, $data)
+            Set-SplitHooks 1024 4096 0
+            try {
+                $before = Get-ChunksStarted
+                Select-String -LiteralPath $path -Pattern 'needle' -SkipBinary | Should -BeNullOrEmpty
+                Get-ChunksStarted | Should -Be $before
+                (Select-String -LiteralPath $path -Pattern 'needle').Count | Should -BeGreaterThan 0
+                Get-ChunksStarted | Should -BeGreaterThan $before
+            }
+            finally {
+                Set-SplitHooks 0 0 0
+            }
+        }
+
         It "Should give the same results when chunks have too many matches to hold" {
             Set-SplitHooks 0 0 0
             $onePass = Get-Description (Select-String -Path $chunkedFile -Pattern '\d')
@@ -743,6 +761,184 @@ Describe "Select-String" -Tags "CI" {
 
             $onePass.Count | Should -Be 2000
             ($chunked -join "`n") | Should -BeExactly ($onePass -join "`n")
+        }
+    }
+
+    Context "Binary files" {
+        BeforeAll {
+            $binaryDirectory = Join-Path $TestDrive 'binary'
+            $null = New-Item -ItemType Directory -Path $binaryDirectory
+
+            # A text file, a binary file holding the word as UTF-8 and as UTF-16LE, a UTF-16 file with a byte-order
+            # mark, and a UTF-16 file without one.
+            $textFile = Join-Path $binaryDirectory 'a-text.txt'
+            Set-Content -Path $textFile -Value 'a needle in text'
+            $bytes = [System.Collections.Generic.List[byte]]::new()
+            $bytes.AddRange([byte[]](0, 1, 2, 3))
+            $bytes.AddRange([System.Text.Encoding]::UTF8.GetBytes('xx needle yy'))
+            $bytes.AddRange([byte[]](0, 0, 0))
+            $bytes.AddRange([System.Text.Encoding]::Unicode.GetBytes('zz NEEDLE'))
+            $binaryFile = Join-Path $binaryDirectory 'b-binary.dat'
+            [System.IO.File]::WriteAllBytes($binaryFile, $bytes.ToArray())
+            $bomFile = Join-Path $binaryDirectory 'c-utf16-bom.txt'
+            [System.IO.File]::WriteAllText($bomFile, 'needle with a byte-order mark', [System.Text.UnicodeEncoding]::new($false, $true))
+            $noBomFile = Join-Path $TestDrive 'utf16-no-bom.txt'
+            [System.IO.File]::WriteAllBytes($noBomFile, [System.Text.Encoding]::Unicode.GetBytes('needle without a byte-order mark'))
+
+            # The word across the first 1 MB boundary of a binary file.
+            $boundary = [byte[]]::new(2MB)
+            $word = [System.Text.Encoding]::UTF8.GetBytes('needle')
+            [Array]::Copy($word, 0, $boundary, 1MB - 3, $word.Length)
+            $boundaryFile = Join-Path $TestDrive 'boundary.dat'
+            [System.IO.File]::WriteAllBytes($boundaryFile, $boundary)
+
+            $files = Get-ChildItem -Path $binaryDirectory -File | Sort-Object -Property Name
+        }
+
+        It "Should read binary files as text by default" {
+            $actual = $files | Select-String -Pattern 'needle' | Sort-Object -Property Path -Unique
+            $actual.Filename | Should -Be @('a-text.txt', 'b-binary.dat', 'c-utf16-bom.txt')
+        }
+
+        It "Should leave binary files out with -SkipBinary" {
+            $actual = $files | Select-String -Pattern 'needle' -SkipBinary
+            $actual.Filename | Should -Be @('a-text.txt', 'c-utf16-bom.txt')
+        }
+
+        It "Should treat a file without a byte-order mark as text when -Encoding names UTF-16" {
+            $actual = Select-String -Path $noBomFile -Pattern 'needle' -Encoding unicode -SkipBinary
+            $actual.Line | Should -BeExactly 'needle without a byte-order mark'
+        }
+
+        It "Should find UTF-8 and UTF-16 text in binary files with -IncludeBinary" {
+            $actual = Select-String -Path $binaryFile -Pattern 'needle' -IncludeBinary
+            $actual.Count | Should -Be 2
+            $actual[0] | Should -BeOfType Microsoft.PowerShell.Commands.BinaryMatchInfo
+            $actual[0].LineNumber | Should -Be 0
+            $actual[0].ByteOffset | Should -Be 7
+            $actual[0].Encoding | Should -BeExactly 'UTF-8'
+            $actual[0].Line | Should -BeLike '*needle*'
+            $actual[1].ByteOffset | Should -Be 25
+            $actual[1].Encoding | Should -BeExactly 'UTF-16'
+        }
+
+        It "Should match case in binary files only with -CaseSensitive" {
+            (Select-String -Path $binaryFile -Pattern 'NEEDLE' -SimpleMatch -IncludeBinary).Count | Should -Be 2
+            $actual = Select-String -Path $binaryFile -Pattern 'NEEDLE' -SimpleMatch -IncludeBinary -CaseSensitive
+            $actual.Encoding | Should -BeExactly 'UTF-16'
+        }
+
+        It "Should find a regular expression in binary files" {
+            $actual = Select-String -Path $binaryFile -Pattern 'ne+dle' -IncludeBinary
+            $actual.Encoding | Should -Be @('UTF-8', 'UTF-16')
+        }
+
+        It "Should fill Matches for a regular expression in binary files, as for a line" {
+            $actual = Select-String -Path $binaryFile -Pattern 'ne(e)dle' -IncludeBinary
+            $actual.Encoding | Should -Be @('UTF-8', 'UTF-16')
+            foreach ($hit in $actual) {
+                $hit.Matches.Count | Should -Be 1
+                $hit.Matches[0].Value | Should -Be 'needle'
+                $hit.Matches[0].Groups[1].Value | Should -Be 'e'
+                $hit.Line.Substring($hit.Matches[0].Index, $hit.Matches[0].Length) | Should -BeExactly $hit.Matches[0].Value
+            }
+
+            $simple = Select-String -Path $binaryFile -Pattern 'needle' -SimpleMatch -IncludeBinary
+            $simple.Count | Should -Be 2
+            $simple | ForEach-Object { $_.Matches.Count | Should -Be 0 }
+        }
+
+        It "Should fill Matches with the text as stored, and let a lookbehind see the text before the hit" {
+            $tabFile = Join-Path $TestDrive 'tab.dat'
+            [System.IO.File]::WriteAllBytes($tabFile, [byte[]](0, 0) + [System.Text.Encoding]::UTF8.GetBytes("Copyright`t2024 by x"))
+
+            $actual = Select-String -Path $tabFile -Pattern 'Copyright\s+(\d+)' -IncludeBinary
+            $actual.Line | Should -BeLike '*Copyright.2024*'
+            $actual.Matches[0].Value | Should -BeExactly "Copyright`t2024"
+            $actual.Matches[0].Groups[1].Value | Should -BeExactly '2024'
+
+            $actual = Select-String -Path $tabFile -Pattern '(?<=Copyright\t)20\d\d' -IncludeBinary
+            $actual.Matches[0].Value | Should -BeExactly '2024'
+            $actual.Line.Substring($actual.Matches[0].Index, $actual.Matches[0].Length) | Should -BeExactly '2024'
+        }
+
+        It "Should leave Matches empty rather than wrong when a group depends on text past the snippet" {
+            $farFile = Join-Path $TestDrive 'far.dat'
+            [System.IO.File]::WriteAllBytes($farFile, [byte[]](0, 0) + [System.Text.Encoding]::UTF8.GetBytes('needle' + (' ' * 38) + '2024'))
+
+            # The search sees '2024' in full; the snippet stops 40 characters after the hit, inside it.
+            $actual = Select-String -Path $farFile -Pattern 'needle(?=.{38}(\d+))' -IncludeBinary
+            $actual.Count | Should -Be 1
+            $actual.Matches.Count | Should -Be 0
+        }
+
+        It "Should find a match across a 1 MB read boundary once" {
+            $actual = Select-String -Path $boundaryFile -Pattern 'needle' -SimpleMatch -IncludeBinary
+            $actual.ByteOffset | Should -Be (1MB - 3)
+        }
+
+        It "Should support -Quiet and -List with -IncludeBinary" {
+            Select-String -Path $binaryFile -Pattern 'needle' -IncludeBinary -Quiet | Should -BeTrue
+            (Select-String -Path $binaryFile -Pattern 'needle' -IncludeBinary -List).ByteOffset | Should -Be 7
+        }
+
+        It "Should throw if -SkipBinary and -IncludeBinary are used together" {
+            { Select-String -Path $textFile -Pattern 'needle' -SkipBinary -IncludeBinary } |
+                Should -Throw -ErrorId 'CannotSpecifySkipBinaryWithIncludeBinary,Microsoft.PowerShell.Commands.SelectStringCommand'
+        }
+
+        It "Should find a UTF-8 literal spanning two blocks and show the original text" {
+            $path = Join-Path $TestDrive 'utf8-crossing.bin'
+            $pattern = [string][char]0x754c + [char]0x8a9e
+            $bytes = [byte[]]::new(1MB + 64)
+            $encoded = [System.Text.Encoding]::UTF8.GetBytes($pattern)
+            $encoded.CopyTo($bytes, 32)
+            $encoded.CopyTo($bytes, 1MB - 2)
+            [System.IO.File]::WriteAllBytes($path, $bytes)
+            $hits = @(Select-String -LiteralPath $path -Pattern $pattern -SimpleMatch -IncludeBinary)
+            $hits.ByteOffset | Should -Be @(32, (1MB - 2))
+            $hits[0].Line.Contains($pattern) | Should -BeTrue
+        }
+
+        It "Should not fold individual bytes of non-ASCII UTF-16 code units" {
+            $path = Join-Path $TestDrive 'utf16-case.bin'
+            $bytes = [byte[]](0, 0, 0x41, 0x4e, 0, 0)
+            [System.IO.File]::WriteAllBytes($path, $bytes)
+            Select-String -LiteralPath $path -Pattern ([string][char]0x4e61) -SimpleMatch -IncludeBinary | Should -BeNullOrEmpty
+        }
+
+        It "Should check exactly 8192 bytes even with multi-byte UTF-8 characters" {
+            $path = Join-Path $TestDrive 'byte-limit.txt'
+            $prefix = ([string][char]0xe9) * 4096
+            $encoding = [System.Text.UTF8Encoding]::new($false)
+            [System.IO.File]::WriteAllText($path, $prefix + [char]0 + 'needle', $encoding)
+            (Select-String -LiteralPath $path -Pattern 'needle' -SkipBinary).Count | Should -Be 1
+            [System.IO.File]::WriteAllText($path, ('a' * 8191) + [char]0 + 'needle', $encoding)
+            Select-String -LiteralPath $path -Pattern 'needle' -SkipBinary | Should -BeNullOrEmpty
+        }
+
+        It "Should preserve early matches for a strict UTF-8 decoder with -SkipBinary" {
+            $path = Join-Path $TestDrive 'strict-utf8.dat'
+            $strict = [System.Text.UTF8Encoding]::new($false, $true)
+            $prefix = $strict.GetBytes('needle' + [char]10 + ('x' * 4100))
+            [System.IO.File]::WriteAllBytes($path, $prefix + [byte[]](255, 10))
+            Select-String -LiteralPath $path -Pattern 'needle' -SkipBinary -Encoding $strict -Quiet -ErrorAction Stop | Should -BeTrue
+            (Select-String -LiteralPath $path -Pattern 'needle' -SkipBinary -Encoding $strict -List -ErrorAction Stop).LineNumber | Should -Be 1
+        }
+
+        It "Should preserve file order when binary matches overflow the worker limit" {
+            $paths = @($textFile, $binaryFile, $bomFile)
+            [System.Management.Automation.Internal.InternalTestHooks]::SetTestHook('SelectStringMaxHeldMatches', 1)
+            try {
+                $actual = @(Select-String -LiteralPath $paths -Pattern 'needle' -SimpleMatch -IncludeBinary)
+            }
+            finally {
+                [System.Management.Automation.Internal.InternalTestHooks]::SetTestHook('SelectStringMaxHeldMatches', 0)
+            }
+
+            $actual.Filename | Should -Be @('a-text.txt', 'b-binary.dat', 'b-binary.dat', 'c-utf16-bom.txt')
+            $actual[1].ByteOffset | Should -Be 7
+            $actual[2].Encoding | Should -Be 'UTF-16'
         }
     }
 
