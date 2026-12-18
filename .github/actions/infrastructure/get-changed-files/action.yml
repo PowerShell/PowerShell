@@ -6,7 +6,7 @@ inputs:
     required: false
     default: ''
   event-types:
-    description: 'Comma-separated list of event types to support (pull_request, push)'
+    description: 'Comma-separated list of event types to support (pull_request, push, workflow_dispatch, schedule)'
     required: false
     default: 'pull_request'
 outputs:
@@ -74,6 +74,17 @@ runs:
             changedFiles = comparison.files
               .filter(file => file.status === 'added' || file.status === 'modified' || file.status === 'renamed')
               .map(file => file.filename);
+
+          } else if (eventTypes.includes(context.eventName)) {
+            console.log(`Getting all tracked files for ${context.eventName}`);
+
+            const { execFileSync } = require('child_process');
+            changedFiles = execFileSync('git', ['ls-files'], {
+              cwd: process.env.GITHUB_WORKSPACE,
+              encoding: 'utf8'
+            })
+              .split('\n')
+              .filter(Boolean);
 
           } else {
             core.setFailed(`Unsupported event type: ${context.eventName}. Supported types: ${eventTypes.join(', ')}`);
