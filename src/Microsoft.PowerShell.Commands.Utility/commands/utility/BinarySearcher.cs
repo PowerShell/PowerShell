@@ -6,6 +6,7 @@
 using System;
 using System.Buffers;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -26,6 +27,7 @@ namespace Microsoft.PowerShell.Commands
         private readonly bool _caseSensitive;
         private readonly byte[][] _utf8;
         private readonly byte[][] _utf16;
+        private readonly int _prefix;
         private readonly int _overlap;
         private readonly bool _wholeInput;
 
@@ -34,17 +36,23 @@ namespace Microsoft.PowerShell.Commands
             _regexes = regexes;
             _caseSensitive = caseSensitive;
 
-            // Only plain ASCII regex literals have a known width and no dependencies on surrounding
-            // text here. In particular, no finite overlap can preserve arbitrary lookarounds or anchors.
-            _wholeInput = regexes != null && Array.Exists(patterns, static p => !Ascii.IsValid(p) || Regex.Escape(p) != p);
-            if (_wholeInput)
-            {
-                return;
-            }
-
             int longest = 0;
             foreach (string pattern in patterns)
             {
+                if (regexes != null)
+                {
+                    int context = GetRegexContext(pattern);
+                    if (context < 0)
+                    {
+                        // All patterns must share a view so the first hit and output order remain global.
+                        _prefix = 0;
+                        _wholeInput = true;
+                        return;
+                    }
+
+                    _prefix = Math.Max(_prefix, context);
+                }
+
                 longest = Math.Max(longest, pattern.Length * 2);
             }
 
@@ -58,7 +66,7 @@ namespace Microsoft.PowerShell.Commands
                 }
             }
 
-            _overlap = Math.Max(longest - 1, 0);
+            _overlap = Math.Max(longest - 1, _prefix);
         }
 
         /// <summary>
@@ -72,20 +80,23 @@ namespace Microsoft.PowerShell.Commands
             }
 
             int piece = _wholeInput ? (int)length : Piece;
-            int capacity = (int)Math.Min(length, (long)piece + _overlap);
-            bool pooled = !NeedsWholeFile(length);
+            int capacity = (int)Math.Min(length, (long)piece + _prefix + _overlap);
+
+            bool useScratch = CanUseScratch(firstOnly);
+
+            // Pool both buffers for common first-hit searches. When we also need whole-file strings,
+            // retaining a large byte buffer slowed down match enumeration on Linux.
+            bool pooled = capacity <= 4 * Piece && (useScratch || !NeedsWholeFile(length));
             byte[] buffer = pooled ? ArrayPool<byte>.Shared.Rent(capacity) : GC.AllocateUninitializedArray<byte>(capacity);
             char[] scratch = null;
             try
             {
-                // The first nonempty match needs no Match object when there are no captures to verify.
-                // Reuse the same decoding space for all three views and all subsequent blocks.
-                if (firstOnly && _regexes != null && Array.TrueForAll(_regexes, static r => r.GetGroupNumbers().Length == 1))
+                if (useScratch)
                 {
                     scratch = pooled ? ArrayPool<char>.Shared.Rent(capacity) : GC.AllocateUninitializedArray<char>(capacity);
                 }
 
-                foreach (BinaryHit hit in SearchBlocks(handle, length, buffer, scratch, capacity, piece, firstOnly, token))
+                foreach (BinaryHit hit in SearchBlocks(handle, length, buffer, scratch, piece, firstOnly, token))
                 {
                     yield return hit;
                 }
@@ -118,6 +129,87 @@ namespace Microsoft.PowerShell.Commands
         }
 
         internal bool NeedsWholeFile(long length) => _wholeInput && length > Piece;
+
+        // Return a conservative byte bound on either side of a possible match start, or -1 for whole input.
+        // Count even syntax as characters, sum alternatives, and include lookarounds in the bound. A repeat
+        // of a group can repeat everything counted so far. Overestimates only cost extra context.
+        private static int GetRegexContext(string pattern)
+        {
+            if (Ascii.IsValid(pattern) && Regex.Escape(pattern) == pattern)
+            {
+                return 0;
+            }
+
+            long bound = pattern.Length;
+            for (int i = 0; i < pattern.Length; i++)
+            {
+                if (NeedsWholeInput(pattern.AsSpan(i)))
+                {
+                    return -1;
+                }
+
+                if (pattern[i] == '\\')
+                {
+                    // Escaped punctuation is literal. Counting the rest of an escape can only add context.
+                    i++;
+                }
+                else if (pattern[i] == '{')
+                {
+                    bound = IncludeRepeat(pattern, i, bound);
+                    if (bound < 0)
+                    {
+                        return -1;
+                    }
+                }
+
+                // Keep each side within a block. Leave room for a surrogate pair and a final newline.
+                if (bound > (Piece / 2) - 2)
+                {
+                    return -1;
+                }
+            }
+
+            return ((int)bound + 2) * 2;
+        }
+
+        private static bool NeedsWholeInput(ReadOnlySpan<char> token)
+        {
+            // Reject unbounded repeats, backreferences (including \<name> and \'name'), \G, and
+            // control escapes that consume another character. Only allow known group openers.
+            // Options and comments can otherwise change the interpretation of later characters.
+            return token[0] switch
+            {
+                '*' or '+' => true,
+                '\\' => token.Length < 2 || token[1] is 'G' or 'k' or '<' or '\'' or 'c' or (>= '1' and <= '9'),
+                '(' when token.Length >= 3 && token[1] == '?' => token[2] is not (':' or '=' or '!' or '<' or '>' or '\''),
+                _ => false,
+            };
+        }
+
+        private static long IncludeRepeat(string pattern, int index, long bound)
+        {
+            ReadOnlySpan<char> repeat = pattern.AsSpan(index + 1);
+            if (repeat.IsEmpty || !char.IsAsciiDigit(repeat[0]))
+            {
+                return bound;
+            }
+
+            int end = repeat.IndexOf('}');
+            if (end < 0)
+            {
+                return -1;
+            }
+
+            repeat = repeat.Slice(0, end);
+            ReadOnlySpan<char> upper = repeat.Slice(repeat.IndexOf(',') + 1);
+            if (!int.TryParse(upper, NumberStyles.None, CultureInfo.InvariantCulture, out int max))
+            {
+                return -1;
+            }
+
+            // Do not shrink the bound for a zero-count group. The prefix before it still matters.
+            return index > 0 && pattern[index - 1] == ')' ? bound * Math.Max(1, max) : bound + max;
+        }
 
         // Letters A to Z match either case; every other byte must be equal.
         private static int IndexOfAsciiIgnoreCase(ReadOnlySpan<byte> span, byte[] needle, bool utf16)
@@ -215,22 +307,30 @@ namespace Microsoft.PowerShell.Commands
             pending.Enqueue(match, new BinaryHit(offset + at, length, view == 0 ? "UTF-8" : "UTF-16", p, GroupSpans(match)));
         }
 
-        private IEnumerable<BinaryHit> SearchBlocks(SafeFileHandle handle, long length, byte[] buffer, char[] scratch, int capacity, int piece, bool firstOnly, CancellationToken token)
+        // A first hit without captures needs no Match object. Reuse decoding space across all views and blocks.
+        private bool CanUseScratch(bool firstOnly) =>
+            firstOnly && _regexes != null && Array.TrueForAll(_regexes, static r => r.GetGroupNumbers().Length == 1);
+
+        private IEnumerable<BinaryHit> SearchBlocks(SafeFileHandle handle, long length, byte[] buffer, char[] scratch, int piece, bool firstOnly, CancellationToken token)
         {
             var pending = new PriorityQueue<Match, BinaryHit>(HitOrder.Instance);
             long[] resume = _regexes != null && length > piece ? new long[3 * _regexes.Length] : null;
-            for (long offset = 0; offset < length; offset += piece)
+            for (long block = 0; block < length; block += piece)
             {
-                int want = (int)Math.Min(capacity, length - offset);
+                // Context is visible to the regex but only starts in this block may produce hits.
+                // Both block and prefix are even, so the UTF-16 views retain their alignment.
+                int prefix = (int)Math.Min(block, _prefix);
+                long offset = block - prefix;
+                int want = (int)Math.Min((long)prefix + piece + _overlap, length - offset);
                 int got = ReadBlock(handle, offset, buffer, want, token);
-                int own = Math.Min(piece, got);
+                int own = Math.Min(piece + prefix, got);
                 if (_regexes == null)
                 {
                     StartLiterals(buffer.AsSpan(0, got), own, offset, pending, firstOnly);
                 }
                 else
                 {
-                    StartRegexes(buffer, scratch, got, own, offset, resume, pending, token);
+                    StartRegexes(buffer, scratch, got, prefix, own, offset, resume, pending, token);
                 }
 
                 while (pending.TryDequeue(out Match match, out BinaryHit hit))
@@ -295,7 +395,7 @@ namespace Microsoft.PowerShell.Commands
             }
         }
 
-        private void StartRegexes(byte[] buffer, char[] scratch, int got, int own, long offset, long[] resume, PriorityQueue<Match, BinaryHit> pending, CancellationToken token)
+        private void StartRegexes(byte[] buffer, char[] scratch, int got, int prefix, int own, long offset, long[] resume, PriorityQueue<Match, BinaryHit> pending, CancellationToken token)
         {
             for (int view = 0; view < 3; view++)
             {
@@ -303,7 +403,8 @@ namespace Microsoft.PowerShell.Commands
                 int shift = view == 2 ? 1 : 0;
                 int unit = view == 0 ? 1 : 2;
                 int count = (got - shift) / unit;
-                if (count <= 0)
+                int first = prefix / unit;
+                if (count <= first)
                 {
                     continue;
                 }
@@ -312,7 +413,7 @@ namespace Microsoft.PowerShell.Commands
                 if (scratch != null)
                 {
                     int decoded = decoder.GetChars(buffer.AsSpan(shift, count * unit), scratch);
-                    QueueFirstMatches(scratch.AsSpan(0, decoded), unit, shift, own, offset, pending, token);
+                    QueueFirstMatches(scratch.AsSpan(0, decoded), unit, shift, first, own, offset, pending, token);
                     continue;
                 }
 
@@ -320,7 +421,7 @@ namespace Microsoft.PowerShell.Commands
                 for (int p = 0; p < _regexes.Length; p++)
                 {
                     long from = resume?[(3 * p) + view] ?? 0;
-                    int start = (int)(Math.Max(0, from - offset - shift) / unit);
+                    int start = (int)Math.Max(first, (from - offset - shift) / unit);
                     if (start < text.Length)
                     {
                         QueueRegex(_regexes[p].Match(text, start), view, p, own, offset, resume, pending, token);
@@ -329,11 +430,11 @@ namespace Microsoft.PowerShell.Commands
             }
         }
 
-        private void QueueFirstMatches(ReadOnlySpan<char> text, int unit, int shift, int own, long offset, PriorityQueue<Match, BinaryHit> pending, CancellationToken token)
+        private void QueueFirstMatches(ReadOnlySpan<char> text, int unit, int shift, int first, int own, long offset, PriorityQueue<Match, BinaryHit> pending, CancellationToken token)
         {
             for (int p = 0; p < _regexes.Length; p++)
             {
-                foreach (ValueMatch match in _regexes[p].EnumerateMatches(text))
+                foreach (ValueMatch match in _regexes[p].EnumerateMatches(text, first))
                 {
                     token.ThrowIfCancellationRequested();
                     if (match.Length == 0)

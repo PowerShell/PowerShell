@@ -965,6 +965,83 @@ Describe "Select-String" -Tags "CI" {
             $allocated | Should -BeLessThan 2MB
         }
 
+        It "Should stream bounded patterns across multiple blocks with <View>" -TestCases @(
+            @{ View = 'single-byte'; Unit = 1; Shift = 0 }
+            @{ View = 'UTF-16LE even'; Unit = 2; Shift = 0 }
+            @{ View = 'UTF-16LE odd'; Unit = 2; Shift = 1 }
+        ) {
+            param($View, $Unit, $Shift)
+
+            $file = Join-Path $TestDrive 'bounded.bin'
+            $bytes = [byte[]]::new(2MB + 128)
+            $encoding = if ($Unit -eq 1) { [Text.Encoding]::ASCII } else { [Text.Encoding]::Unicode }
+            $first = 1MB + $Shift
+            $second = 2MB + $Shift
+            foreach ($at in @($first, $second)) {
+                $encoding.GetBytes('xabababz').CopyTo($bytes, $at - $Unit)
+            }
+            [IO.File]::WriteAllBytes($file, $bytes)
+
+            $options = @{ LiteralPath = $file; IncludeBinary = $true; Pattern = '(?<=x)((?:a[b-d]){2,3})(?=z)' }
+            $hits = Select-String @options
+            $hits.ByteOffset | Should -Be @($first, $second)
+            $hits[1].Matches[0].Groups[1].Value | Should -BeExactly 'ababab'
+            (Select-String @options -List).ByteOffset | Should -Be $first
+            $options.Pattern = '(?<=x)(?:ab){3}(?=z)'
+            (Select-String @options -List).ByteOffset | Should -Be $first
+            Select-String @options -Quiet | Should -BeTrue
+
+            $options.Pattern = 'x(?:ab){2}|ab'
+            (Select-String @options).ByteOffset | Should -Be @(
+                ($first - $Unit), ($first + (4 * $Unit)), ($second - $Unit), ($second + (4 * $Unit))
+            )
+        }
+
+        It "Should keep whole-file state for contiguous matches and unbounded lookaheads" {
+            $file = Join-Path $TestDrive 'whole-input.bin'
+            $bytes = [byte[]]::new(2MB + 9)
+            $bytes[11] = 65
+            $bytes[1MB] = 65
+            $bytes[-1] = 90
+            [IO.File]::WriteAllBytes($file, $bytes)
+
+            Select-String -LiteralPath $file -IncludeBinary -Pattern '\GA' | Should -BeNullOrEmpty
+            $hits = Select-String -LiteralPath $file -IncludeBinary -Pattern 'A(?=.*Z\z)'
+            $hits.ByteOffset | Should -Be @(11, 1MB)
+        }
+
+        It "Should preserve long UTF-16LE backreferences across blocks" {
+            $file = Join-Path $TestDrive 'backreferences.bin'
+            $bytes = [byte[]]::new(2MB + 1024)
+            [Text.Encoding]::Unicode.GetBytes('a' * 512).CopyTo($bytes, 2MB - 2)
+            [IO.File]::WriteAllBytes($file, $bytes)
+
+            foreach ($pattern in @('(?<word>a{256})\<word>', "(?<word>a{256})\'word'", '(?<word>a{256})\k<word>', '(a{256})\1')) {
+                $hit = Select-String -LiteralPath $file -IncludeBinary -Pattern $pattern
+                $hit.ByteOffset | Should -Be (2MB - 2)
+                $hit.Matches[0].Groups[1].Length | Should -Be 256
+            }
+        }
+
+        It "Should avoid allocating the entire binary on a warm -List search for <Pattern>" -TestCases @(
+            @{ Pattern = '(?<=x)nee[dl]{2}e'; Size = 8MB }
+            @{ Pattern = 'ne+dle'; Size = 4MB }
+        ) {
+            param($Pattern, $Size)
+
+            $file = Join-Path $TestDrive 'early-binary-hit.bin'
+            $bytes = [byte[]]::new($Size)
+            [Text.Encoding]::ASCII.GetBytes('xneedle').CopyTo($bytes, 10)
+            [IO.File]::WriteAllBytes($file, $bytes)
+            $options = @{ LiteralPath = $file; Pattern = $Pattern; IncludeBinary = $true; List = $true }
+            $null = Select-String @options
+            $before = [GC]::GetAllocatedBytesForCurrentThread()
+            $hit = Select-String @options
+            $allocated = [GC]::GetAllocatedBytesForCurrentThread() - $before
+            $hit.ByteOffset | Should -Be 11
+            $allocated | Should -BeLessThan 2MB
+        }
+
         It "Should skip empty regex hits and preserve captures with -List" {
             $hit = Select-String -LiteralPath $binaryFile -Pattern '(?=x)|ne(e)dle' -IncludeBinary -List
             $hit.ByteOffset | Should -Be 7
