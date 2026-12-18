@@ -1,0 +1,67 @@
+# Copyright (c) Microsoft Corporation.
+# Licensed under the MIT License.
+
+name: Comment PR coverage
+
+on:
+  # Required for fork-PR comments: only default-branch code runs; artifacts are read as data.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows: [PR-CI]
+    types: [completed]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: coverage-comment-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
+jobs:
+  comment:
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion != 'cancelled' &&
+      (startsWith(github.repository_owner, 'azure') || github.repository_owner == 'PowerShell')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
+    steps:
+      # Never check out PR code in this write-enabled workflow.
+      - name: Checkout trusted publishing code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - name: Locate this attempt's coverage report
+        id: report
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const run = context.payload.workflow_run;
+            const artifacts = await github.paginate(github.rest.actions.listWorkflowRunArtifacts, {
+              ...context.repo, run_id: run.id, per_page: 100
+            });
+            const name = `codecoverage-report-${run.run_attempt}`;
+            const available = artifacts.some(artifact => artifact.name === name && !artifact.expired);
+            core.setOutput('available', available);
+            if (!available) core.info(`Skipping comment: ${name} was not produced by this attempt.`);
+      - name: Download completed coverage report
+        if: steps.report.outputs.available == 'true'
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: codecoverage-report-${{ github.event.workflow_run.run_attempt }}
+          path: ${{ runner.temp }}/coverage-comment
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+      - name: Update coverage comment
+        if: steps.report.outputs.available == 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          Import-Module ./tools/codecoverage.psm1
+          $event = Get-Content -LiteralPath $env:GITHUB_EVENT_PATH -Raw | ConvertFrom-Json
+          Publish-CodeCoverageComment -ReportDirectory "$env:RUNNER_TEMP/coverage-comment" `
+            -RunId $event.workflow_run.id -RunAttempt $event.workflow_run.run_attempt
