@@ -1443,12 +1443,25 @@ namespace System.Management.Automation
                     {
                         // We are warming up the AMSI component in console startup, and that means we initialize AMSI
                         // and create a AMSI session, but don't really scan anything.
+                        //
+                        // Also close the session if nothing has been scanned in it yet. The first AmsiCloseSession call in
+                        // a process is slow (about 12 ms with Microsoft Defender), and otherwise it happens on the startup
+                        // path when the first pipeline is created, because the Pipeline constructor resets the session.
+                        // An unused session correlates nothing, and the next scan opens a new one. A session that has
+                        // been used by a scan is left alone, so related scans are never split across sessions.
+                        if (!s_amsiSessionUsed && s_amsiContext != IntPtr.Zero && s_amsiSession != IntPtr.Zero)
+                        {
+                            AmsiNativeMethods.AmsiCloseSession(s_amsiContext, s_amsiSession);
+                            s_amsiSession = IntPtr.Zero;
+                        }
+
                         return AmsiNativeMethods.AMSI_RESULT.AMSI_RESULT_NOT_DETECTED;
                     }
 
                     AmsiNativeMethods.AMSI_RESULT result = AmsiNativeMethods.AMSI_RESULT.AMSI_RESULT_CLEAN;
 
                     // Run AMSI content scan
+                    s_amsiSessionUsed = true;
                     int hr;
                     unsafe
                     {
@@ -1609,6 +1622,9 @@ namespace System.Management.Automation
 
         private static IntPtr s_amsiSession = IntPtr.Zero;
 
+        // True once the open session has been passed to AmsiScanBuffer. Guarded by s_amsiLockObject.
+        private static bool s_amsiSessionUsed;
+
         private static readonly bool s_amsiInitFailed = false;
         private static bool s_amsiNotifyFailed = false;
         private static readonly object s_amsiLockObject = new object();
@@ -1636,6 +1652,7 @@ namespace System.Management.Automation
                         {
                             AmsiNativeMethods.AmsiCloseSession(s_amsiContext, s_amsiSession);
                             s_amsiSession = IntPtr.Zero;
+                            s_amsiSessionUsed = false;
                         }
                     }
                 }
