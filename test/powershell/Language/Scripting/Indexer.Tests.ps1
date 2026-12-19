@@ -7,6 +7,14 @@ Describe 'Tests for indexers' -Tags "CI" {
         $hashtable["Hello"] | Should -BeExactly "There"
     }
 
+    It 'Integer dictionary keys can be accessed with dot notation after a null member access' {
+        $nullTarget = $null
+        $nullTarget.1 | Should -BeNullOrEmpty
+
+        $hashtable = @{ 1 = 'Test' }
+        $hashtable.1 | Should -BeExactly 'Test'
+    }
+
     It 'Accessing a Indexed property of a dictionary that does not exist should return $null' {
         $hashtable = @{ "Hello"="There" }
         $hashtable["Hello There"] | Should -BeNullOrEmpty
