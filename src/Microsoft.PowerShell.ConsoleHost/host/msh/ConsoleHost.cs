@@ -21,9 +21,11 @@ using System.Management.Automation.Subsystem.Feedback;
 using System.Management.Automation.Tracing;
 using System.Reflection;
 using System.Runtime;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.PowerShell.Commands;
 using Microsoft.PowerShell.Telemetry;
 #if LEGACYTELEMETRY
@@ -370,6 +372,68 @@ namespace Microsoft.PowerShell
         }
 
         private static readonly CommandLineParameterParser s_cpp = new CommandLineParameterParser();
+
+        private static Task s_ipcNamedPipeServerStartTask;
+
+        /// <summary>
+        /// On the normal console startup path, starts creating the process named pipe server (used by
+        /// Enter-PSHostProcess) on a thread pool thread.
+        /// </summary>
+        /// <remarks>
+        /// The server is created by the static constructor of <see cref="RemoteSessionNamedPipeServer"/>, which
+        /// otherwise runs on the main thread when the first runspace is opened and takes about 10 ms. Running it
+        /// here overlaps that work with the rest of startup. The first runspace open still waits for the static
+        /// constructor to finish, as before.
+        /// This must run after the command line is parsed and logging is initialized: the listener thread logs, and
+        /// on Unix the logging configuration depends on '-SettingsFile'. Help, '-Version', command line errors and
+        /// the server modes are left alone; server modes create and configure the server themselves.
+        /// </remarks>
+        internal static void StartIPCNamedPipeServerInBackground()
+        {
+            if (s_cpp.AbortStartup || s_cpp.ShowVersion || s_cpp.ServerMode || s_cpp.NamedPipeServerMode
+                || s_cpp.SocketServerMode || s_cpp.SSHServerMode
+#if !UNIX
+                || s_cpp.V2SocketServerMode
+#endif
+                )
+            {
+                return;
+            }
+
+            s_ipcNamedPipeServerStartTask = Task.Run(static () =>
+            {
+                try
+                {
+                    RuntimeHelpers.RunClassConstructor(typeof(RemoteSessionNamedPipeServer).TypeHandle);
+                }
+                catch (TypeInitializationException)
+                {
+                    // The first runspace open hits the same exception on the main thread and reports it there.
+                }
+            });
+        }
+
+        /// <summary>
+        /// Waits for the work started by <see cref="StartIPCNamedPipeServerInBackground"/>.
+        /// </summary>
+        /// <remarks>
+        /// Startup can end before a runspace is opened (for example with an invalid '-ConfigurationFile'). Waiting
+        /// here keeps the process from exiting while the server is being created but before the static constructor
+        /// has registered the ProcessExit handler that disposes it, which on Unix would leave the socket file behind.
+        /// On the normal path the first runspace open has already completed the static constructor, so the task
+        /// has normally finished by now.
+        /// </remarks>
+        internal static void WaitForIPCNamedPipeServerStart()
+        {
+            try
+            {
+                s_ipcNamedPipeServerStartTask?.Wait();
+            }
+            catch (AggregateException)
+            {
+                // Nothing to report at exit; any failure surfaces where the server is used.
+            }
+        }
 
         private static string GetPSExecutableHome()
         {
