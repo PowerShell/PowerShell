@@ -1169,26 +1169,41 @@ namespace System.Management.Automation.Language
             return Expression.Variable(type, string.Create(CultureInfo.InvariantCulture, $"{name}{_tempCounter++}"));
         }
 
-        internal static Type GetTypeConstraintForMethodResolution(ExpressionAst expr)
+        private static ConvertExpressionAst GetConvertForMethodResolution(ExpressionAst expr)
         {
             while (expr is ParenExpressionAst)
             {
                 expr = ((ParenExpressionAst)expr).Pipeline.GetPureExpression();
             }
 
-            ConvertExpressionAst firstConvert = null;
             while (expr is AttributedExpressionAst)
             {
-                if (expr is ConvertExpressionAst && !((ConvertExpressionAst)expr).IsRef())
+                if (expr is ConvertExpressionAst convertExpression && !convertExpression.IsRef())
                 {
-                    firstConvert = (ConvertExpressionAst)expr;
-                    break;
+                    return convertExpression;
                 }
 
                 expr = ((AttributedExpressionAst)expr).Child;
             }
 
-            return firstConvert?.Type.TypeName.GetReflectionType();
+            return null;
+        }
+
+        internal static Type GetTypeConstraintForMethodResolution(ExpressionAst expr)
+        {
+            return GetConvertForMethodResolution(expr)?.Type.TypeName.GetReflectionType();
+        }
+
+        internal static ITypeName GetUnresolvedMethodTargetTypeName(ExpressionAst expr)
+        {
+            ConvertExpressionAst convertExpression = GetConvertForMethodResolution(expr);
+            if (convertExpression == null)
+            {
+                return null;
+            }
+
+            ITypeName typeName = convertExpression.Type.TypeName;
+            return typeName.GetReflectionType() == null ? typeName : null;
         }
 
         internal static PSMethodInvocationConstraints CombineTypeConstraintForMethodResolution(Type targetType, Type argType)
@@ -1204,16 +1219,18 @@ namespace System.Management.Automation.Language
         internal static PSMethodInvocationConstraints CombineTypeConstraintForMethodResolution(
             Type targetType,
             Type[] argTypes,
-            object[] genericArguments = null)
+            object[] genericArguments = null,
+            ITypeName unresolvedMethodTargetType = null)
         {
             if (targetType is null
+                && unresolvedMethodTargetType is null
                 && (argTypes is null || argTypes.Length == 0)
                 && (genericArguments is null || genericArguments.Length == 0))
             {
                 return null;
             }
 
-            return new PSMethodInvocationConstraints(targetType, argTypes, genericArguments);
+            return new PSMethodInvocationConstraints(targetType, argTypes, genericArguments, unresolvedMethodTargetType);
         }
 
         internal static Expression ConvertValue(TypeConstraintAst typeConstraint, Expression expr)
@@ -6359,6 +6376,9 @@ namespace System.Management.Automation.Language
             }
 
             var targetTypeConstraint = GetTypeConstraintForMethodResolution(invokeMemberExpressionAst.Expression);
+            ITypeName unresolvedMethodTargetType = targetTypeConstraint == null
+                ? GetUnresolvedMethodTargetTypeName(invokeMemberExpressionAst.Expression)
+                : null;
 
             ReadOnlyCollection<ITypeName> genericArguments = invokeMemberExpressionAst.GenericTypeArguments;
             object[] genericTypeArguments = null;
@@ -6372,7 +6392,11 @@ namespace System.Management.Automation.Language
                 }
             }
 
-            return CombineTypeConstraintForMethodResolution(targetTypeConstraint, argumentTypes, genericTypeArguments);
+            return CombineTypeConstraintForMethodResolution(
+                targetTypeConstraint,
+                argumentTypes,
+                genericTypeArguments,
+                unresolvedMethodTargetType);
         }
 
         internal static PSMethodInvocationConstraints GetInvokeMemberConstraints(BaseCtorInvokeMemberExpressionAst invokeMemberExpressionAst)

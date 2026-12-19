@@ -13,6 +13,7 @@ using System.Management.Automation.Internal;
 using System.Management.Automation.Interpreter;
 using System.Management.Automation.Language;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text;
 
 using Microsoft.PowerShell;
@@ -1916,17 +1917,25 @@ namespace System.Management.Automation
         internal PSMethodInvocationConstraints(
             Type methodTargetType,
             Type[] parameterTypes,
-            object[] genericTypeParameters)
+            object[] genericTypeParameters,
+            ITypeName unresolvedMethodTargetType = null)
         {
             MethodTargetType = methodTargetType;
             ParameterTypes = parameterTypes;
             GenericTypeParameters = genericTypeParameters;
+            UnresolvedMethodTargetType = unresolvedMethodTargetType;
         }
 
         /// <remarks>
         /// If <see langword="null"/> then there are no constraints
         /// </remarks>
         public Type MethodTargetType { get; }
+
+        /// <summary>
+        /// Cast type that was not loaded when the script was compiled.
+        /// Resolved when the method is bound.
+        /// </summary>
+        public ITypeName UnresolvedMethodTargetType { get; }
 
         /// <remarks>
         /// If <see langword="null"/> then there are no constraints
@@ -1975,6 +1984,15 @@ namespace System.Management.Automation
                 return false;
             }
 
+            // Identity, not FullName. The method-binder cache is process-wide, and
+            // GetReflectionType resolves a short name with the script's using-namespace
+            // state, then caches that Type on this instance. Two scripts that both cast
+            // to [IFace] under different namespaces must not share a binder.
+            if (!ReferenceEquals(UnresolvedMethodTargetType, other.UnresolvedMethodTargetType))
+            {
+                return false;
+            }
+
             if (!EqualsForCollection(ParameterTypes, other.ParameterTypes))
             {
                 return false;
@@ -2009,7 +2027,15 @@ namespace System.Management.Automation
         }
 
         public override int GetHashCode()
-            => HashCode.Combine(MethodTargetType, ParameterTypes.SequenceGetHashCode(), GenericTypeParameters.SequenceGetHashCode());
+        {
+            int hash = HashCode.Combine(MethodTargetType, ParameterTypes.SequenceGetHashCode(), GenericTypeParameters.SequenceGetHashCode());
+            if (UnresolvedMethodTargetType is not null)
+            {
+                hash = HashCode.Combine(hash, RuntimeHelpers.GetHashCode(UnresolvedMethodTargetType));
+            }
+
+            return hash;
+        }
 
         public override string ToString()
         {
@@ -2019,6 +2045,12 @@ namespace System.Management.Automation
             {
                 sb.Append("this: ");
                 sb.Append(ToStringCodeMethods.Type(MethodTargetType, dropNamespaces: true));
+                separator = " ";
+            }
+            else if (UnresolvedMethodTargetType is not null)
+            {
+                sb.Append("this: ");
+                sb.Append(UnresolvedMethodTargetType.FullName);
                 separator = " ";
             }
 
