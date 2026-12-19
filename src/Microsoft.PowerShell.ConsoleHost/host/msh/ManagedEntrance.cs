@@ -81,8 +81,6 @@ namespace Microsoft.PowerShell
                     ManagedEntranceStrings.ShellBannerPowerShell,
                     PSVersionInfo.GitCommitId);
 
-                ConsoleHost.DefaultInitialSessionState = InitialSessionState.CreateDefault2();
-
                 exitCode = ConsoleHost.Start(
                     bannerText: banner,
                     helpText: ManagedEntranceStrings.UsageHelp,
