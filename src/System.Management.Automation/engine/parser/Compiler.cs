@@ -1169,26 +1169,64 @@ namespace System.Management.Automation.Language
             return Expression.Variable(type, string.Create(CultureInfo.InvariantCulture, $"{name}{_tempCounter++}"));
         }
 
-        internal static Type GetTypeConstraintForMethodResolution(ExpressionAst expr)
+        private static ConvertExpressionAst GetConvertForTargetResolution(ExpressionAst expr)
         {
             while (expr is ParenExpressionAst)
             {
                 expr = ((ParenExpressionAst)expr).Pipeline.GetPureExpression();
             }
 
-            ConvertExpressionAst firstConvert = null;
             while (expr is AttributedExpressionAst)
             {
-                if (expr is ConvertExpressionAst && !((ConvertExpressionAst)expr).IsRef())
+                if (expr is ConvertExpressionAst convertExpr && !convertExpr.IsRef())
                 {
-                    firstConvert = (ConvertExpressionAst)expr;
-                    break;
+                    return convertExpr;
                 }
 
                 expr = ((AttributedExpressionAst)expr).Child;
             }
 
-            return firstConvert?.Type.TypeName.GetReflectionType();
+            return null;
+        }
+
+        internal static Type GetTypeConstraintForMethodResolution(ExpressionAst expr)
+        {
+            return GetConvertForTargetResolution(expr)?.Type.TypeName.GetReflectionType();
+        }
+
+        internal static void GetMemberTargetInterface(
+            ExpressionAst expr,
+            bool @static,
+            out Type targetInterfaceType,
+            out ITypeName unresolvedTargetType)
+        {
+            targetInterfaceType = null;
+            unresolvedTargetType = null;
+
+            if (@static)
+            {
+                return;
+            }
+
+            ConvertExpressionAst convertExpr = GetConvertForTargetResolution(expr);
+            if (convertExpr == null)
+            {
+                return;
+            }
+
+            ITypeName typeName = convertExpr.Type.TypeName;
+            Type resolvedType = typeName.GetReflectionType();
+            if (resolvedType != null)
+            {
+                if (resolvedType.IsInterface)
+                {
+                    targetInterfaceType = resolvedType;
+                }
+
+                return;
+            }
+
+            unresolvedTargetType = typeName;
         }
 
         internal static PSMethodInvocationConstraints CombineTypeConstraintForMethodResolution(Type targetType, Type argType)
@@ -6335,12 +6373,17 @@ namespace System.Management.Automation.Language
             }
 
             var target = CompileExpressionOperand(memberExpressionAst.Expression);
+            GetMemberTargetInterface(
+                memberExpressionAst.Expression,
+                memberExpressionAst.Static,
+                out Type targetInterfaceType,
+                out ITypeName unresolvedTargetType);
 
             // If the ?. operator is used for null conditional check, add the null conditional expression.
             var memberNameAst = memberExpressionAst.Member as StringConstantExpressionAst;
             Expression memberAccessExpr = memberNameAst != null
-                ? DynamicExpression.Dynamic(PSGetMemberBinder.Get(memberNameAst.Value, _memberFunctionType, memberExpressionAst.Static), typeof(object), target)
-                : DynamicExpression.Dynamic(PSGetDynamicMemberBinder.Get(_memberFunctionType, memberExpressionAst.Static), typeof(object), target, Compile(memberExpressionAst.Member));
+                ? DynamicExpression.Dynamic(PSGetMemberBinder.Get(memberNameAst.Value, _memberFunctionType, memberExpressionAst.Static, targetInterfaceType, unresolvedTargetType), typeof(object), target)
+                : DynamicExpression.Dynamic(PSGetDynamicMemberBinder.Get(_memberFunctionType, memberExpressionAst.Static, targetInterfaceType, unresolvedTargetType), typeof(object), target, Compile(memberExpressionAst.Member));
 
             return memberExpressionAst.NullConditional ? GetNullConditionalWrappedExpression(target, memberAccessExpr) : memberAccessExpr;
         }
@@ -6685,11 +6728,16 @@ namespace System.Management.Automation.Language
             temps.Add(targetTemp);
             CachedTarget = targetTemp;
             exprs.Add(Expression.Assign(targetTemp, target));
+            Compiler.GetMemberTargetInterface(
+                MemberExpression.Expression,
+                MemberExpression.Static,
+                out Type targetInterfaceType,
+                out ITypeName unresolvedTargetType);
             var memberNameAst = MemberExpression.Member as StringConstantExpressionAst;
             if (memberNameAst != null)
             {
                 string name = memberNameAst.Value;
-                return DynamicExpression.Dynamic(PSGetMemberBinder.Get(name, compiler._memberFunctionType, MemberExpression.Static), typeof(object), targetTemp);
+                return DynamicExpression.Dynamic(PSGetMemberBinder.Get(name, compiler._memberFunctionType, MemberExpression.Static, targetInterfaceType, unresolvedTargetType), typeof(object), targetTemp);
             }
 
             var propertyExpr = GetPropertyExpr(compiler);
@@ -6697,23 +6745,28 @@ namespace System.Management.Automation.Language
             temps.Add(propertyNameTemp);
             exprs.Add(Expression.Assign(propertyNameTemp, compiler.Compile(MemberExpression.Member)));
             CachedPropertyExpr = propertyNameTemp;
-            return DynamicExpression.Dynamic(PSGetDynamicMemberBinder.Get(compiler._memberFunctionType, MemberExpression.Static), typeof(object), targetTemp, propertyNameTemp);
+            return DynamicExpression.Dynamic(PSGetDynamicMemberBinder.Get(compiler._memberFunctionType, MemberExpression.Static, targetInterfaceType, unresolvedTargetType), typeof(object), targetTemp, propertyNameTemp);
         }
 
         public Expression SetValue(Compiler compiler, Expression rhs)
         {
+            Compiler.GetMemberTargetInterface(
+                MemberExpression.Expression,
+                MemberExpression.Static,
+                out Type targetInterfaceType,
+                out ITypeName unresolvedTargetType);
             var memberNameAst = MemberExpression.Member as StringConstantExpressionAst;
             if (memberNameAst != null)
             {
                 string name = memberNameAst.Value;
                 return DynamicExpression.Dynamic(
-                                            PSSetMemberBinder.Get(name, compiler._memberFunctionType, MemberExpression.Static),
+                                            PSSetMemberBinder.Get(name, compiler._memberFunctionType, MemberExpression.Static, targetInterfaceType, unresolvedTargetType),
                                             typeof(object),
                                             CachedTarget ?? GetTargetExpr(compiler), rhs);
             }
 
             return DynamicExpression.Dynamic(
-                                        PSSetDynamicMemberBinder.Get(compiler._memberFunctionType, MemberExpression.Static),
+                                        PSSetDynamicMemberBinder.Get(compiler._memberFunctionType, MemberExpression.Static, targetInterfaceType, unresolvedTargetType),
                                         typeof(object),
                                         CachedTarget ?? GetTargetExpr(compiler),
                                         CachedPropertyExpr ?? GetPropertyExpr(compiler), rhs);
