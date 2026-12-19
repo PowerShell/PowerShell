@@ -115,6 +115,14 @@ namespace Microsoft.PowerShell.Commands
         private PSDriveInfo _relativeDrive;
         private string _relativeBasePath;
 
+        /// <summary>
+        /// The PowerShell path of the relative base path, as supplied by the user.
+        /// This is tracked separately from <see cref="_relativeBasePath"/>, which holds the
+        /// provider specific path; the provider specific path is not a valid PowerShell path
+        /// for all providers.
+        /// </summary>
+        private string _relativeBasePathPSPath;
+
         #endregion parameter data
 
         private static bool StartsWithRelativePathToken(string path, ProviderInfo provider)
@@ -140,6 +148,13 @@ namespace Microsoft.PowerShell.Commands
         {
             if (!string.IsNullOrEmpty(RelativeBasePath))
             {
+                // Keep the PowerShell path as it was supplied by the user. The provider
+                // specific path that is resolved below cannot be used to change the current
+                // location because it is not a valid PowerShell path for all providers; for
+                // example the registry provider returns a path such as
+                // 'HKEY_CURRENT_USER\Software\Foo', which is resolved as a relative path.
+                _relativeBasePathPSPath = RelativeBasePath;
+
                 try
                 {
                     _relativeBasePath = SessionState.Internal.Globber.GetProviderPath(RelativeBasePath, CmdletProviderContext, out _, out _relativeDrive);
@@ -196,14 +211,17 @@ namespace Microsoft.PowerShell.Commands
                 Collection<PathInfo> result = null;
                 try
                 {
-                    if (MyInvocation.BoundParameters.ContainsKey("RelativeBasePath"))
+                    if (MyInvocation.BoundParameters.ContainsKey("RelativeBasePath") && !string.IsNullOrEmpty(_relativeBasePathPSPath))
                     {
                         // Pushing and popping the location is done because GetResolvedPSPathFromPSPath uses the current path to resolve relative paths.
                         // It's important that we pop the location before writing an object to the pipeline to avoid affecting downstream commands.
                         try
                         {
                             SessionState.Path.PushCurrentLocation(string.Empty);
-                            _ = SessionState.Path.SetLocation(_relativeBasePath);
+                            // The location is changed to the PowerShell path of the base path; the
+                            // provider specific path cannot be used here because it is not a valid
+                            // PowerShell path for all providers.
+                            _ = SessionState.Path.SetLocation(_relativeBasePathPSPath);
                             result = SessionState.Path.GetResolvedPSPathFromPSPath(path, CmdletProviderContext);
                         }
                         finally
