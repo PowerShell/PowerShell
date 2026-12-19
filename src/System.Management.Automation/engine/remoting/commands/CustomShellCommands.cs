@@ -1106,7 +1106,9 @@ else
                     SecurityElement.Escape(sddl));
             }
 
-            string architectureParameter = string.Empty;
+            string architectureParameter = string.Format(CultureInfo.InvariantCulture,
+                architectureAttribFormat,
+                Environment.Is64BitProcess ? "64" : "32");
             if (!string.IsNullOrEmpty(ProcessorArchitecture))
             {
                 string tempValue = "32";
