@@ -241,6 +241,26 @@ Describe "Native Command Processor" -tags "Feature" {
             $ps.Dispose()
         }
     }
+
+    It 'Reports the directory error when the current location is too long to start a process in' -Skip:(!$IsWindows) {
+        # 'CreateProcess' rejects a working directory this long with ERROR_DIRECTORY (267).
+        # The ShellExecute fallback must not be used: it would run the program in another directory and not wait for it.
+        $longDir = $TestDrive
+        while ($longDir.Length -lt 260) {
+            $longDir = Join-Path $longDir ('a' * 100)
+        }
+        $null = New-Item -ItemType Directory -Path $longDir -Force
+
+        Push-Location -LiteralPath $longDir
+        try {
+            $err = { $null = cmd /c echo ok } | Should -Throw -ErrorId 'NativeCommandFailed' -PassThru
+            $err.Exception.InnerException | Should -BeOfType System.ComponentModel.Win32Exception
+            $err.Exception.InnerException.NativeErrorCode | Should -Be 267
+        }
+        finally {
+            Pop-Location
+        }
+    }
 }
 
 Describe "Open a text file with NativeCommandProcessor" -tags @("Feature", "RequireAdminOnWindows") {
