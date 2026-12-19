@@ -433,6 +433,18 @@ namespace System.Management.Automation
             private string _debug = "\x1b[33;1m";
 
             /// <summary>
+            /// Gets or sets the style for information messages.
+            /// </summary>
+            public string Information
+            {
+                get => _information;
+                set => _information = ValidateNoContent(value);
+            }
+
+            // Information output is unstyled by default to preserve existing behavior.
+            private string _information = string.Empty;
+
+            /// <summary>
             /// Gets or sets the style for rendering feedback provider names.
             /// </summary>
             public string FeedbackName

@@ -857,7 +857,17 @@ namespace System.Management.Automation
                         }
                         else
                         {
-                            CBhost.InternalUI.WriteLine(record.ToString());
+                            string message = record.ToString();
+                            if (CBhost.InternalUI.SupportsVirtualTerminal)
+                            {
+                                string style = PSHostUserInterface.GetFormatStyleString(PSHostUserInterface.FormatStyle.Information);
+                                if (!string.IsNullOrEmpty(style))
+                                {
+                                    message = style + message + PSStyle.Instance.Reset;
+                                }
+                            }
+
+                            CBhost.InternalUI.WriteLine(message);
                         }
                     }
                 }

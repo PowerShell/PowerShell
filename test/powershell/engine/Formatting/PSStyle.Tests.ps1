@@ -32,6 +32,7 @@ Describe 'Tests for $PSStyle automatic variable' -Tag 'CI' {
             Debug = "`e[33;1m"
             Verbose = "`e[33;1m"
             Warning = "`e[33;1m"
+            Information = ''
         }
 
         $foregroundDefaults = @{
@@ -91,6 +92,31 @@ Describe 'Tests for $PSStyle automatic variable' -Tag 'CI' {
 
     It '$PSStyle default view includes AutoSizeDefaultFormatting' {
         $PSStyle | Out-String | Should -Match 'AutoSizeDefaultFormatting'
+    }
+
+    It '$PSStyle default view includes Formatting.Information' {
+        $PSStyle | Out-String | Should -Match 'Formatting\.Information'
+    }
+
+    It '$PSStyle.Formatting default view includes Information' {
+        $PSStyle.Formatting | Out-String | Should -Match 'Information'
+    }
+
+    It 'GetFormatStyleString returns the Information style' {
+        $old = $PSStyle.Formatting.Information
+        $oldRender = $PSStyle.OutputRendering
+
+        try {
+            $PSStyle.OutputRendering = 'Ansi'
+            $PSStyle.Formatting.Information = $PSStyle.Foreground.Cyan
+            [System.Management.Automation.Host.PSHostUserInterface]::GetFormatStyleString(
+                [System.Management.Automation.Host.PSHostUserInterface+FormatStyle]::Information
+            ) | Should -BeExactly $PSStyle.Foreground.Cyan
+        }
+        finally {
+            $PSStyle.Formatting.Information = $old
+            $PSStyle.OutputRendering = $oldRender
+        }
     }
 
     It '$PSStyle has correct defaults for style <key>' -TestCases (Get-TestCases $styleDefaults) {
@@ -249,6 +275,7 @@ Describe 'Tests for $PSStyle automatic variable' -Tag 'CI' {
         @{ Member = 'Formatting'; Submember = 'Warning' }
         @{ Member = 'Formatting'; Submember = 'Verbose' }
         @{ Member = 'Formatting'; Submember = 'Debug' }
+        @{ Member = 'Formatting'; Submember = 'Information' }
         @{ Member = 'Progress'; Submember = 'Style' }
         @{ Member = 'FileInfo'; Submember = 'Directory' }
         @{ Member = 'FileInfo'; Submember = 'SymbolicLink' }
