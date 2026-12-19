@@ -845,12 +845,13 @@ namespace System.Management.Automation
             CommandInfo commandInfo,
             bool dontSearchOnRemoteComputer,
             Dictionary<Ast, Token[]> scriptBlockTokenCache,
+            bool includeUnknownSections,
             out string helpFile,
             out string helpUriFromDotLink)
         {
             helpUriFromDotLink = null;
 
-            var commentTokens = HelpCommentsParser.GetHelpCommentTokens(AstInternal, scriptBlockTokenCache);
+            var commentTokens = HelpCommentsParser.GetHelpCommentTokens(AstInternal, scriptBlockTokenCache, includeUnknownSections);
             if (commentTokens != null)
             {
                 return HelpCommentsParser.CreateFromComments(
@@ -859,6 +860,7 @@ namespace System.Management.Automation
                     commentTokens.Item1,
                     commentTokens.Item2,
                     dontSearchOnRemoteComputer,
+                    includeUnknownSections,
                     out helpFile,
                     out helpUriFromDotLink);
             }
