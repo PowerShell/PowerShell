@@ -292,6 +292,14 @@ namespace Microsoft.PowerShell.Commands
 
         private void CleanUp()
         {
+            if (_sw != null)
+            {
+                // StreamWriter.Dispose() flushes and disposes the underlying stream,
+                // so it must be disposed before the stream itself.
+                _sw.Dispose();
+                _sw = null;
+            }
+
             if (_fs != null)
             {
                 _fs.Dispose();
@@ -314,7 +322,9 @@ namespace Microsoft.PowerShell.Commands
         /// <summary>
         /// Stream writer used to write to file.
         /// </summary>
+#pragma warning disable CA2213 // Disposable fields should be disposed - disposed in CleanUp(), which is reached from InternalDispose()
         private StreamWriter _sw = null;
+#pragma warning restore CA2213 // https://github.com/PowerShell/PowerShell/issues/15803
 
         /// <summary>
         /// Indicate whether the ProcessRecord method was executed.

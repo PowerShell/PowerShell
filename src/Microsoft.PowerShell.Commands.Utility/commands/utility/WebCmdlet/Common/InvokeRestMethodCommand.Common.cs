@@ -366,7 +366,9 @@ namespace Microsoft.PowerShell.Commands
                 _cancellationToken = cancellationToken;
             }
 
+#pragma warning disable CA2213 // Disposable fields should be disposed - owned and disposed by the caller's HttpResponseMessage
             private readonly Stream _baseStream;
+#pragma warning restore CA2213 // https://github.com/PowerShell/PowerShell/issues/15803
             private readonly MemoryStream _streamBuffer;
             private readonly byte[] _copyBuffer;
             private readonly TimeSpan _perReadTimeout;

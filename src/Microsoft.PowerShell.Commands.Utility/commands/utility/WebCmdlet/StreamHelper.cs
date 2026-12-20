@@ -188,6 +188,12 @@ namespace Microsoft.PowerShell.Commands
         /// </summary>
         protected override void Dispose(bool disposing)
         {
+            if (disposing)
+            {
+                // Dispose the original response stream along with this memory stream.
+                _originalStreamToProxy?.Dispose();
+            }
+
             base.Dispose(disposing);
         }
 
