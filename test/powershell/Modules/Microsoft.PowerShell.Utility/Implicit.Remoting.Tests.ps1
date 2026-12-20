@@ -10,6 +10,62 @@ $PSDefaultParameterValues["it:skip"] = $skipTest
 
 try
 {
+    Describe "Import-PSSession in ConstrainedLanguage mode" -Tags 'CI' {
+
+        BeforeEach {
+            # The session is never opened; the tests only exercise the up-front language mode check.
+            $rr = [runspacefactory]::CreateRunspace([System.Management.Automation.Runspaces.NamedPipeConnectionInfo]::new($PID))
+            $session = [System.Management.Automation.Runspaces.PSSession]::Create($rr, 'Test', $null)
+        }
+
+        AfterEach {
+            $rr.Dispose()
+        }
+
+        It "Fails with a clear error instead of an index error" -Skip:$false {
+            $rs = [runspacefactory]::CreateRunspace()
+            $rs.Open()
+            $rs.SessionStateProxy.LanguageMode = 'ConstrainedLanguage'
+            $ps = [powershell]::Create($rs)
+            try {
+                $null = $ps.AddCommand('Import-PSSession').AddParameter('Session', $session)
+                # $ps.Invoke() surfaces the terminating error as MethodInvocationException -> CmdletInvocationException.
+                $e = { $ps.Invoke() } | Should -Throw -ErrorId 'CmdletInvocationException' -PassThru
+                $e.Exception.InnerException.ErrorRecord.FullyQualifiedErrorId | Should -BeExactly 'ImportPSSessionNotSupportedInConstrainedLanguage,Microsoft.PowerShell.Commands.ImportPSSessionCommand'
+            }
+            finally {
+                $ps.Dispose()
+                $rs.Dispose()
+            }
+        }
+
+        It "Does not block Import-PSSession in FullLanguage mode" -Skip:$false {
+            $rs = [runspacefactory]::CreateRunspace()
+            $rs.Open()
+            $ps = [powershell]::Create($rs)
+            try {
+                $null = $ps.AddCommand('Import-PSSession').AddParameter('Session', $session)
+                $errorIds = @()
+                try {
+                    $null = $ps.Invoke()
+                }
+                catch {
+                    # Fails for other reasons because the session is never opened.
+                    $errorIds += $_.Exception.InnerException.ErrorRecord.FullyQualifiedErrorId
+                }
+                $errorIds += $ps.Streams.Error.FullyQualifiedErrorId
+                # Prove an error was actually captured so the next assertion cannot pass vacuously.
+                $errorIds = $errorIds | Where-Object { $_ }
+                $errorIds | Should -Not -BeNullOrEmpty
+                $errorIds | Should -Not -Contain 'ImportPSSessionNotSupportedInConstrainedLanguage,Microsoft.PowerShell.Commands.ImportPSSessionCommand'
+            }
+            finally {
+                $ps.Dispose()
+                $rs.Dispose()
+            }
+        }
+    }
+
     Describe "Implicit remoting and CIM cmdlets with AllSigned and Restricted policy" -tags "Feature","RequireAdminOnWindows" {
 
         BeforeAll {
