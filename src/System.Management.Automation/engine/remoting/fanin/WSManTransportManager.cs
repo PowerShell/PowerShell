@@ -2534,7 +2534,7 @@ namespace System.Management.Automation.Remoting.Client
 
         #region Dispose / Destructor pattern
 
-        [SuppressMessage("Microsoft.Usage", "CA2213:DisposableFieldsShouldBeDisposed")]
+        [SuppressMessage("Microsoft.Usage", "CA2213:DisposableFieldsShouldBeDisposed", Justification = "Disposable fields are disposed by CloseSessionAndClearResources() or DisposeWSManAPIDataAsync(). See https://github.com/PowerShell/PowerShell/issues/15803")]
         protected override void Dispose(bool isDisposing)
         {
             tracer.WriteLine("Disposing session with session context: {0} Operation Context: {1}", _sessionContextID, _wsManShellOperationHandle);

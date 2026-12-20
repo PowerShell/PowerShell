@@ -1451,7 +1451,9 @@ namespace System.Management.Automation.PSTasks
     {
         #region Members
 
+#pragma warning disable CA2213 // Disposable fields should be disposed - the task is owned and disposed by PSTaskPool
         private readonly PSJobTask _task;
+#pragma warning restore CA2213 // https://github.com/PowerShell/PowerShell/issues/15803
         private PSTaskChildDebugger _jobDebuggerWrapper;
 
         #endregion

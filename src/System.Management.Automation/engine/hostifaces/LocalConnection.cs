@@ -1203,7 +1203,7 @@ namespace System.Management.Automation.Runspaces
         /// Protected dispose which can be overridden by derived classes.
         /// </summary>
         /// <param name="disposing"></param>
-        [SuppressMessage("Microsoft.Usage", "CA2213:DisposableFieldsShouldBeDisposed", MessageId = "pipelineThread", Justification = "pipelineThread is disposed in Close()")]
+        [SuppressMessage("Microsoft.Usage", "CA2213:DisposableFieldsShouldBeDisposed", MessageId = "pipelineThread", Justification = "pipelineThread is disposed in Close(). See https://github.com/PowerShell/PowerShell/issues/15803")]
         protected override void Dispose(bool disposing)
         {
             try

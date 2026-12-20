@@ -546,6 +546,8 @@ namespace System.Management.Automation.Remoting
                 try { Stream.Dispose(); }
                 catch (ObjectDisposedException) { }
             }
+
+            _tracer.Dispose();
         }
 
         #endregion
@@ -1028,6 +1030,8 @@ namespace System.Management.Automation.Remoting
                 try { _clientPipeStream.Dispose(); }
                 catch (ObjectDisposedException) { }
             }
+
+            _tracer.Dispose();
         }
 
         #endregion

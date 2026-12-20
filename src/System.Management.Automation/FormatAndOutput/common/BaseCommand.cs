@@ -228,7 +228,7 @@ namespace Microsoft.PowerShell.Commands.Internal.Format
         /// Reference to the implementation command that this class
         /// is wrapping.
         /// </summary>
-        internal ImplementationCommandBase implementation = null;
+        internal ImplementationCommandBase implementation { get; set; } = null;
 
         #region IDisposable Implementation
 
