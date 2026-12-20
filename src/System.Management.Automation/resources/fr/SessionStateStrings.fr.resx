@@ -507,6 +507,9 @@
   <data name="CopyContainerItemToLeafError" xml:space="preserve">
     <value>Impossible de copier un conteneur sur un élément feuille existant.</value>
   </data>
+  <data name="CopyItemDestinationIsNotContainer" xml:space="preserve">
+    <value>Cannot copy multiple items to '{0}' because the destination is not an existing container.</value>
+  </data>
   <data name="CopyContainerToContainerWithoutRecurseOrContainer" xml:space="preserve">
     <value>Impossible de copier un conteneur dans un autre conteneur. Le paramètre -Recurse ou -Container n’est pas spécifié.</value>
   </data>

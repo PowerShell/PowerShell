@@ -1566,6 +1566,22 @@ namespace System.Management.Automation
             _sessionState.CopyItem(new string[] { path }, destinationPath, recurse, copyContainers, context);
         }
 
+        internal void Copy(
+            string[] path,
+            string destinationPath,
+            bool recurse,
+            CopyContainers copyContainers,
+            CmdletProviderContext context)
+        {
+            Dbg.Diagnostics.Assert(
+                _sessionState != null,
+                "The only constructor for this class should always set the sessionState field");
+
+            // Parameter validation is done in the session state object
+
+            _sessionState.CopyItem(path, destinationPath, recurse, copyContainers, context);
+        }
+
         /// <summary>
         /// Gets the dynamic parameters for the copy-item cmdlet.
         /// </summary>
