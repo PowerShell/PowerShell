@@ -282,28 +282,62 @@ namespace Microsoft.PowerShell.Commands
 
                 // Check to see if the type was specified by the user
 
-                bool valueSet = false;
-                if (DynamicParameters != null)
+                try
                 {
-                    RegistryProviderSetItemDynamicParameter dynParams =
-                        DynamicParameters as RegistryProviderSetItemDynamicParameter;
+                    bool valueSet = false;
+                    if (DynamicParameters != null)
+                    {
+                        RegistryProviderSetItemDynamicParameter dynParams =
+                            DynamicParameters as RegistryProviderSetItemDynamicParameter;
 
-                    if (dynParams != null)
+                        if (dynParams != null)
+                        {
+                            try
+                            {
+                                // Convert the parameter to a RegistryValueKind
+
+                                RegistryValueKind kind = dynParams.Type;
+
+                                key.SetValue(null, value, kind);
+                                valueSet = true;
+                            }
+                            catch (ArgumentException argException)
+                            {
+                                WriteError(new ErrorRecord(argException, argException.GetType().FullName, ErrorCategory.InvalidArgument, null));
+                                return;
+                            }
+                            catch (System.IO.IOException ioException)
+                            {
+                                // An exception occurred while trying to get the key. Write
+                                // out the error.
+
+                                WriteError(new ErrorRecord(ioException, ioException.GetType().FullName, ErrorCategory.WriteError, path));
+                                return;
+                            }
+                            catch (System.Security.SecurityException securityException)
+                            {
+                                // An exception occurred while trying to get the key. Write
+                                // out the error.
+
+                                WriteError(new ErrorRecord(securityException, securityException.GetType().FullName, ErrorCategory.PermissionDenied, path));
+                                return;
+                            }
+                            catch (System.UnauthorizedAccessException unauthorizedAccessException)
+                            {
+                                // An exception occurred while trying to get the key. Write
+                                // out the error.
+                                WriteError(new ErrorRecord(unauthorizedAccessException, unauthorizedAccessException.GetType().FullName, ErrorCategory.PermissionDenied, path));
+                                return;
+                            }
+                        }
+                    }
+
+                    if (!valueSet)
                     {
                         try
                         {
-                            // Convert the parameter to a RegistryValueKind
-
-                            RegistryValueKind kind = dynParams.Type;
-
-                            key.SetValue(null, value, kind);
-                            valueSet = true;
-                        }
-                        catch (ArgumentException argException)
-                        {
-                            WriteError(new ErrorRecord(argException, argException.GetType().FullName, ErrorCategory.InvalidArgument, null));
-                            key.Close();
-                            return;
+                            // Set the value
+                            key.SetValue(null, value);
                         }
                         catch (System.IO.IOException ioException)
                         {
@@ -311,7 +345,6 @@ namespace Microsoft.PowerShell.Commands
                             // out the error.
 
                             WriteError(new ErrorRecord(ioException, ioException.GetType().FullName, ErrorCategory.WriteError, path));
-                            key.Close();
                             return;
                         }
                         catch (System.Security.SecurityException securityException)
@@ -320,66 +353,32 @@ namespace Microsoft.PowerShell.Commands
                             // out the error.
 
                             WriteError(new ErrorRecord(securityException, securityException.GetType().FullName, ErrorCategory.PermissionDenied, path));
-                            key.Close();
                             return;
                         }
                         catch (System.UnauthorizedAccessException unauthorizedAccessException)
                         {
                             // An exception occurred while trying to get the key. Write
                             // out the error.
+
                             WriteError(new ErrorRecord(unauthorizedAccessException, unauthorizedAccessException.GetType().FullName, ErrorCategory.PermissionDenied, path));
-                            key.Close();
                             return;
                         }
                     }
-                }
 
-                if (!valueSet)
+                    // Write out the result
+                    object result = value;
+
+                    // Since SetValue can munge the data to a specified
+                    // type (RegistryValueKind), retrieve the value again
+                    // to output it in the correct form to the user.
+                    result = ReadExistingKeyValue(key, null);
+
+                    WriteItemObject(result, path, false);
+                }
+                finally
                 {
-                    try
-                    {
-                        // Set the value
-                        key.SetValue(null, value);
-                    }
-                    catch (System.IO.IOException ioException)
-                    {
-                        // An exception occurred while trying to get the key. Write
-                        // out the error.
-
-                        WriteError(new ErrorRecord(ioException, ioException.GetType().FullName, ErrorCategory.WriteError, path));
-                        key.Close();
-                        return;
-                    }
-                    catch (System.Security.SecurityException securityException)
-                    {
-                        // An exception occurred while trying to get the key. Write
-                        // out the error.
-
-                        WriteError(new ErrorRecord(securityException, securityException.GetType().FullName, ErrorCategory.PermissionDenied, path));
-                        key.Close();
-                        return;
-                    }
-                    catch (System.UnauthorizedAccessException unauthorizedAccessException)
-                    {
-                        // An exception occurred while trying to get the key. Write
-                        // out the error.
-
-                        WriteError(new ErrorRecord(unauthorizedAccessException, unauthorizedAccessException.GetType().FullName, ErrorCategory.PermissionDenied, path));
-                        key.Close();
-                        return;
-                    }
+                    key.Close();
                 }
-
-                // Write out the result
-                object result = value;
-
-                // Since SetValue can munge the data to a specified
-                // type (RegistryValueKind), retrieve the value again
-                // to output it in the correct form to the user.
-                result = ReadExistingKeyValue(key, null);
-                key.Close();
-
-                WriteItemObject(result, path, false);
             }
         }
 
@@ -443,57 +442,32 @@ namespace Microsoft.PowerShell.Commands
                     return;
                 }
 
-                string[] valueNames;
+                bool keyTransferred = false;
 
                 try
                 {
-                    // Remove each value
-                    valueNames = key.GetValueNames();
-                }
-                catch (System.IO.IOException ioException)
-                {
-                    // An exception occurred while trying to get the key. Write
-                    // out the error.
+                    string[] valueNames;
 
-                    WriteError(new ErrorRecord(ioException, ioException.GetType().FullName, ErrorCategory.ReadError, path));
-                    return;
-                }
-                catch (System.Security.SecurityException securityException)
-                {
-                    // An exception occurred while trying to get the key. Write
-                    // out the error.
-
-                    WriteError(new ErrorRecord(securityException, securityException.GetType().FullName, ErrorCategory.PermissionDenied, path));
-                    return;
-                }
-                catch (System.UnauthorizedAccessException unauthorizedAccessException)
-                {
-                    // An exception occurred while trying to get the key. Write
-                    // out the error.
-
-                    WriteError(new ErrorRecord(unauthorizedAccessException, unauthorizedAccessException.GetType().FullName, ErrorCategory.PermissionDenied, path));
-                    return;
-                }
-
-                for (int index = 0; index < valueNames.Length; ++index)
-                {
                     try
                     {
-                        key.DeleteValue(valueNames[index]);
+                        // Remove each value
+                        valueNames = key.GetValueNames();
                     }
                     catch (System.IO.IOException ioException)
                     {
-                        // An exception occurred while trying to delete the value. Write
+                        // An exception occurred while trying to get the key. Write
                         // out the error.
 
-                        WriteError(new ErrorRecord(ioException, ioException.GetType().FullName, ErrorCategory.WriteError, path));
+                        WriteError(new ErrorRecord(ioException, ioException.GetType().FullName, ErrorCategory.ReadError, path));
+                        return;
                     }
                     catch (System.Security.SecurityException securityException)
                     {
-                        // An exception occurred while trying to delete the value. Write
+                        // An exception occurred while trying to get the key. Write
                         // out the error.
 
                         WriteError(new ErrorRecord(securityException, securityException.GetType().FullName, ErrorCategory.PermissionDenied, path));
+                        return;
                     }
                     catch (System.UnauthorizedAccessException unauthorizedAccessException)
                     {
@@ -501,12 +475,50 @@ namespace Microsoft.PowerShell.Commands
                         // out the error.
 
                         WriteError(new ErrorRecord(unauthorizedAccessException, unauthorizedAccessException.GetType().FullName, ErrorCategory.PermissionDenied, path));
+                        return;
+                    }
+
+                    for (int index = 0; index < valueNames.Length; ++index)
+                    {
+                        try
+                        {
+                            key.DeleteValue(valueNames[index]);
+                        }
+                        catch (System.IO.IOException ioException)
+                        {
+                            // An exception occurred while trying to delete the value. Write
+                            // out the error.
+
+                            WriteError(new ErrorRecord(ioException, ioException.GetType().FullName, ErrorCategory.WriteError, path));
+                        }
+                        catch (System.Security.SecurityException securityException)
+                        {
+                            // An exception occurred while trying to delete the value. Write
+                            // out the error.
+
+                            WriteError(new ErrorRecord(securityException, securityException.GetType().FullName, ErrorCategory.PermissionDenied, path));
+                        }
+                        catch (System.UnauthorizedAccessException unauthorizedAccessException)
+                        {
+                            // An exception occurred while trying to get the key. Write
+                            // out the error.
+
+                            WriteError(new ErrorRecord(unauthorizedAccessException, unauthorizedAccessException.GetType().FullName, ErrorCategory.PermissionDenied, path));
+                        }
+                    }
+
+                    // Write out the key
+
+                    WriteRegistryItemObject(key, path);
+                    keyTransferred = true;
+                }
+                finally
+                {
+                    if (!keyTransferred)
+                    {
+                        key.Close();
                     }
                 }
-
-                // Write out the key
-
-                WriteRegistryItemObject(key, path);
             }
         }
 
@@ -570,8 +582,15 @@ namespace Microsoft.PowerShell.Commands
                 {
                     // Get all the subkeys of the specified path
 
-                    string[] keyNames = key.GetSubKeyNames();
-                    key.Close();
+                    string[] keyNames;
+                    try
+                    {
+                        keyNames = key.GetSubKeyNames();
+                    }
+                    finally
+                    {
+                        key.Close();
+                    }
 
                     if (keyNames != null)
                     {
@@ -717,8 +736,15 @@ namespace Microsoft.PowerShell.Commands
                 {
                     // Get the child key names
 
-                    string[] results = key.GetSubKeyNames();
-                    key.Close();
+                    string[] results;
+                    try
+                    {
+                        results = key.GetSubKeyNames();
+                    }
+                    finally
+                    {
+                        key.Close();
+                    }
 
                     // Write the child key names to the WriteItemObject method
 
@@ -968,14 +994,20 @@ namespace Microsoft.PowerShell.Commands
                 {
                     if (!Force)
                     {
-                        Exception e = new System.IO.IOException(RegistryProviderStrings.KeyAlreadyExists);
-                        WriteError(new ErrorRecord(
-                            e,
-                            e.GetType().FullName,
-                            ErrorCategory.ResourceExists,
-                            resultKey));
+                        try
+                        {
+                            Exception e = new System.IO.IOException(RegistryProviderStrings.KeyAlreadyExists);
+                            WriteError(new ErrorRecord(
+                                e,
+                                e.GetType().FullName,
+                                ErrorCategory.ResourceExists,
+                                resultKey));
+                        }
+                        finally
+                        {
+                            resultKey.Close();
+                        }
 
-                        resultKey.Close();
                         return;
                     }
                     else
@@ -1008,11 +1040,20 @@ namespace Microsoft.PowerShell.Commands
                     return;
                 }
 
+                IRegistryWrapper newKey = null;
+                bool newKeyTransferred = false;
+
                 try
                 {
-                    // Create the new subkey
-                    IRegistryWrapper newKey = key.CreateSubKey(childName);
-                    key.Close();
+                    try
+                    {
+                        // Create the new subkey
+                        newKey = key.CreateSubKey(childName);
+                    }
+                    finally
+                    {
+                        key.Close();
+                    }
 
                     try
                     {
@@ -1055,6 +1096,7 @@ namespace Microsoft.PowerShell.Commands
 
                     // Write the new key out.
                     WriteRegistryItemObject(newKey, path);
+                    newKeyTransferred = true;
                 }
                 catch (System.IO.IOException ioException)
                 {
@@ -1084,6 +1126,13 @@ namespace Microsoft.PowerShell.Commands
                 catch (NotSupportedException notSupportedException)
                 {
                     WriteError(new ErrorRecord(notSupportedException, notSupportedException.GetType().FullName, ErrorCategory.InvalidOperation, path));
+                }
+                finally
+                {
+                    if (!newKeyTransferred)
+                    {
+                        newKey?.Close();
+                    }
                 }
             }
         }
@@ -1135,44 +1184,49 @@ namespace Microsoft.PowerShell.Commands
                         resourceTemplate,
                         path);
 
-            if (ShouldProcess(resource, action))
+            try
             {
-                try
+                if (ShouldProcess(resource, action))
                 {
-                    key.DeleteSubKeyTree(childName);
-                }
-                catch (ArgumentException argumentException)
-                {
-                    WriteError(new ErrorRecord(argumentException, argumentException.GetType().FullName, ErrorCategory.WriteError, path));
-                }
-                catch (System.IO.IOException ioException)
-                {
-                    // An exception occurred while trying to get the key. Write
-                    // out the error.
+                    try
+                    {
+                        key.DeleteSubKeyTree(childName);
+                    }
+                    catch (ArgumentException argumentException)
+                    {
+                        WriteError(new ErrorRecord(argumentException, argumentException.GetType().FullName, ErrorCategory.WriteError, path));
+                    }
+                    catch (System.IO.IOException ioException)
+                    {
+                        // An exception occurred while trying to get the key. Write
+                        // out the error.
 
-                    WriteError(new ErrorRecord(ioException, ioException.GetType().FullName, ErrorCategory.WriteError, path));
-                }
-                catch (System.Security.SecurityException securityException)
-                {
-                    // An exception occurred while trying to get the key. Write
-                    // out the error.
+                        WriteError(new ErrorRecord(ioException, ioException.GetType().FullName, ErrorCategory.WriteError, path));
+                    }
+                    catch (System.Security.SecurityException securityException)
+                    {
+                        // An exception occurred while trying to get the key. Write
+                        // out the error.
 
-                    WriteError(new ErrorRecord(securityException, securityException.GetType().FullName, ErrorCategory.PermissionDenied, path));
-                }
-                catch (System.UnauthorizedAccessException unauthorizedAccessException)
-                {
-                    // An exception occurred while trying to get the key. Write
-                    // out the error.
+                        WriteError(new ErrorRecord(securityException, securityException.GetType().FullName, ErrorCategory.PermissionDenied, path));
+                    }
+                    catch (System.UnauthorizedAccessException unauthorizedAccessException)
+                    {
+                        // An exception occurred while trying to get the key. Write
+                        // out the error.
 
-                    WriteError(new ErrorRecord(unauthorizedAccessException, unauthorizedAccessException.GetType().FullName, ErrorCategory.PermissionDenied, path));
-                }
-                catch (NotSupportedException notSupportedException)
-                {
-                    WriteError(new ErrorRecord(notSupportedException, notSupportedException.GetType().FullName, ErrorCategory.InvalidOperation, path));
+                        WriteError(new ErrorRecord(unauthorizedAccessException, unauthorizedAccessException.GetType().FullName, ErrorCategory.PermissionDenied, path));
+                    }
+                    catch (NotSupportedException notSupportedException)
+                    {
+                        WriteError(new ErrorRecord(notSupportedException, notSupportedException.GetType().FullName, ErrorCategory.InvalidOperation, path));
+                    }
                 }
             }
-
-            key.Close();
+            finally
+            {
+                key.Close();
+            }
         }
 
         /// <summary>
@@ -1261,8 +1315,14 @@ namespace Microsoft.PowerShell.Commands
 
                     if (key != null)
                     {
-                        result = key.SubKeyCount > 0;
-                        key.Close();
+                        try
+                        {
+                            result = key.SubKeyCount > 0;
+                        }
+                        finally
+                        {
+                            key.Close();
+                        }
                     }
                 }
             }
@@ -1322,31 +1382,36 @@ namespace Microsoft.PowerShell.Commands
 
             try
             {
-                CopyRegistryKey(key, path, destination, recurse, true, false);
+                try
+                {
+                    CopyRegistryKey(key, path, destination, recurse, true, false);
+                }
+                catch (System.IO.IOException ioException)
+                {
+                    // An exception occurred while trying to get the key. Write
+                    // out the error.
+
+                    WriteError(new ErrorRecord(ioException, ioException.GetType().FullName, ErrorCategory.WriteError, path));
+                }
+                catch (System.Security.SecurityException securityException)
+                {
+                    // An exception occurred while trying to get the key. Write
+                    // out the error.
+
+                    WriteError(new ErrorRecord(securityException, securityException.GetType().FullName, ErrorCategory.PermissionDenied, path));
+                }
+                catch (System.UnauthorizedAccessException unauthorizedAccessException)
+                {
+                    // An exception occurred while trying to get the key. Write
+                    // out the error.
+
+                    WriteError(new ErrorRecord(unauthorizedAccessException, unauthorizedAccessException.GetType().FullName, ErrorCategory.PermissionDenied, path));
+                }
             }
-            catch (System.IO.IOException ioException)
+            finally
             {
-                // An exception occurred while trying to get the key. Write
-                // out the error.
-
-                WriteError(new ErrorRecord(ioException, ioException.GetType().FullName, ErrorCategory.WriteError, path));
+                key.Close();
             }
-            catch (System.Security.SecurityException securityException)
-            {
-                // An exception occurred while trying to get the key. Write
-                // out the error.
-
-                WriteError(new ErrorRecord(securityException, securityException.GetType().FullName, ErrorCategory.PermissionDenied, path));
-            }
-            catch (System.UnauthorizedAccessException unauthorizedAccessException)
-            {
-                // An exception occurred while trying to get the key. Write
-                // out the error.
-
-                WriteError(new ErrorRecord(unauthorizedAccessException, unauthorizedAccessException.GetType().FullName, ErrorCategory.PermissionDenied, path));
-            }
-
-            key.Close();
         }
 
         private bool CopyRegistryKey(
@@ -1423,91 +1488,107 @@ namespace Microsoft.PowerShell.Commands
                         path,
                         destination);
 
-            if (ShouldProcess(resource, action))
+            IRegistryWrapper newKey = null;
+            bool newKeyTransferred = false;
+
+            try
             {
-                // Create new key under the parent
-
-                IRegistryWrapper newKey = null;
-                try
+                if (ShouldProcess(resource, action))
                 {
-                    newKey = newParentKey.CreateSubKey(destinationName);
+                    // Create new key under the parent
+
+                    try
+                    {
+                        newKey = newParentKey.CreateSubKey(destinationName);
+                    }
+                    catch (NotSupportedException e)
+                    {
+                        WriteError(new ErrorRecord(e, e.GetType().FullName, ErrorCategory.InvalidOperation, destinationName));
+                    }
+
+                    if (newKey != null)
+                    {
+                        // Now copy all the properties from the source to the destination
+
+                        string[] valueNames = key.GetValueNames();
+
+                        for (int index = 0; index < valueNames.Length; ++index)
+                        {
+                            // Making sure to obey the StopProcessing.
+                            if (Stopping)
+                            {
+                                return false;
+                            }
+
+                            newKey.SetValue(
+                                valueNames[index],
+                                key.GetValue(valueNames[index], null, RegistryValueOptions.DoNotExpandEnvironmentNames),
+                                key.GetValueKind(valueNames[index]));
+                        }
+
+                        if (streamResult)
+                        {
+                            // Write out the key that was copied
+
+                            WriteRegistryItemObject(newKey, destinationPath);
+                            newKeyTransferred = true;
+
+                            if (streamFirstOnly)
+                            {
+                                streamResult = false;
+                            }
+                        }
+                    }
                 }
-                catch (NotSupportedException e)
+
+                if (recurse)
                 {
-                    WriteError(new ErrorRecord(e, e.GetType().FullName, ErrorCategory.InvalidOperation, destinationName));
-                }
+                    // Copy all the subkeys
 
-                if (newKey != null)
-                {
-                    // Now copy all the properties from the source to the destination
+                    string[] subkeyNames = key.GetSubKeyNames();
 
-                    string[] valueNames = key.GetValueNames();
-
-                    for (int index = 0; index < valueNames.Length; ++index)
+                    for (int keyIndex = 0; keyIndex < subkeyNames.Length; ++keyIndex)
                     {
                         // Making sure to obey the StopProcessing.
                         if (Stopping)
                         {
-                            newParentKey.Close();
-                            newKey.Close();
                             return false;
                         }
 
-                        newKey.SetValue(
-                            valueNames[index],
-                            key.GetValue(valueNames[index], null, RegistryValueOptions.DoNotExpandEnvironmentNames),
-                            key.GetValueKind(valueNames[index]));
-                    }
+                        // Make the new path under the copy path.
 
-                    if (streamResult)
-                    {
-                        // Write out the key that was copied
+                        string subKeyPath = MakePath(path, subkeyNames[keyIndex]);
+                        string newSubKeyPath = MakePath(destinationPath, subkeyNames[keyIndex]);
 
-                        WriteRegistryItemObject(newKey, destinationPath);
+                        IRegistryWrapper childKey = GetRegkeyForPath(subKeyPath, false);
 
-                        if (streamFirstOnly)
+                        try
                         {
-                            streamResult = false;
+                            bool subtreeResult = CopyRegistryKey(childKey, subKeyPath, newSubKeyPath, recurse, streamResult, streamFirstOnly);
+
+                            if (!subtreeResult)
+                            {
+                                result = subtreeResult;
+                            }
+                        }
+                        finally
+                        {
+                            childKey.Close();
                         }
                     }
                 }
+
+                return result;
             }
-
-            newParentKey.Close();
-
-            if (recurse)
+            finally
             {
-                // Copy all the subkeys
+                newParentKey.Close();
 
-                string[] subkeyNames = key.GetSubKeyNames();
-
-                for (int keyIndex = 0; keyIndex < subkeyNames.Length; ++keyIndex)
+                if (!newKeyTransferred)
                 {
-                    // Making sure to obey the StopProcessing.
-                    if (Stopping)
-                    {
-                        return false;
-                    }
-
-                    // Make the new path under the copy path.
-
-                    string subKeyPath = MakePath(path, subkeyNames[keyIndex]);
-                    string newSubKeyPath = MakePath(destinationPath, subkeyNames[keyIndex]);
-
-                    IRegistryWrapper childKey = GetRegkeyForPath(subKeyPath, false);
-
-                    bool subtreeResult = CopyRegistryKey(childKey, subKeyPath, newSubKeyPath, recurse, streamResult, streamFirstOnly);
-
-                    childKey.Close();
-
-                    if (!subtreeResult)
-                    {
-                        result = subtreeResult;
-                    }
+                    newKey?.Close();
                 }
             }
-
-            return result;
         }
 
         private bool ErrorIfDestinationIsSourceOrChildOfSource(
@@ -1690,37 +1771,39 @@ namespace Microsoft.PowerShell.Commands
             bool continueWithRemove = false;
             try
             {
-                continueWithRemove = CopyRegistryKey(key, path, destination, true, true, true);
+                try
+                {
+                    continueWithRemove = CopyRegistryKey(key, path, destination, true, true, true);
+                }
+                catch (System.IO.IOException ioException)
+                {
+                    // An exception occurred while trying to get the key. Write
+                    // out the error.
+
+                    WriteError(new ErrorRecord(ioException, ioException.GetType().FullName, ErrorCategory.WriteError, path));
+                    return;
+                }
+                catch (System.Security.SecurityException securityException)
+                {
+                    // An exception occurred while trying to get the key. Write
+                    // out the error.
+
+                    WriteError(new ErrorRecord(securityException, securityException.GetType().FullName, ErrorCategory.PermissionDenied, path));
+                    return;
+                }
+                catch (System.UnauthorizedAccessException unauthorizedAccessException)
+                {
+                    // An exception occurred while trying to get the key. Write
+                    // out the error.
+
+                    WriteError(new ErrorRecord(unauthorizedAccessException, unauthorizedAccessException.GetType().FullName, ErrorCategory.PermissionDenied, path));
+                    return;
+                }
             }
-            catch (System.IO.IOException ioException)
+            finally
             {
-                // An exception occurred while trying to get the key. Write
-                // out the error.
-
-                WriteError(new ErrorRecord(ioException, ioException.GetType().FullName, ErrorCategory.WriteError, path));
                 key.Close();
-                return;
             }
-            catch (System.Security.SecurityException securityException)
-            {
-                // An exception occurred while trying to get the key. Write
-                // out the error.
-
-                WriteError(new ErrorRecord(securityException, securityException.GetType().FullName, ErrorCategory.PermissionDenied, path));
-                key.Close();
-                return;
-            }
-            catch (System.UnauthorizedAccessException unauthorizedAccessException)
-            {
-                // An exception occurred while trying to get the key. Write
-                // out the error.
-
-                WriteError(new ErrorRecord(unauthorizedAccessException, unauthorizedAccessException.GetType().FullName, ErrorCategory.PermissionDenied, path));
-                key.Close();
-                return;
-            }
-
-            key.Close();
 
             string sourceParent = GetParentPath(path, null);
 
@@ -1811,40 +1894,45 @@ namespace Microsoft.PowerShell.Commands
                 return;
             }
 
-            bool valueAdded = false;
-            PSObject propertyResults = new PSObject();
-            foreach (string valueName in filteredPropertyCollection)
+            try
             {
-                string notePropertyName = valueName;
-                if (string.IsNullOrEmpty(valueName))
+                bool valueAdded = false;
+                PSObject propertyResults = new PSObject();
+                foreach (string valueName in filteredPropertyCollection)
                 {
-                    // If the value name is empty then using "(default)"
-                    // as the property name when adding the note, as
-                    // PSObject does not allow an empty propertyName
+                    string notePropertyName = valueName;
+                    if (string.IsNullOrEmpty(valueName))
+                    {
+                        // If the value name is empty then using "(default)"
+                        // as the property name when adding the note, as
+                        // PSObject does not allow an empty propertyName
 
-                    notePropertyName = LocalizedDefaultToken;
+                        notePropertyName = LocalizedDefaultToken;
+                    }
+
+                    try
+                    {
+                        propertyResults.Properties.Add(new PSNoteProperty(notePropertyName, key.GetValue(valueName)));
+                        valueAdded = true;
+                    }
+                    catch (InvalidCastException invalidCast)
+                    {
+                        WriteError(new ErrorRecord(
+                            invalidCast,
+                            invalidCast.GetType().FullName,
+                            ErrorCategory.ReadError,
+                            path));
+                    }
                 }
 
-                try
+                if (valueAdded)
                 {
-                    propertyResults.Properties.Add(new PSNoteProperty(notePropertyName, key.GetValue(valueName)));
-                    valueAdded = true;
-                }
-                catch (InvalidCastException invalidCast)
-                {
-                    WriteError(new ErrorRecord(
-                        invalidCast,
-                        invalidCast.GetType().FullName,
-                        ErrorCategory.ReadError,
-                        path));
+                    WritePropertyObject(propertyResults, path);
                 }
             }
-
-            key.Close();
-
-            if (valueAdded)
+            finally
             {
-                WritePropertyObject(propertyResults, path);
+                key.Close();
             }
         }
 
@@ -1907,52 +1995,57 @@ namespace Microsoft.PowerShell.Commands
 
             string resourceTemplate = RegistryProviderStrings.SetPropertyResourceTemplate;
 
-            foreach (PSMemberInfo property in propertyValue.Properties)
+            try
             {
-                object newPropertyValue = property.Value;
-
-                string resource =
-                    string.Format(
-                        Host.CurrentCulture,
-                        resourceTemplate,
-                        path,
-                        property.Name);
-
-                if (ShouldProcess(resource, action))
+                foreach (PSMemberInfo property in propertyValue.Properties)
                 {
-                    try
-                    {
-                        SetRegistryValue(key, property.Name, newPropertyValue, kind, path);
-                    }
-                    catch (InvalidCastException invalidCast)
-                    {
-                        WriteError(new ErrorRecord(invalidCast, invalidCast.GetType().FullName, ErrorCategory.WriteError, path));
-                    }
-                    catch (System.IO.IOException ioException)
-                    {
-                        // An exception occurred while trying to set the value. Write
-                        // out the error.
+                    object newPropertyValue = property.Value;
 
-                        WriteError(new ErrorRecord(ioException, ioException.GetType().FullName, ErrorCategory.WriteError, property.Name));
-                    }
-                    catch (System.Security.SecurityException securityException)
-                    {
-                        // An exception occurred while trying to set the value. Write
-                        // out the error.
+                    string resource =
+                        string.Format(
+                            Host.CurrentCulture,
+                            resourceTemplate,
+                            path,
+                            property.Name);
 
-                        WriteError(new ErrorRecord(securityException, securityException.GetType().FullName, ErrorCategory.PermissionDenied, property.Name));
-                    }
-                    catch (System.UnauthorizedAccessException unauthorizedAccessException)
+                    if (ShouldProcess(resource, action))
                     {
-                        // An exception occurred while trying to get the key. Write
-                        // out the error.
+                        try
+                        {
+                            SetRegistryValue(key, property.Name, newPropertyValue, kind, path);
+                        }
+                        catch (InvalidCastException invalidCast)
+                        {
+                            WriteError(new ErrorRecord(invalidCast, invalidCast.GetType().FullName, ErrorCategory.WriteError, path));
+                        }
+                        catch (System.IO.IOException ioException)
+                        {
+                            // An exception occurred while trying to set the value. Write
+                            // out the error.
 
-                        WriteError(new ErrorRecord(unauthorizedAccessException, unauthorizedAccessException.GetType().FullName, ErrorCategory.PermissionDenied, property.Name));
+                            WriteError(new ErrorRecord(ioException, ioException.GetType().FullName, ErrorCategory.WriteError, property.Name));
+                        }
+                        catch (System.Security.SecurityException securityException)
+                        {
+                            // An exception occurred while trying to set the value. Write
+                            // out the error.
+
+                            WriteError(new ErrorRecord(securityException, securityException.GetType().FullName, ErrorCategory.PermissionDenied, property.Name));
+                        }
+                        catch (System.UnauthorizedAccessException unauthorizedAccessException)
+                        {
+                            // An exception occurred while trying to get the key. Write
+                            // out the error.
+
+                            WriteError(new ErrorRecord(unauthorizedAccessException, unauthorizedAccessException.GetType().FullName, ErrorCategory.PermissionDenied, property.Name));
+                        }
                     }
                 }
             }
-
-            key.Close();
+            finally
+            {
+                key.Close();
+            }
         }
 
         /// <summary>
@@ -2019,38 +2112,43 @@ namespace Microsoft.PowerShell.Commands
 
             string resourceTemplate = RegistryProviderStrings.ClearPropertyResourceTemplate;
 
-            bool addedOnce = false;
-            PSObject result = new PSObject();
-
-            foreach (string valueName in filteredPropertyCollection)
+            try
             {
-                string resource =
-                string.Format(
-                    Host.CurrentCulture,
-                    resourceTemplate,
-                    path,
-                    valueName);
+                bool addedOnce = false;
+                PSObject result = new PSObject();
 
-                if (ShouldProcess(resource, action))
+                foreach (string valueName in filteredPropertyCollection)
                 {
-                    // reset the value of the property to its default value
-                    object defaultValue = ResetRegistryKeyValue(key, valueName);
-                    string propertyNameToAdd = valueName;
-                    if (string.IsNullOrEmpty(valueName))
-                    {
-                        propertyNameToAdd = LocalizedDefaultToken;
-                    }
+                    string resource =
+                    string.Format(
+                        Host.CurrentCulture,
+                        resourceTemplate,
+                        path,
+                        valueName);
 
-                    result.Properties.Add(new PSNoteProperty(propertyNameToAdd, defaultValue));
-                    addedOnce = true;
+                    if (ShouldProcess(resource, action))
+                    {
+                        // reset the value of the property to its default value
+                        object defaultValue = ResetRegistryKeyValue(key, valueName);
+                        string propertyNameToAdd = valueName;
+                        if (string.IsNullOrEmpty(valueName))
+                        {
+                            propertyNameToAdd = LocalizedDefaultToken;
+                        }
+
+                        result.Properties.Add(new PSNoteProperty(propertyNameToAdd, defaultValue));
+                        addedOnce = true;
+                    }
+                }
+
+                if (addedOnce)
+                {
+                    WritePropertyObject(result, path);
                 }
             }
-
-            key.Close();
-
-            if (addedOnce)
+            finally
             {
-                WritePropertyObject(result, path);
+                key.Close();
             }
         }
 
@@ -2165,69 +2263,72 @@ namespace Microsoft.PowerShell.Commands
                     path,
                     propertyName);
 
-            if (ShouldProcess(resource, action))
+            try
             {
-                // convert the type to a RegistryValueKind
-                RegistryValueKind kind;
-                if (!ParseKind(type, out kind))
+                if (ShouldProcess(resource, action))
                 {
-                    key.Close();
-                    return;
-                }
-
-                try
-                {
-                    // Check to see if the property already exists
-                    // or overwrite if frce is on
-                    if (Force || key.GetValue(propertyName) == null)
+                    // convert the type to a RegistryValueKind
+                    RegistryValueKind kind;
+                    if (!ParseKind(type, out kind))
                     {
-                        // Create the value
-                        SetRegistryValue(key, propertyName, value, kind, path);
-                    }
-                    else
-                    {
-                        // The property already exists
-
-                        System.IO.IOException e =
-                            new System.IO.IOException(
-                                RegistryProviderStrings.PropertyAlreadyExists);
-                        WriteError(new ErrorRecord(e, e.GetType().FullName, ErrorCategory.ResourceExists, path));
-                        key.Close();
                         return;
                     }
-                }
-                catch (ArgumentException argumentException)
-                {
-                    WriteError(new ErrorRecord(argumentException, argumentException.GetType().FullName, ErrorCategory.WriteError, path));
-                }
-                catch (InvalidCastException invalidCast)
-                {
-                    WriteError(new ErrorRecord(invalidCast, invalidCast.GetType().FullName, ErrorCategory.WriteError, path));
-                }
-                catch (System.IO.IOException ioException)
-                {
-                    // An exception occurred while trying to get the key. Write
-                    // out the error.
 
-                    WriteError(new ErrorRecord(ioException, ioException.GetType().FullName, ErrorCategory.WriteError, path));
-                }
-                catch (System.Security.SecurityException securityException)
-                {
-                    // An exception occurred while trying to get the key. Write
-                    // out the error.
+                    try
+                    {
+                        // Check to see if the property already exists
+                        // or overwrite if frce is on
+                        if (Force || key.GetValue(propertyName) == null)
+                        {
+                            // Create the value
+                            SetRegistryValue(key, propertyName, value, kind, path);
+                        }
+                        else
+                        {
+                            // The property already exists
 
-                    WriteError(new ErrorRecord(securityException, securityException.GetType().FullName, ErrorCategory.PermissionDenied, path));
-                }
-                catch (System.UnauthorizedAccessException unauthorizedAccessException)
-                {
-                    // An exception occurred while trying to get the key. Write
-                    // out the error.
+                            System.IO.IOException e =
+                                new System.IO.IOException(
+                                    RegistryProviderStrings.PropertyAlreadyExists);
+                            WriteError(new ErrorRecord(e, e.GetType().FullName, ErrorCategory.ResourceExists, path));
+                            return;
+                        }
+                    }
+                    catch (ArgumentException argumentException)
+                    {
+                        WriteError(new ErrorRecord(argumentException, argumentException.GetType().FullName, ErrorCategory.WriteError, path));
+                    }
+                    catch (InvalidCastException invalidCast)
+                    {
+                        WriteError(new ErrorRecord(invalidCast, invalidCast.GetType().FullName, ErrorCategory.WriteError, path));
+                    }
+                    catch (System.IO.IOException ioException)
+                    {
+                        // An exception occurred while trying to get the key. Write
+                        // out the error.
 
-                    WriteError(new ErrorRecord(unauthorizedAccessException, unauthorizedAccessException.GetType().FullName, ErrorCategory.PermissionDenied, path));
+                        WriteError(new ErrorRecord(ioException, ioException.GetType().FullName, ErrorCategory.WriteError, path));
+                    }
+                    catch (System.Security.SecurityException securityException)
+                    {
+                        // An exception occurred while trying to get the key. Write
+                        // out the error.
+
+                        WriteError(new ErrorRecord(securityException, securityException.GetType().FullName, ErrorCategory.PermissionDenied, path));
+                    }
+                    catch (System.UnauthorizedAccessException unauthorizedAccessException)
+                    {
+                        // An exception occurred while trying to get the key. Write
+                        // out the error.
+
+                        WriteError(new ErrorRecord(unauthorizedAccessException, unauthorizedAccessException.GetType().FullName, ErrorCategory.PermissionDenied, path));
+                    }
                 }
             }
-
-            key.Close();
+            finally
+            {
+                key.Close();
+            }
         }
 
         /// <summary>
@@ -2264,69 +2365,75 @@ namespace Microsoft.PowerShell.Commands
                 return;
             }
 
-            WildcardPattern propertyNamePattern =
-                WildcardPattern.Get(propertyName, WildcardOptions.IgnoreCase);
-
-            bool hadAMatch = false;
-
-            foreach (string valueName in key.GetValueNames())
+            try
             {
-                if (
-                    ((!Context.SuppressWildcardExpansion) && (!propertyNamePattern.IsMatch(valueName))) ||
-                    (Context.SuppressWildcardExpansion && (!string.Equals(valueName, propertyName, StringComparison.OrdinalIgnoreCase))))
+                WildcardPattern propertyNamePattern =
+                    WildcardPattern.Get(propertyName, WildcardOptions.IgnoreCase);
+
+                bool hadAMatch = false;
+
+                foreach (string valueName in key.GetValueNames())
                 {
-                    continue;
+                    if (
+                        ((!Context.SuppressWildcardExpansion) && (!propertyNamePattern.IsMatch(valueName))) ||
+                        (Context.SuppressWildcardExpansion && (!string.Equals(valueName, propertyName, StringComparison.OrdinalIgnoreCase))))
+                    {
+                        continue;
+                    }
+
+                    hadAMatch = true;
+                    // Confirm the set item with the user
+
+                    string action = RegistryProviderStrings.RemovePropertyAction;
+
+                    string resourceTemplate = RegistryProviderStrings.RemovePropertyResourceTemplate;
+
+                    string resource =
+                        string.Format(
+                            Host.CurrentCulture,
+                            resourceTemplate,
+                            path,
+                            valueName);
+
+                    if (ShouldProcess(resource, action))
+                    {
+                        string propertyNameToRemove = GetPropertyName(valueName);
+
+                        try
+                        {
+                            // Remove the value
+                            key.DeleteValue(propertyNameToRemove);
+                        }
+                        catch (System.IO.IOException ioException)
+                        {
+                            // An exception occurred while trying to get the key. Write
+                            // out the error.
+
+                            WriteError(new ErrorRecord(ioException, ioException.GetType().FullName, ErrorCategory.WriteError, propertyNameToRemove));
+                        }
+                        catch (System.Security.SecurityException securityException)
+                        {
+                            // An exception occurred while trying to get the key. Write
+                            // out the error.
+
+                            WriteError(new ErrorRecord(securityException, securityException.GetType().FullName, ErrorCategory.PermissionDenied, propertyNameToRemove));
+                        }
+                        catch (System.UnauthorizedAccessException unauthorizedAccessException)
+                        {
+                            // An exception occurred while trying to get the key. Write
+                            // out the error.
+
+                            WriteError(new ErrorRecord(unauthorizedAccessException, unauthorizedAccessException.GetType().FullName, ErrorCategory.PermissionDenied, propertyNameToRemove));
+                        }
+                    }
                 }
 
-                hadAMatch = true;
-                // Confirm the set item with the user
-
-                string action = RegistryProviderStrings.RemovePropertyAction;
-
-                string resourceTemplate = RegistryProviderStrings.RemovePropertyResourceTemplate;
-
-                string resource =
-                    string.Format(
-                        Host.CurrentCulture,
-                        resourceTemplate,
-                        path,
-                        valueName);
-
-                if (ShouldProcess(resource, action))
-                {
-                    string propertyNameToRemove = GetPropertyName(valueName);
-
-                    try
-                    {
-                        // Remove the value
-                        key.DeleteValue(propertyNameToRemove);
-                    }
-                    catch (System.IO.IOException ioException)
-                    {
-                        // An exception occurred while trying to get the key. Write
-                        // out the error.
-
-                        WriteError(new ErrorRecord(ioException, ioException.GetType().FullName, ErrorCategory.WriteError, propertyNameToRemove));
-                    }
-                    catch (System.Security.SecurityException securityException)
-                    {
-                        // An exception occurred while trying to get the key. Write
-                        // out the error.
-
-                        WriteError(new ErrorRecord(securityException, securityException.GetType().FullName, ErrorCategory.PermissionDenied, propertyNameToRemove));
-                    }
-                    catch (System.UnauthorizedAccessException unauthorizedAccessException)
-                    {
-                        // An exception occurred while trying to get the key. Write
-                        // out the error.
-
-                        WriteError(new ErrorRecord(unauthorizedAccessException, unauthorizedAccessException.GetType().FullName, ErrorCategory.PermissionDenied, propertyNameToRemove));
-                    }
-                }
+                WriteErrorIfPerfectMatchNotFound(hadAMatch, path, propertyName);
             }
-
-            key.Close();
-            WriteErrorIfPerfectMatchNotFound(hadAMatch, path, propertyName);
+            finally
+            {
+                key.Close();
+            }
         }
 
         /// <summary>
@@ -2381,36 +2488,41 @@ namespace Microsoft.PowerShell.Commands
                     sourceProperty,
                     destinationProperty);
 
-            if (ShouldProcess(resource, action))
+            try
             {
-                try
+                if (ShouldProcess(resource, action))
                 {
-                    MoveProperty(key, key, sourceProperty, destinationProperty);
-                }
-                catch (System.IO.IOException ioException)
-                {
-                    // An exception occurred while trying to get the key. Write
-                    // out the error.
+                    try
+                    {
+                        MoveProperty(key, key, sourceProperty, destinationProperty);
+                    }
+                    catch (System.IO.IOException ioException)
+                    {
+                        // An exception occurred while trying to get the key. Write
+                        // out the error.
 
-                    WriteError(new ErrorRecord(ioException, ioException.GetType().FullName, ErrorCategory.WriteError, path));
-                }
-                catch (System.Security.SecurityException securityException)
-                {
-                    // An exception occurred while trying to get the key. Write
-                    // out the error.
+                        WriteError(new ErrorRecord(ioException, ioException.GetType().FullName, ErrorCategory.WriteError, path));
+                    }
+                    catch (System.Security.SecurityException securityException)
+                    {
+                        // An exception occurred while trying to get the key. Write
+                        // out the error.
 
-                    WriteError(new ErrorRecord(securityException, securityException.GetType().FullName, ErrorCategory.PermissionDenied, path));
-                }
-                catch (System.UnauthorizedAccessException unauthorizedAccessException)
-                {
-                    // An exception occurred while trying to get the key. Write
-                    // out the error.
+                        WriteError(new ErrorRecord(securityException, securityException.GetType().FullName, ErrorCategory.PermissionDenied, path));
+                    }
+                    catch (System.UnauthorizedAccessException unauthorizedAccessException)
+                    {
+                        // An exception occurred while trying to get the key. Write
+                        // out the error.
 
-                    WriteError(new ErrorRecord(unauthorizedAccessException, unauthorizedAccessException.GetType().FullName, ErrorCategory.PermissionDenied, path));
+                        WriteError(new ErrorRecord(unauthorizedAccessException, unauthorizedAccessException.GetType().FullName, ErrorCategory.PermissionDenied, path));
+                    }
                 }
             }
-
-            key.Close();
+            finally
+            {
+                key.Close();
+            }
         }
 
         /// <summary>
@@ -2461,57 +2573,67 @@ namespace Microsoft.PowerShell.Commands
                 return;
             }
 
-            IRegistryWrapper destinationKey = GetRegkeyForPathWriteIfError(destinationPath, true);
-            if (destinationKey == null)
+            IRegistryWrapper destinationKey = null;
+            try
             {
-                return;
+                destinationKey = GetRegkeyForPathWriteIfError(destinationPath, true);
+                if (destinationKey == null)
+                {
+                    return;
+                }
+
+                // Confirm the set item with the user
+
+                string action = RegistryProviderStrings.CopyPropertyAction;
+
+                string resourceTemplate = RegistryProviderStrings.CopyPropertyResourceTemplate;
+
+                string resource =
+                    string.Format(
+                        Host.CurrentCulture,
+                        resourceTemplate,
+                        sourcePath,
+                        sourceProperty,
+                        destinationPath,
+                        destinationProperty);
+
+                if (ShouldProcess(resource, action))
+                {
+                    try
+                    {
+                        CopyProperty(key, destinationKey, sourceProperty, destinationProperty, true);
+                    }
+                    catch (System.IO.IOException ioException)
+                    {
+                        // An exception occurred while trying to get the key. Write
+                        // out the error.
+
+                        WriteError(new ErrorRecord(ioException, ioException.GetType().FullName, ErrorCategory.WriteError, sourcePath));
+                    }
+                    catch (System.Security.SecurityException securityException)
+                    {
+                        // An exception occurred while trying to get the key. Write
+                        // out the error.
+
+                        WriteError(new ErrorRecord(securityException, securityException.GetType().FullName, ErrorCategory.PermissionDenied, sourcePath));
+                    }
+                    catch (System.UnauthorizedAccessException unauthorizedAccessException)
+                    {
+                        // An exception occurred while trying to get the key. Write
+                        // out the error.
+
+                        WriteError(new ErrorRecord(unauthorizedAccessException, unauthorizedAccessException.GetType().FullName, ErrorCategory.PermissionDenied, sourcePath));
+                    }
+                }
             }
-
-            // Confirm the set item with the user
-
-            string action = RegistryProviderStrings.CopyPropertyAction;
-
-            string resourceTemplate = RegistryProviderStrings.CopyPropertyResourceTemplate;
-
-            string resource =
-                string.Format(
-                    Host.CurrentCulture,
-                    resourceTemplate,
-                    sourcePath,
-                    sourceProperty,
-                    destinationPath,
-                    destinationProperty);
-
-            if (ShouldProcess(resource, action))
+            finally
             {
-                try
+                key.Close();
+                if (destinationKey != null)
                 {
-                    CopyProperty(key, destinationKey, sourceProperty, destinationProperty, true);
-                }
-                catch (System.IO.IOException ioException)
-                {
-                    // An exception occurred while trying to get the key. Write
-                    // out the error.
-
-                    WriteError(new ErrorRecord(ioException, ioException.GetType().FullName, ErrorCategory.WriteError, sourcePath));
-                }
-                catch (System.Security.SecurityException securityException)
-                {
-                    // An exception occurred while trying to get the key. Write
-                    // out the error.
-
-                    WriteError(new ErrorRecord(securityException, securityException.GetType().FullName, ErrorCategory.PermissionDenied, sourcePath));
-                }
-                catch (System.UnauthorizedAccessException unauthorizedAccessException)
-                {
-                    // An exception occurred while trying to get the key. Write
-                    // out the error.
-
-                    WriteError(new ErrorRecord(unauthorizedAccessException, unauthorizedAccessException.GetType().FullName, ErrorCategory.PermissionDenied, sourcePath));
+                    destinationKey.Close();
                 }
             }
-
-            key.Close();
         }
 
         /// <summary>
@@ -2561,58 +2683,67 @@ namespace Microsoft.PowerShell.Commands
                 return;
             }
 
-            IRegistryWrapper destinationKey = GetRegkeyForPathWriteIfError(destinationPath, true);
-            if (destinationKey == null)
+            IRegistryWrapper destinationKey = null;
+            try
             {
-                return;
+                destinationKey = GetRegkeyForPathWriteIfError(destinationPath, true);
+                if (destinationKey == null)
+                {
+                    return;
+                }
+
+                // Confirm the set item with the user
+
+                string action = RegistryProviderStrings.MovePropertyAction;
+
+                string resourceTemplate = RegistryProviderStrings.MovePropertyResourceTemplate;
+
+                string resource =
+                    string.Format(
+                        Host.CurrentCulture,
+                        resourceTemplate,
+                        sourcePath,
+                        sourceProperty,
+                        destinationPath,
+                        destinationProperty);
+
+                if (ShouldProcess(resource, action))
+                {
+                    try
+                    {
+                        MoveProperty(key, destinationKey, sourceProperty, destinationProperty);
+                    }
+                    catch (System.IO.IOException ioException)
+                    {
+                        // An exception occurred while trying to get the key. Write
+                        // out the error.
+
+                        WriteError(new ErrorRecord(ioException, ioException.GetType().FullName, ErrorCategory.WriteError, sourcePath));
+                    }
+                    catch (System.Security.SecurityException securityException)
+                    {
+                        // An exception occurred while trying to get the key. Write
+                        // out the error.
+
+                        WriteError(new ErrorRecord(securityException, securityException.GetType().FullName, ErrorCategory.PermissionDenied, sourcePath));
+                    }
+                    catch (System.UnauthorizedAccessException unauthorizedAccessException)
+                    {
+                        // An exception occurred while trying to get the key. Write
+                        // out the error.
+
+                        WriteError(new ErrorRecord(unauthorizedAccessException, unauthorizedAccessException.GetType().FullName, ErrorCategory.PermissionDenied, sourcePath));
+                    }
+                }
             }
-
-            // Confirm the set item with the user
-
-            string action = RegistryProviderStrings.MovePropertyAction;
-
-            string resourceTemplate = RegistryProviderStrings.MovePropertyResourceTemplate;
-
-            string resource =
-                string.Format(
-                    Host.CurrentCulture,
-                    resourceTemplate,
-                    sourcePath,
-                    sourceProperty,
-                    destinationPath,
-                    destinationProperty);
-
-            if (ShouldProcess(resource, action))
+            finally
             {
-                try
+                key.Close();
+                if (destinationKey != null)
                 {
-                    MoveProperty(key, destinationKey, sourceProperty, destinationProperty);
-                }
-                catch (System.IO.IOException ioException)
-                {
-                    // An exception occurred while trying to get the key. Write
-                    // out the error.
-
-                    WriteError(new ErrorRecord(ioException, ioException.GetType().FullName, ErrorCategory.WriteError, sourcePath));
-                }
-                catch (System.Security.SecurityException securityException)
-                {
-                    // An exception occurred while trying to get the key. Write
-                    // out the error.
-
-                    WriteError(new ErrorRecord(securityException, securityException.GetType().FullName, ErrorCategory.PermissionDenied, sourcePath));
-                }
-                catch (System.UnauthorizedAccessException unauthorizedAccessException)
-                {
-                    // An exception occurred while trying to get the key. Write
-                    // out the error.
-
-                    WriteError(new ErrorRecord(unauthorizedAccessException, unauthorizedAccessException.GetType().FullName, ErrorCategory.PermissionDenied, sourcePath));
+                    destinationKey.Close();
                 }
             }
-
-            key.Close();
-            destinationKey.Close();
         }
 
         /// <summary>
@@ -3025,6 +3156,8 @@ namespace Microsoft.PowerShell.Commands
                 // An exception occurred while trying to get the key. Write
                 // out the error.
 
+                key.Close();
+                key = null;
                 WriteError(new ErrorRecord(ioException, ioException.GetType().FullName, ErrorCategory.ReadError, path));
                 return;
             }
@@ -3033,6 +3166,8 @@ namespace Microsoft.PowerShell.Commands
                 // An exception occurred while trying to get the key. Write
                 // out the error.
 
+                key.Close();
+                key = null;
                 WriteError(new ErrorRecord(securityException, securityException.GetType().FullName, ErrorCategory.PermissionDenied, path));
                 return;
             }
@@ -3041,6 +3176,8 @@ namespace Microsoft.PowerShell.Commands
                 // An exception occurred while trying to get the key. Write
                 // out the error.
 
+                key.Close();
+                key = null;
                 WriteError(new ErrorRecord(unauthorizedAccessException, unauthorizedAccessException.GetType().FullName, ErrorCategory.PermissionDenied, path));
                 return;
             }
@@ -3614,6 +3751,7 @@ namespace Microsoft.PowerShell.Commands
 
                         if (!foundSubkey)
                         {
+                            currentKey.Close();
                             return null;
                         }
                     }
