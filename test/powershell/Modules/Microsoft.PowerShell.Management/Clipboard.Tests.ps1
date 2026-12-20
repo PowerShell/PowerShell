@@ -90,4 +90,30 @@ Describe 'Clipboard cmdlet tests' -Tag CI {
             $result | Should -BeExactly @('hello', 'world')
         }
     }
+
+    Context 'System clipboard unavailable' {
+        It 'Get-Clipboard -Verbose explains that the system clipboard is unavailable' -Skip:($IsWindows -or -not (Test-Path (Join-Path $PSHOME 'pwsh'))) {
+            # Run in a child process with an empty PATH so that the external
+            # clipboard tool (xclip or pbcopy) cannot be found.
+            $emptyPath = Join-Path $TestDrive 'EmptyPath'
+            $null = New-Item -ItemType Directory -Path $emptyPath -Force
+
+            $scriptPath = Join-Path $TestDrive 'GetClipboardVerbose.ps1'
+            @"
+`$env:PATH = '$emptyPath'
+Set-Clipboard -Value 'internal clipboard value'
+`$result = Get-Clipboard -Verbose 4>&1
+'CONTENT: ' + (`$result | Where-Object { `$_ -is [string] })
+'VERBOSE: ' + (`$result | Where-Object { `$_ -is [System.Management.Automation.VerboseRecord] }).Message
+"@ | Set-Content -Path $scriptPath
+
+            $outputFile = Join-Path $TestDrive 'GetClipboardVerbose.txt'
+            $process = Start-Process -FilePath (Join-Path $PSHOME 'pwsh') -ArgumentList '-NoProfile', '-File', $scriptPath -Wait -PassThru -RedirectStandardOutput $outputFile
+            $output = Get-Content -Path $outputFile
+
+            $process.ExitCode | Should -Be 0
+            $output | Should -Contain 'CONTENT: internal clipboard value'
+            $output -join [Environment]::NewLine | Should -Match 'VERBOSE: The system clipboard is not available'
+        }
+    }
 }

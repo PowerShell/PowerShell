@@ -64,7 +64,11 @@ namespace Microsoft.PowerShell.Commands
 
             try
             {
-                textContent = Clipboard.GetText();
+                textContent = Clipboard.GetText(out bool systemClipboardUnavailable);
+                if (systemClipboardUnavailable)
+                {
+                    WriteVerbose(ClipboardResources.SystemClipboardUnavailable);
+                }
             }
             catch (PlatformNotSupportedException)
             {
