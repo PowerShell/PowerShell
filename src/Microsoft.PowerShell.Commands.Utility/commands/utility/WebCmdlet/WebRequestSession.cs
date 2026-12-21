@@ -202,6 +202,44 @@ namespace Microsoft.PowerShell.Commands
             return _client;
         }
 
+        /// <summary>
+        /// The default SocketsHttpHandler connect, except that for a loopback host on Windows the SYN
+        /// is not retransmitted after a refusal. Windows otherwise retries for about 2 seconds per
+        /// address before reporting the refusal (4 seconds for localhost: ::1, then 127.0.0.1).
+        /// libuv, curl and Chromium do the same for loopback.
+        /// </summary>
+        private static async ValueTask<Stream> ConnectWithFastLoopbackRefusalAsync(SocketsHttpConnectionContext context, CancellationToken cancellationToken)
+        {
+            Socket socket = new(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+            try
+            {
+                string host = context.DnsEndPoint.Host;
+                if (string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase)
+                    || (IPAddress.TryParse(host, out IPAddress? address) && IPAddress.IsLoopback(address)))
+                {
+                    try
+                    {
+                        // TCP_INITIAL_RTO_PARAMETERS { Rtt = TCP_INITIAL_RTO_DEFAULT_RTT,
+                        // MaxSynRetransmissions = TCP_INITIAL_RTO_NO_SYN_RETRANSMISSIONS } (mstcpip.h).
+                        byte[] noSynRetransmissions = { 0, 0, 254, 0 };
+                        socket.IOControl(SioTcpInitialRto, noSynRetransmissions, null);
+                    }
+                    catch (SocketException)
+                    {
+                        // Older Windows: keep the default behavior.
+                    }
+                }
+
+                await socket.ConnectAsync(context.DnsEndPoint, cancellationToken).ConfigureAwait(false);
+                return new NetworkStream(socket, ownsSocket: true);
+            }
+            catch
+            {
+                socket.Dispose();
+                throw;
+            }
+        }
+
         private HttpClient CreateHttpClient()
         {
             SocketsHttpHandler handler = new();
@@ -265,44 +303,6 @@ namespace Microsoft.PowerShell.Commands
             {
                 Timeout = _connectionTimeout
             };
-        }
-
-        /// <summary>
-        /// The default SocketsHttpHandler connect, except that for a loopback host on Windows the SYN
-        /// is not retransmitted after a refusal. Windows otherwise retries for about 2 seconds per
-        /// address before reporting the refusal (4 seconds for localhost: ::1, then 127.0.0.1).
-        /// libuv, curl and Chromium do the same for loopback.
-        /// </summary>
-        private static async ValueTask<Stream> ConnectWithFastLoopbackRefusalAsync(SocketsHttpConnectionContext context, CancellationToken cancellationToken)
-        {
-            Socket socket = new(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
-            try
-            {
-                string host = context.DnsEndPoint.Host;
-                if (string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase)
-                    || (IPAddress.TryParse(host, out IPAddress? address) && IPAddress.IsLoopback(address)))
-                {
-                    try
-                    {
-                        // TCP_INITIAL_RTO_PARAMETERS { Rtt = TCP_INITIAL_RTO_DEFAULT_RTT,
-                        // MaxSynRetransmissions = TCP_INITIAL_RTO_NO_SYN_RETRANSMISSIONS } (mstcpip.h).
-                        byte[] noSynRetransmissions = { 0, 0, 254, 0 };
-                        socket.IOControl(SioTcpInitialRto, noSynRetransmissions, null);
-                    }
-                    catch (SocketException)
-                    {
-                        // Older Windows: keep the default behavior.
-                    }
-                }
-
-                await socket.ConnectAsync(context.DnsEndPoint, cancellationToken).ConfigureAwait(false);
-                return new NetworkStream(socket, ownsSocket: true);
-            }
-            catch
-            {
-                socket.Dispose();
-                throw;
-            }
         }
 
         private void SetClassVar<T>(ref T oldValue, T newValue) where T : class?
