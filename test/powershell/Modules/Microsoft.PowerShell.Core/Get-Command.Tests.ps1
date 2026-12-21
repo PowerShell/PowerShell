@@ -276,6 +276,70 @@ Describe "Get-Command Tests" -Tags "CI" {
     }
 }
 
+Describe "Get-Command -ListImported module auto-loading" -Tags "CI" {
+    BeforeAll {
+        $testSuffix = [guid]::NewGuid().ToString("N")
+        $testModuleName = "TestGetCommandListImported$testSuffix"
+        $testCommandName = "Get-ListImportedTest$testSuffix"
+        $moduleRoot = Join-Path $TestDrive "ModuleRoot"
+        $moduleDirectory = Join-Path $moduleRoot $testModuleName
+        $null = New-Item -Path $moduleDirectory -ItemType Directory -Force
+
+        $moduleFile = Join-Path $moduleDirectory "$testModuleName.psm1"
+        @"
+function $testCommandName {
+    'loaded'
+}
+Export-ModuleMember -Function $testCommandName
+"@ | Set-Content -LiteralPath $moduleFile
+
+        $originalPSModulePath = $env:PSModulePath.Clone()
+        $env:PSModulePath = "$moduleRoot$([System.IO.Path]::PathSeparator)$originalPSModulePath"
+        $defaultPSModuleAutoloadingPreference = $global:PSModuleAutoLoadingPreference
+        $global:PSModuleAutoLoadingPreference = "All"
+    }
+
+    AfterEach {
+        Remove-Module -Name $testModuleName -Force -ErrorAction SilentlyContinue
+    }
+
+    AfterAll {
+        Remove-Module -Name $testModuleName -Force -ErrorAction SilentlyContinue
+        $env:PSModulePath = $originalPSModulePath
+        $global:PSModuleAutoLoadingPreference = $defaultPSModuleAutoloadingPreference
+    }
+
+    It "does not auto-load a module for unqualified or module-qualified names with -ListImported" {
+        $result = Get-Command -Name $testCommandName -ListImported -ErrorAction SilentlyContinue
+
+        $result | Should -BeNullOrEmpty
+        Get-Module -Name $testModuleName | Should -BeNullOrEmpty
+
+        $result = Get-Command -Name "$testModuleName\$testCommandName" -ListImported -ErrorAction SilentlyContinue
+
+        $result | Should -BeNullOrEmpty
+        Get-Module -Name $testModuleName | Should -BeNullOrEmpty
+    }
+
+    It "returns commands from already imported modules with -ListImported" {
+        Import-Module -Name $moduleDirectory
+
+        $result = Get-Command -Name "$testModuleName\$testCommandName" -ListImported
+
+        $result.Name | Should -BeExactly $testCommandName
+        $result.ModuleName | Should -BeExactly $testModuleName
+        Get-Module -Name $testModuleName | Should -Not -BeNullOrEmpty
+    }
+
+    It "auto-loads a module for a normal Get-Command query" {
+        $result = Get-Command -Name $testCommandName
+
+        $result.Name | Should -BeExactly $testCommandName
+        $result.ModuleName | Should -BeExactly $testModuleName
+        Get-Module -Name $testModuleName | Should -Not -BeNullOrEmpty
+    }
+}
+
 Describe "Test relative path in PATH env var" -Tags "CI" {
 
     BeforeAll {
