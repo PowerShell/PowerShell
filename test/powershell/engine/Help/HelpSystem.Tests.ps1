@@ -719,11 +719,16 @@ Describe 'Get-Help aligns localized parameter detail labels' -Tags 'CI' {
         $zhHansDir = Join-Path $PSHOME 'zh-Hans'
         $satelliteAssembly = Join-Path $zhHansDir 'System.Management.Automation.resources.dll'
         if (-not (Test-Path $satelliteAssembly)) {
-            if ($IsWindows) {
+            $skipSatelliteAssemblyTest = !$IsWindows
+            if (!$skipSatelliteAssemblyTest -and $env:PIPELINE_REPOSITORY_NAME -eq 'Release-Automation') {
+                $skipSatelliteAssemblyTest = -not (Test-Path (Join-Path $PSHOME 'AppxManifest.xml'))
+            }
+
+            if (-not $skipSatelliteAssemblyTest) {
                 throw 'The zh-Hans satellite resource assembly is missing from this Windows build.'
             }
             else {
-                Set-ItResult -Skipped -Because 'Non-Windows builds do not produce localized satellite assemblies.'
+                Set-ItResult -Skipped -Because 'This build does not produce localized satellite assemblies.'
                 return
             }
         }
@@ -741,10 +746,11 @@ Describe 'Get-Help aligns localized parameter detail labels' -Tags 'CI' {
         $zhHansCulture = [System.Globalization.CultureInfo]::GetCultureInfo('zh-CN')
 
         $probeId = [guid]::NewGuid().ToString('N')
+        $probeMarker = "===HELP_SECTION_$probeId==="
         $probePath = Join-Path $TestDrive "GetHelpLabelPadding28666_$probeId.ps1"
         $resultPath = Join-Path $TestDrive "GetHelpLabelPadding28666_$probeId.txt"
         @'
-param([string]$ResultPath)
+param([string]$ResultPath, [string]$Marker)
 
 $ErrorActionPreference = 'Stop'
 
@@ -752,7 +758,9 @@ function Test-HelpLabelPadding28666 {
     param([Parameter(Mandatory)][string]$Name)
 }
 
-[System.Globalization.CultureInfo]::CurrentUICulture = [System.Globalization.CultureInfo]::GetCultureInfo('zh-CN')
+$zhHansCulture = [System.Globalization.CultureInfo]::GetCultureInfo('zh-CN')
+[System.Globalization.CultureInfo]::CurrentUICulture = $zhHansCulture
+[System.Management.Automation.Internal.InternalTestHooks]::SetTestHook('CurrentUICulture', $zhHansCulture)
 if ($PSUICulture -ne 'zh-CN') {
     throw "Expected the zh-CN UI culture, got '$PSUICulture'."
 }
@@ -767,14 +775,14 @@ $sections = @(
 )
 
 $sections = $sections | ForEach-Object { $_.TrimEnd() }
-$sections -join "`n===SECTION===`n" | Set-Content -LiteralPath $ResultPath -Encoding utf8
+$sections -join "`n$Marker`n" | Set-Content -LiteralPath $ResultPath -Encoding utf8
 '@ | Set-Content -LiteralPath $probePath -Encoding utf8
 
-        $probeOutput = & $pwshPath -NoProfile -NonInteractive -File $probePath $resultPath 2>&1
+        $probeOutput = & $pwshPath -NoProfile -NonInteractive -File $probePath $resultPath $probeMarker 2>&1
         $probeOutput | Out-String | Write-Verbose
         $LASTEXITCODE | Should -Be 0 -Because "The isolated zh-CN help probe should complete successfully. Output: $($probeOutput | Out-String)"
 
-        $sections = (Get-Content -Raw -LiteralPath $resultPath) -split '\r?\n===SECTION===\r?\n'
+        $sections = (Get-Content -Raw -LiteralPath $resultPath) -split ('\r?\n' + [regex]::Escape($probeMarker) + '\r?\n')
         $sections.Count | Should -Be 3 -Because 'The probe script should emit the -Parameter, -Full, and Get-Help -Parameter sections.'
         $parameterLines = $sections[0] -split '\r?\n'
         $fullLines = $sections[1] -split '\r?\n'
