@@ -754,39 +754,49 @@ $sections -join "`n===SECTION===`n" | Set-Content -LiteralPath $ResultPath -Enco
         $fullLines = $sections[1] -split '\r?\n'
         $cmdletParameterLines = $sections[2] -split '\r?\n'
 
-        # In zh-Hans the widest label is 13 display cells; values start at cell 15 after indentation.
-        $expectedLabels = @(
-            '必需?          true'
-            '位置?          0'
-            '接受管道输入?  false'
-            '参数集名称     (全部)'
-            '别名           无'
-            '动态?          false'
-            '接受通配符?    false'
-        )
+        function Get-LabelValueOffset {
+            param([string[]]$Lines, [int]$Indent, [string]$Label)
 
-        $missingLines = foreach ($label in $expectedLabels) {
-            if ($parameterLines -notcontains "    $label") {
-                "Get-Help -Parameter: expected [    $label]"
+            $prefix = (' ' * $Indent) + $Label
+            $line = $Lines | Where-Object { $_.StartsWith($prefix, [System.StringComparison]::Ordinal) } | Select-Object -First 1
+            if ($null -eq $line) {
+                return $null
             }
 
-            if ($fullLines -notcontains "        $label") {
-                "Get-Help -Full: expected [        $label]"
+            $remainder = $line.Substring($prefix.Length)
+            if ([string]::IsNullOrWhiteSpace($remainder)) {
+                return $null
+            }
+
+            $padding = $remainder.Length - $remainder.TrimStart().Length
+            return $Host.UI.RawUI.LengthInBufferCells($prefix + $remainder.Substring(0, $padding))
+        }
+
+        # In zh-Hans the widest label is 13 display cells, so values start after 15 label cells.
+        $functionLabels = @('必需?', '位置?', '接受管道输入?', '参数集名称', '别名', '动态?', '接受通配符?')
+        $cmdletLabels = @('必需?', '位置?', '默认值', '接受管道输入?', '别名', '接受通配符?')
+        $widestLabel = ($functionLabels | ForEach-Object { $Host.UI.RawUI.LengthInBufferCells($_) } | Measure-Object -Maximum).Maximum
+        $labelWidth = $widestLabel + 2
+
+        $missingLines = foreach ($label in $functionLabels) {
+            $parameterOffset = Get-LabelValueOffset -Lines $parameterLines -Indent 4 -Label $label
+            $expectedParameterOffset = 4 + $labelWidth
+            if ($parameterOffset -ne $expectedParameterOffset) {
+                "Get-Help -Parameter: label '$label' starts its value at display-cell offset $parameterOffset (expected $expectedParameterOffset)."
+            }
+
+            $fullOffset = Get-LabelValueOffset -Lines $fullLines -Indent 8 -Label $label
+            $expectedFullOffset = 8 + $labelWidth
+            if ($fullOffset -ne $expectedFullOffset) {
+                "Get-Help -Full: label '$label' starts its value at display-cell offset $fullOffset (expected $expectedFullOffset)."
             }
         }
 
-        $expectedCmdletLabels = @(
-            '必需?          '
-            '位置?          '
-            '默认值         '
-            '接受管道输入?  '
-            '别名           '
-            '接受通配符?    '
-        )
-
-        foreach ($label in $expectedCmdletLabels) {
-            if (-not ($cmdletParameterLines | Where-Object { $_ -match ('^    ' + [regex]::Escape($label) + '\S') })) {
-                $missingLines += "Get-Help Get-Help -Parameter: expected aligned label [    $label]"
+        $missingLines += foreach ($label in $cmdletLabels) {
+            $cmdletOffset = Get-LabelValueOffset -Lines $cmdletParameterLines -Indent 4 -Label $label
+            $expectedCmdletOffset = 4 + $labelWidth
+            if ($cmdletOffset -ne $expectedCmdletOffset) {
+                "Get-Help Get-Help -Parameter: label '$label' starts its value at display-cell offset $cmdletOffset (expected $expectedCmdletOffset)."
             }
         }
 
