@@ -882,8 +882,8 @@ foo``u{2195}abc
             @{ Script = "0b0"; ExpectedValue = "0"; ExpectedType = [int] }
             @{ Script = "0b10"; ExpectedValue = "2"; ExpectedType = [int] }
             @{ Script = "-0b10"; ExpectedValue = "-2"; ExpectedType = [int] }
-            @{ Script = "0b11111111"; ExpectedValue = "-1"; ExpectedType = [int] }
-            @{ Script = "0b1111111111111111"; ExpectedValue = "-1"; ExpectedType = [int] }
+            @{ Script = "0b11111111"; ExpectedValue = "255"; ExpectedType = [int] }
+            @{ Script = "0b1111111111111111"; ExpectedValue = "65535"; ExpectedType = [int] }
             @{ Script = "0b11111111111111111111111111111111"; ExpectedValue = "-1"; ExpectedType = [int] }
             @{ Script = "0b1111111111111111111111111111111111111111111111111111111111111111"; ExpectedValue = "-1"; ExpectedType = [long] }
             #Multipliers
@@ -939,7 +939,6 @@ foo``u{2195}abc
             @{ Script = "0b0y"; ExpectedValue = "0"; ExpectedType = [sbyte] }
             @{ Script = "0b10y"; ExpectedValue = "2"; ExpectedType = [sbyte] }
             @{ Script = "-0b10y"; ExpectedValue = "-2"; ExpectedType = [sbyte] }
-            @{ Script = "0b11111111y"; ExpectedValue = "-1"; ExpectedType = [sbyte] }
 
             #Short Integer notation
             #Standard
@@ -966,7 +965,7 @@ foo``u{2195}abc
             @{ Script = "0b0s"; ExpectedValue = "0"; ExpectedType = [short] }
             @{ Script = "0b10s"; ExpectedValue = "2"; ExpectedType = [short] }
             @{ Script = "-0b10s"; ExpectedValue = "-2"; ExpectedType = [short] }
-            @{ Script = "0b11111111s"; ExpectedValue = "-1"; ExpectedType = [short] }
+            @{ Script = "0b11111111s"; ExpectedValue = "255"; ExpectedType = [short] }
             #Multipliers
             @{ Script = "1skb"; ExpectedValue = "1024"; ExpectedType = [short] }
 
@@ -995,7 +994,7 @@ foo``u{2195}abc
             @{ Script = "0b0l"; ExpectedValue = "0"; ExpectedType = [long] }
             @{ Script = "0b10l"; ExpectedValue = "2"; ExpectedType = [long] }
             @{ Script = "-0b10l"; ExpectedValue = "-2"; ExpectedType = [long] }
-            @{ Script = "0b11111111l"; ExpectedValue = "-1"; ExpectedType = [long] }
+            @{ Script = "0b11111111l"; ExpectedValue = "255"; ExpectedType = [long] }
             #Multipliers
             @{ Script = "1lkb"; ExpectedValue = "1024"; ExpectedType = [long] }
             @{ Script = "1lmb"; ExpectedValue = "1048576"; ExpectedType = [long] }
@@ -1025,7 +1024,7 @@ foo``u{2195}abc
             @{ Script = "0b0n"; ExpectedValue = "0"; ExpectedType = [bigint] }
             @{ Script = "0b10n"; ExpectedValue = "2"; ExpectedType = [bigint] }
             @{ Script = "-0b10n"; ExpectedValue = "-2"; ExpectedType = [bigint] }
-            @{ Script = "0b11111111n"; ExpectedValue = "-1"; ExpectedType = [bigint] }
+            @{ Script = "0b11111111n"; ExpectedValue = "255"; ExpectedType = [bigint] }
             #Multipliers
             @{ Script = "1Nkb"; ExpectedValue = "1024"; ExpectedType = [bigint] }
             @{ Script = "1Nmb"; ExpectedValue = "1048576"; ExpectedType = [bigint] }
@@ -1174,6 +1173,7 @@ foo``u{2195}abc
             @{ Script = "16sl"; ErrorID = "CommandNotFoundException" }
             @{ Script = "188lu"; ErrorID = "CommandNotFoundException" }
             @{ Script = "0xFFFFy"; ErrorID = "ParseException" }
+            @{ Script = "0b11111111y"; ErrorID = "ParseException" }
             @{ Script = "500sgb"; ErrorID = "ParseException" }
             @{ Script = "10000usgb"; ErrorID = "ParseException" }
             @{ Script = "10000.0usgb"; ErrorID = "ParseException" }
