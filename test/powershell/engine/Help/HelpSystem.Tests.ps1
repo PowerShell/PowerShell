@@ -713,3 +713,72 @@ Describe 'InputTypes accurately describe pipelinable input' {
         $inputTypes | Should -Be "System.String"
     }
 }
+
+Describe 'Get-Help aligns localized parameter detail labels' -Tags 'CI' {
+    It 'Aligns zh-Hans values for -Parameter and -Full output' {
+        if (-not (Test-Path (Join-Path $PSHOME 'zh-Hans/System.Management.Automation.resources.dll'))) {
+            Set-ItResult -Skipped -Because 'The zh-Hans satellite resource assembly is not available in this build.'
+            return
+        }
+
+        function Test-HelpLabelPadding28666 {
+            param([Parameter(Mandatory)][string]$Name)
+        }
+
+        $previousUICulture = [System.Globalization.CultureInfo]::CurrentUICulture
+        try {
+            [System.Globalization.CultureInfo]::CurrentUICulture = [System.Globalization.CultureInfo]::GetCultureInfo('zh-CN')
+            Update-FormatData
+
+            $parameterOutput = Get-Help Test-HelpLabelPadding28666 -Parameter Name | Out-String -Width 120
+            $fullOutput = Get-Help Test-HelpLabelPadding28666 -Full | Out-String -Width 120
+            $cmdletParameterOutput = Get-Help Get-Help -Parameter Name | Out-String -Width 120
+        }
+        finally {
+            [System.Globalization.CultureInfo]::CurrentUICulture = $previousUICulture
+            Update-FormatData
+            Remove-Item Function:\Test-HelpLabelPadding28666 -ErrorAction Ignore
+        }
+
+        $parameterLines = $parameterOutput -split '\r?\n'
+        $fullLines = $fullOutput -split '\r?\n'
+        $cmdletParameterLines = $cmdletParameterOutput -split '\r?\n'
+
+        $expectedLabels = @(
+            '必需?          true'
+            '位置?          0'
+            '接受管道输入?  false'
+            '参数集名称     (全部)'
+            '别名           无'
+            '动态?          false'
+            '接受通配符?    false'
+        )
+
+        $missingLines = foreach ($label in $expectedLabels) {
+            if ($parameterLines -notcontains "    $label") {
+                "Get-Help -Parameter: expected [    $label]"
+            }
+
+            if ($fullLines -notcontains "        $label") {
+                "Get-Help -Full: expected [        $label]"
+            }
+        }
+
+        $expectedCmdletLabels = @(
+            '必需?          false'
+            '位置?          0'
+            '默认值         None'
+            '接受管道输入?  True (ByPropertyName)'
+            '别名           none'
+            '接受通配符?    false'
+        )
+
+        foreach ($label in $expectedCmdletLabels) {
+            if ($cmdletParameterLines -notcontains "    $label") {
+                $missingLines += "Get-Help Get-Help -Parameter: expected [    $label]"
+            }
+        }
+
+        $missingLines | Should -BeNullOrEmpty -Because 'Localized parameter detail labels should align values by display width.'
+    }
+}
