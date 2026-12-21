@@ -723,16 +723,37 @@ Describe 'Get-Help aligns localized parameter detail labels' -Tags 'CI' {
             return
         }
 
-        $probePath = Join-Path $TestDrive 'GetHelpLabelPadding28666.ps1'
-        $resultPath = Join-Path $TestDrive 'GetHelpLabelPadding28666.txt'
+        $pwshFile = $IsWindows ? 'pwsh.exe' : 'pwsh'
+        $pwshPath = Join-Path $PSHOME $pwshFile
+        if (-not (Test-Path $pwshPath)) {
+            Set-ItResult -Skipped -Because 'The pwsh executable under PSHOME is not available.'
+            return
+        }
+
+        $helpDisplayStrings = [System.Resources.ResourceManager]::new(
+            'System.Management.Automation.resources.HelpDisplayStrings',
+            [System.Management.Automation.PSObject].Assembly)
+        $zhHansCulture = [System.Globalization.CultureInfo]::GetCultureInfo('zh-CN')
+        $probeRequired = $helpDisplayStrings.GetString('ParameterRequired', $zhHansCulture)
+        if ([string]::IsNullOrEmpty($probeRequired) -or $probeRequired.TrimEnd() -eq 'Required') {
+            Set-ItResult -Skipped -Because 'zh-Hans help display strings are not resolvable in this environment.'
+            return
+        }
+
+        $probeId = [guid]::NewGuid().ToString('N')
+        $probePath = Join-Path $TestDrive "GetHelpLabelPadding28666_$probeId.ps1"
+        $resultPath = Join-Path $TestDrive "GetHelpLabelPadding28666_$probeId.txt"
         @'
 param([string]$ResultPath)
+
+$ErrorActionPreference = 'Stop'
 
 function Test-HelpLabelPadding28666 {
     param([Parameter(Mandatory)][string]$Name)
 }
 
 [System.Globalization.CultureInfo]::CurrentUICulture = [System.Globalization.CultureInfo]::GetCultureInfo('zh-CN')
+# Format data was loaded under the parent process UI culture; rebuild it for zh-CN, as in the issue repro.
 Update-FormatData
 
 $sections = @(
@@ -745,8 +766,7 @@ $sections = $sections | ForEach-Object { $_.TrimEnd() }
 $sections -join "`n===SECTION===`n" | Set-Content -LiteralPath $ResultPath -Encoding utf8
 '@ | Set-Content -LiteralPath $probePath -Encoding utf8
 
-        $pwshFile = $IsWindows ? 'pwsh.exe' : 'pwsh'
-        $probeOutput = & (Join-Path $PSHOME $pwshFile) -NoProfile -NonInteractive -File $probePath $resultPath 2>&1
+        $probeOutput = & $pwshPath -NoProfile -NonInteractive -File $probePath $resultPath 2>&1
         $probeOutput | Out-String | Write-Verbose
         $LASTEXITCODE | Should -Be 0 -Because "The isolated zh-CN help probe should complete successfully. Output: $($probeOutput | Out-String)"
 
@@ -756,6 +776,7 @@ $sections -join "`n===SECTION===`n" | Set-Content -LiteralPath $ResultPath -Enco
         $fullLines = $sections[1] -split '\r?\n'
         $cmdletParameterLines = $sections[2] -split '\r?\n'
 
+        # Mirrors the formatter's buffer-cell width calculation without requiring a host RawUI.
         function Get-DisplayWidth {
             param([string]$Text)
 
@@ -780,10 +801,6 @@ $sections -join "`n===SECTION===`n" | Set-Content -LiteralPath $ResultPath -Enco
             return $width
         }
 
-        $helpDisplayStrings = [System.Resources.ResourceManager]::new(
-            'System.Management.Automation.resources.HelpDisplayStrings',
-            [System.Management.Automation.PSObject].Assembly)
-        $zhHansCulture = [System.Globalization.CultureInfo]::GetCultureInfo('zh-CN')
         $labelNames = @(
             'ParameterRequired'
             'ParameterPosition'
@@ -817,6 +834,16 @@ $sections -join "`n===SECTION===`n" | Set-Content -LiteralPath $ResultPath -Enco
             return Get-DisplayWidth ($prefix + $remainder.Substring(0, $padding))
         }
 
+        function Get-OffsetMessage {
+            param([string]$View, [string]$Label, [object]$Offset, [int]$ExpectedOffset)
+
+            if ($null -eq $Offset) {
+                return "${View}: label '$Label' was not found with a following value."
+            }
+
+            return "${View}: label '$Label' starts its value at display-cell offset $Offset (expected $ExpectedOffset)."
+        }
+
         $labelWidth = ($labels.Values | ForEach-Object { Get-DisplayWidth $_ } | Measure-Object -Maximum).Maximum + 2
         $functionLabelNames = @(
             'ParameterRequired'
@@ -841,13 +868,13 @@ $sections -join "`n===SECTION===`n" | Set-Content -LiteralPath $ResultPath -Enco
             $parameterOffset = Get-LabelValueOffset -Lines $parameterLines -Indent 4 -Label $label
             $expectedParameterOffset = 4 + $labelWidth
             if ($parameterOffset -ne $expectedParameterOffset) {
-                "Get-Help -Parameter: label '$label' starts its value at display-cell offset $parameterOffset (expected $expectedParameterOffset)."
+                Get-OffsetMessage -View 'Get-Help -Parameter' -Label $label -Offset $parameterOffset -ExpectedOffset $expectedParameterOffset
             }
 
             $fullOffset = Get-LabelValueOffset -Lines $fullLines -Indent 8 -Label $label
             $expectedFullOffset = 8 + $labelWidth
             if ($fullOffset -ne $expectedFullOffset) {
-                "Get-Help -Full: label '$label' starts its value at display-cell offset $fullOffset (expected $expectedFullOffset)."
+                Get-OffsetMessage -View 'Get-Help -Full' -Label $label -Offset $fullOffset -ExpectedOffset $expectedFullOffset
             }
         }
 
@@ -856,7 +883,7 @@ $sections -join "`n===SECTION===`n" | Set-Content -LiteralPath $ResultPath -Enco
             $cmdletOffset = Get-LabelValueOffset -Lines $cmdletParameterLines -Indent 4 -Label $label
             $expectedCmdletOffset = 4 + $labelWidth
             if ($cmdletOffset -ne $expectedCmdletOffset) {
-                "Get-Help Get-Help -Parameter: label '$label' starts its value at display-cell offset $cmdletOffset (expected $expectedCmdletOffset)."
+                Get-OffsetMessage -View 'Get-Help Get-Help -Parameter' -Label $label -Offset $cmdletOffset -ExpectedOffset $expectedCmdletOffset
             }
         }
 
