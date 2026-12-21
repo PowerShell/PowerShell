@@ -716,13 +716,31 @@ Describe 'InputTypes accurately describe pipelinable input' {
 
 Describe 'Get-Help aligns localized parameter detail labels' -Tags 'CI' {
     BeforeAll {
-        $helpRootExistedBeforeTest = Test-Path -LiteralPath (GetCurrentUserHelpRoot)
+        $userHelpRoot = GetCurrentUserHelpRoot
+        $helpRootExistedBeforeTest = Test-Path -LiteralPath $userHelpRoot
+        $helpFilesBeforeTest = @()
+        $helpDirsBeforeTest = @()
+        if ($helpRootExistedBeforeTest) {
+            $helpFilesBeforeTest = @(Get-ChildItem -LiteralPath $userHelpRoot -Recurse -File -Force | ForEach-Object FullName)
+            $helpDirsBeforeTest = @(Get-ChildItem -LiteralPath $userHelpRoot -Recurse -Directory -Force | ForEach-Object FullName)
+        }
     }
 
     AfterAll {
         $userHelpRoot = GetCurrentUserHelpRoot
-        if (-not $helpRootExistedBeforeTest -and (Test-Path -LiteralPath $userHelpRoot)) {
-            Remove-Item -LiteralPath $userHelpRoot -Recurse -Force -ErrorAction SilentlyContinue
+        if (Test-Path -LiteralPath $userHelpRoot) {
+            Get-ChildItem -LiteralPath $userHelpRoot -Recurse -File -Force |
+                Where-Object { $_.FullName -notin $helpFilesBeforeTest } |
+                Remove-Item -Force -ErrorAction SilentlyContinue
+
+            Get-ChildItem -LiteralPath $userHelpRoot -Recurse -Directory -Force |
+                Sort-Object { $_.FullName.Length } -Descending |
+                Where-Object { $_.FullName -notin $helpDirsBeforeTest -and -not (Get-ChildItem -LiteralPath $_.FullName -Force) } |
+                Remove-Item -Force -ErrorAction SilentlyContinue
+
+            if (-not $helpRootExistedBeforeTest -and -not (Get-ChildItem -LiteralPath $userHelpRoot -Force)) {
+                Remove-Item -LiteralPath $userHelpRoot -Force -ErrorAction SilentlyContinue
+            }
         }
     }
 
@@ -793,12 +811,12 @@ $sections = @($sections | ForEach-Object { $_.TrimEnd() })
 $sections -join "`n$Marker`n" | Set-Content -LiteralPath $ResultPath -Encoding utf8
 '@ | Set-Content -LiteralPath $probePath -Encoding utf8
 
-        $probeOutput = & $pwshPath -NoProfile -NonInteractive -File $probePath $resultPath $probeMarker 2>&1
+        $probeOutput = & $pwshPath -NoProfile -NonInteractive -File $probePath -ResultPath $resultPath -Marker $probeMarker 2>&1
         $probeOutput | Out-String | Write-Verbose
         $LASTEXITCODE | Should -Be 0 -Because "The isolated zh-CN help probe should complete successfully. Output: $($probeOutput | Out-String)"
         Test-Path -LiteralPath $resultPath | Should -BeTrue -Because "The isolated zh-CN help probe should write its result. Output: $($probeOutput | Out-String)"
 
-        $sections = (Get-Content -Raw -LiteralPath $resultPath) -split ('\r?\n' + [regex]::Escape($probeMarker) + '\r?\n')
+        $sections = (Get-Content -Raw -Encoding utf8 -LiteralPath $resultPath) -split ('\r?\n' + [regex]::Escape($probeMarker) + '\r?\n')
         $sections.Count | Should -Be 3 -Because 'The probe script should emit the -Parameter, -Full, and Get-Help -Parameter sections.'
         $parameterLines = $sections[0] -split '\r?\n'
         $fullLines = $sections[1] -split '\r?\n'
