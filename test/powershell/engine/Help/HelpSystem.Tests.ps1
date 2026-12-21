@@ -740,6 +740,10 @@ Describe 'Get-Help aligns localized parameter detail labels' -Tags 'CI' {
             return
         }
 
+        # Install the bundled Core MAML help so the command-help view exists even
+        # when this test runs alone on a clean build.
+        UpdateHelpFromLocalContentPath Microsoft.PowerShell.Core
+
         $helpDisplayStrings = [System.Resources.ResourceManager]::new(
             'System.Management.Automation.resources.HelpDisplayStrings',
             [System.Management.Automation.PSObject].Assembly)
