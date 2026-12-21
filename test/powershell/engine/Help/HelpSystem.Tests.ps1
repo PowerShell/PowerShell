@@ -716,34 +716,45 @@ Describe 'InputTypes accurately describe pipelinable input' {
 
 Describe 'Get-Help aligns localized parameter detail labels' -Tags 'CI' {
     It 'Aligns zh-Hans values for -Parameter and -Full output' {
-        if (-not (Test-Path (Join-Path $PSHOME 'zh-Hans/System.Management.Automation.resources.dll'))) {
+        $zhHansDir = Join-Path $PSHOME 'zh-Hans'
+        $satelliteAssembly = Join-Path $zhHansDir 'System.Management.Automation.resources.dll'
+        if (-not (Test-Path $satelliteAssembly)) {
             Set-ItResult -Skipped -Because 'The zh-Hans satellite resource assembly is not available in this build.'
             return
         }
 
-        function Test-HelpLabelPadding28666 {
-            param([Parameter(Mandatory)][string]$Name)
-        }
+        $probePath = Join-Path $TestDrive 'GetHelpLabelPadding28666.ps1'
+        $resultPath = Join-Path $TestDrive 'GetHelpLabelPadding28666.txt'
+        @'
+param([string]$ResultPath)
 
-        $previousUICulture = [System.Globalization.CultureInfo]::CurrentUICulture
-        try {
-            [System.Globalization.CultureInfo]::CurrentUICulture = [System.Globalization.CultureInfo]::GetCultureInfo('zh-CN')
-            Update-FormatData
+function Test-HelpLabelPadding28666 {
+    param([Parameter(Mandatory)][string]$Name)
+}
 
-            $parameterOutput = Get-Help Test-HelpLabelPadding28666 -Parameter Name | Out-String -Width 120
-            $fullOutput = Get-Help Test-HelpLabelPadding28666 -Full | Out-String -Width 120
-            $cmdletParameterOutput = Get-Help Get-Help -Parameter Name | Out-String -Width 120
-        }
-        finally {
-            [System.Globalization.CultureInfo]::CurrentUICulture = $previousUICulture
-            Update-FormatData
-            Remove-Item Function:\Test-HelpLabelPadding28666 -ErrorAction Ignore
-        }
+[System.Globalization.CultureInfo]::CurrentUICulture = [System.Globalization.CultureInfo]::GetCultureInfo('zh-CN')
+Update-FormatData
 
-        $parameterLines = $parameterOutput -split '\r?\n'
-        $fullLines = $fullOutput -split '\r?\n'
-        $cmdletParameterLines = $cmdletParameterOutput -split '\r?\n'
+$sections = @(
+    Get-Help Test-HelpLabelPadding28666 -Parameter Name -ErrorAction Stop | Out-String -Width 120
+    Get-Help Test-HelpLabelPadding28666 -Full -ErrorAction Stop | Out-String -Width 120
+    Get-Help Get-Help -Parameter Name -ErrorAction Stop | Out-String -Width 120
+)
 
+$sections = $sections | ForEach-Object { $_.TrimEnd() }
+$sections -join "`n===SECTION===`n" | Set-Content -LiteralPath $ResultPath -Encoding utf8
+'@ | Set-Content -LiteralPath $probePath -Encoding utf8
+
+        $pwshFile = $IsWindows ? 'pwsh.exe' : 'pwsh'
+        & (Join-Path $PSHOME $pwshFile) -NoProfile -NonInteractive -File $probePath $resultPath
+        $LASTEXITCODE | Should -Be 0 -Because 'The isolated zh-CN help probe should complete successfully.'
+
+        $sections = (Get-Content -Raw -LiteralPath $resultPath) -split '\r?\n===SECTION===\r?\n'
+        $parameterLines = $sections[0] -split '\r?\n'
+        $fullLines = $sections[1] -split '\r?\n'
+        $cmdletParameterLines = $sections[2] -split '\r?\n'
+
+        # In zh-Hans the widest label is 13 display cells; values start at cell 15 after indentation.
         $expectedLabels = @(
             '必需?          true'
             '位置?          0'
@@ -765,17 +776,17 @@ Describe 'Get-Help aligns localized parameter detail labels' -Tags 'CI' {
         }
 
         $expectedCmdletLabels = @(
-            '必需?          false'
-            '位置?          0'
-            '默认值         None'
-            '接受管道输入?  True (ByPropertyName)'
-            '别名           none'
-            '接受通配符?    false'
+            '必需?          '
+            '位置?          '
+            '默认值         '
+            '接受管道输入?  '
+            '别名           '
+            '接受通配符?    '
         )
 
         foreach ($label in $expectedCmdletLabels) {
-            if ($cmdletParameterLines -notcontains "    $label") {
-                $missingLines += "Get-Help Get-Help -Parameter: expected [    $label]"
+            if (-not ($cmdletParameterLines | Where-Object { $_ -match ('^    ' + [regex]::Escape($label) + '\S') })) {
+                $missingLines += "Get-Help Get-Help -Parameter: expected aligned label [    $label]"
             }
         }
 

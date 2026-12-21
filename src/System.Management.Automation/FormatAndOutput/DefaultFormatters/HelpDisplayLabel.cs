@@ -12,11 +12,12 @@ namespace System.Management.Automation.Runspaces
     /// Aligns localized help detail labels by display width rather than by the
     /// padding embedded in the localized resource strings.
     /// </summary>
-    internal static class HelpDisplayLabel
+    internal sealed class HelpDisplayLabel
     {
-        private static readonly DisplayCells s_displayCells = new DisplayCells();
+        private readonly DisplayCells _displayCells = new DisplayCells();
+        private readonly int _targetWidth;
 
-        internal static string Align(string label)
+        internal HelpDisplayLabel()
         {
             string[] labels =
             {
@@ -30,19 +31,32 @@ namespace System.Management.Automation.Runspaces
                 HelpDisplayStrings.ParameterSetName,
             };
 
-            label = label.TrimEnd();
             int maxWidth = 0;
             foreach (string localizedLabel in labels)
             {
-                int width = s_displayCells.Length(localizedLabel.TrimEnd());
+                int width = _displayCells.Length(localizedLabel.TrimEnd());
                 if (width > maxWidth)
                 {
                     maxWidth = width;
                 }
             }
 
-            // Keep the two trailing spaces used by the English labels.
-            int padding = maxWidth + 2 - s_displayCells.Length(label);
+            // The conditional true/false bindings use custom controls that render
+            // the literal value instead of their expression input, so the padding
+            // ends immediately before the value. Keep the two spaces used by the
+            // English labels.
+            _targetWidth = maxWidth + 2;
+        }
+
+        internal string Align(string label)
+        {
+            if (label is null)
+            {
+                return null;
+            }
+
+            label = label.TrimEnd();
+            int padding = _targetWidth - _displayCells.Length(label);
             return label + StringUtil.Padding(Math.Max(1, padding));
         }
     }

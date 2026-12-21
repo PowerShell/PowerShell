@@ -10,6 +10,8 @@ namespace System.Management.Automation.Runspaces
     {
         internal static IEnumerable<ExtendedTypeDefinition> GetFormatData()
         {
+            var helpDisplayLabel = new HelpDisplayLabel();
+
             var MamlTypeControl = CustomControl.Create()
                     .StartEntry()
                         .AddPropertyExpressionBinding(@"name", enumerateCollection: true)
@@ -198,7 +200,7 @@ else                 { '-{0}{1} ' }) -f $_.Name, $parameterValue")
 
             yield return new ExtendedTypeDefinition(
                 "ExtendedCmdletHelpInfo#FullView",
-                ViewsOf_ExtendedCmdletHelpInfo_FullView(sharedControls));
+                ViewsOf_ExtendedCmdletHelpInfo_FullView(sharedControls, helpDisplayLabel));
 
             yield return new ExtendedTypeDefinition(
                 "ExtendedCmdletHelpInfo#ExamplesView",
@@ -206,7 +208,7 @@ else                 { '-{0}{1} ' }) -f $_.Name, $parameterValue")
 
             yield return new ExtendedTypeDefinition(
                 "ExtendedCmdletHelpInfo#parameter",
-                ViewsOf_ExtendedCmdletHelpInfo_parameter(sharedControls));
+                ViewsOf_ExtendedCmdletHelpInfo_parameter(sharedControls, helpDisplayLabel));
 
             yield return new ExtendedTypeDefinition(
                 "System.Management.Automation.VerboseRecord",
@@ -226,7 +228,7 @@ else                 { '-{0}{1} ' }) -f $_.Name, $parameterValue")
 
             yield return new ExtendedTypeDefinition(
                 "DscResourceHelpInfo#FullView",
-                ViewsOf_DscResourceHelpInfo_FullView(sharedControls));
+                ViewsOf_DscResourceHelpInfo_FullView(sharedControls, helpDisplayLabel));
 
             yield return new ExtendedTypeDefinition(
                 "DscResourceHelpInfo#DetailedView",
@@ -423,7 +425,7 @@ else                 { '-{0}{1} ' }) -f $_.Name, $parameterValue")
                 .EndControl());
         }
 
-        private static IEnumerable<FormatViewDefinition> ViewsOf_ExtendedCmdletHelpInfo_FullView(CustomControl[] sharedControls)
+        private static IEnumerable<FormatViewDefinition> ViewsOf_ExtendedCmdletHelpInfo_FullView(CustomControl[] sharedControls, HelpDisplayLabel helpDisplayLabel)
         {
             var control35 = CustomControl.Create()
                     .StartEntry()
@@ -505,27 +507,27 @@ else                 { '-{0}{1} ' }) -f $_.Name, $parameterValue")
                             .AddPropertyExpressionBinding(@"description", selectedByScript: "$_.description -ne $()")
                             .AddCustomControlExpressionBinding(control25, selectedByScript: "$_.possibleValues -ne $()")
                             .AddNewline()
-                            .AddText(HelpDisplayLabel.Align(HelpDisplayStrings.ParameterRequired))
+                            .AddText(helpDisplayLabel.Align(HelpDisplayStrings.ParameterRequired))
                             .AddScriptBlockExpressionBinding(@" ", selectedByScript: @"$_.required.ToLower().Equals(""true"")", customControl: control26)
                             .AddScriptBlockExpressionBinding(@" ", selectedByScript: @"$_.required.ToLower().Equals(""false"")", customControl: control27)
                             .AddNewline()
-                            .AddText(HelpDisplayLabel.Align(HelpDisplayStrings.ParameterPosition))
+                            .AddText(helpDisplayLabel.Align(HelpDisplayStrings.ParameterPosition))
                             .AddScriptBlockExpressionBinding(@" ", selectedByScript: @"($_.position -eq  $()) -or ($_.position -eq """")", customControl: control28)
                             .AddScriptBlockExpressionBinding(@"$_.position", selectedByScript: "$_.position  -ne  $()")
                             .AddNewline()
-                            .AddText(HelpDisplayLabel.Align(HelpDisplayStrings.AcceptsPipelineInput))
+                            .AddText(helpDisplayLabel.Align(HelpDisplayStrings.AcceptsPipelineInput))
                             .AddPropertyExpressionBinding(@"pipelineInput")
                             .AddNewline()
-                            .AddText(HelpDisplayLabel.Align(HelpDisplayStrings.ParameterSetName))
+                            .AddText(helpDisplayLabel.Align(HelpDisplayStrings.ParameterSetName))
                             .AddPropertyExpressionBinding(@"parameterSetName")
                             .AddNewline()
-                            .AddText(HelpDisplayLabel.Align(HelpDisplayStrings.ParameterAliases))
+                            .AddText(helpDisplayLabel.Align(HelpDisplayStrings.ParameterAliases))
                             .AddPropertyExpressionBinding(@"aliases")
                             .AddNewline()
-                            .AddText(HelpDisplayLabel.Align(HelpDisplayStrings.ParameterIsDynamic))
+                            .AddText(helpDisplayLabel.Align(HelpDisplayStrings.ParameterIsDynamic))
                             .AddPropertyExpressionBinding(@"isDynamic")
                             .AddNewline()
-                            .AddText(HelpDisplayLabel.Align(HelpDisplayStrings.AcceptsWildCardCharacters))
+                            .AddText(helpDisplayLabel.Align(HelpDisplayStrings.AcceptsWildCardCharacters))
                             .AddPropertyExpressionBinding(@"globbing")
                             .AddNewline()
                             .AddNewline()
@@ -658,7 +660,7 @@ else                 { '-{0}{1} ' }) -f $_.Name, $parameterValue")
                 .EndControl());
         }
 
-        private static IEnumerable<FormatViewDefinition> ViewsOf_ExtendedCmdletHelpInfo_parameter(CustomControl[] sharedControls)
+        private static IEnumerable<FormatViewDefinition> ViewsOf_ExtendedCmdletHelpInfo_parameter(CustomControl[] sharedControls, HelpDisplayLabel helpDisplayLabel)
         {
             var control41 = CustomControl.Create()
                     .StartEntry()
@@ -694,27 +696,27 @@ else                 { '-{0}{1} ' }) -f $_.Name, $parameterValue")
                             .AddPropertyExpressionBinding(@"description", selectedByScript: "$_.description -ne $()")
                             .AddCustomControlExpressionBinding(control38, selectedByScript: "$_.possibleValues -ne $()")
                             .AddNewline()
-                            .AddText(HelpDisplayLabel.Align(HelpDisplayStrings.ParameterRequired))
+                            .AddText(helpDisplayLabel.Align(HelpDisplayStrings.ParameterRequired))
                             .AddScriptBlockExpressionBinding(@" ", selectedByScript: @"$_.required.ToLower().Equals(""true"")", customControl: control39)
                             .AddScriptBlockExpressionBinding(@" ", selectedByScript: @"$_.required.ToLower().Equals(""false"")", customControl: control40)
                             .AddNewline()
-                            .AddText(HelpDisplayLabel.Align(HelpDisplayStrings.ParameterPosition))
+                            .AddText(helpDisplayLabel.Align(HelpDisplayStrings.ParameterPosition))
                             .AddScriptBlockExpressionBinding(@" ", selectedByScript: @"($_.position -eq  $()) -or ($_.position -eq """")", customControl: control41)
                             .AddScriptBlockExpressionBinding(@"$_.position", selectedByScript: "$_.position  -ne  $()")
                             .AddNewline()
-                            .AddText(HelpDisplayLabel.Align(HelpDisplayStrings.AcceptsPipelineInput))
+                            .AddText(helpDisplayLabel.Align(HelpDisplayStrings.AcceptsPipelineInput))
                             .AddPropertyExpressionBinding(@"pipelineInput")
                             .AddNewline()
-                            .AddText(HelpDisplayLabel.Align(HelpDisplayStrings.ParameterSetName))
+                            .AddText(helpDisplayLabel.Align(HelpDisplayStrings.ParameterSetName))
                             .AddPropertyExpressionBinding(@"parameterSetName")
                             .AddNewline()
-                            .AddText(HelpDisplayLabel.Align(HelpDisplayStrings.ParameterAliases))
+                            .AddText(helpDisplayLabel.Align(HelpDisplayStrings.ParameterAliases))
                             .AddPropertyExpressionBinding(@"aliases")
                             .AddNewline()
-                            .AddText(HelpDisplayLabel.Align(HelpDisplayStrings.ParameterIsDynamic))
+                            .AddText(helpDisplayLabel.Align(HelpDisplayStrings.ParameterIsDynamic))
                             .AddPropertyExpressionBinding(@"isDynamic")
                             .AddNewline()
-                            .AddText(HelpDisplayLabel.Align(HelpDisplayStrings.AcceptsWildCardCharacters))
+                            .AddText(helpDisplayLabel.Align(HelpDisplayStrings.AcceptsWildCardCharacters))
                             .AddPropertyExpressionBinding(@"globbing")
                             .AddNewline()
                             .AddNewline()
@@ -770,7 +772,7 @@ else                 { '-{0}{1} ' }) -f $_.Name, $parameterValue")
                 .EndControl());
         }
 
-        private static IEnumerable<FormatViewDefinition> ViewsOf_DscResourceHelpInfo_FullView(CustomControl[] sharedControls)
+        private static IEnumerable<FormatViewDefinition> ViewsOf_DscResourceHelpInfo_FullView(CustomControl[] sharedControls, HelpDisplayLabel helpDisplayLabel)
         {
             var control50 = CustomControl.Create()
                     .StartEntry()
@@ -820,7 +822,7 @@ else                 { '-{0}{1} ' }) -f $_.Name, $parameterValue")
                             .AddPropertyExpressionBinding(@"Description", enumerateCollection: true, customControl: sharedControls[6])
                             .AddCustomControlExpressionBinding(control45, selectedByScript: "$_.possibleValues -ne $()")
                             .AddNewline()
-                            .AddText(HelpDisplayLabel.Align(HelpDisplayStrings.ParameterRequired))
+                            .AddText(helpDisplayLabel.Align(HelpDisplayStrings.ParameterRequired))
                             .AddScriptBlockExpressionBinding(@" ", selectedByScript: @"$_.required.ToLower().Equals(""true"")", customControl: control46)
                             .AddScriptBlockExpressionBinding(@" ", selectedByScript: @"$_.required.ToLower().Equals(""false"")", customControl: control47)
                             .AddNewline()
