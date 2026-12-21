@@ -756,6 +756,49 @@ $sections -join "`n===SECTION===`n" | Set-Content -LiteralPath $ResultPath -Enco
         $fullLines = $sections[1] -split '\r?\n'
         $cmdletParameterLines = $sections[2] -split '\r?\n'
 
+        function Get-DisplayWidth {
+            param([string]$Text)
+
+            $width = 0
+            foreach ($character in $Text.ToCharArray()) {
+                $code = [int]$character
+                $isWide = $code -ge 0x1100 -and (
+                    $code -le 0x115f -or
+                    $code -eq 0x2329 -or
+                    $code -eq 0x232a -or
+                    ($code -ge 0x2e80 -and $code -le 0xa4cf -and $code -ne 0x303f) -or
+                    ($code -ge 0xac00 -and $code -le 0xd7a3) -or
+                    ($code -ge 0xf900 -and $code -le 0xfaff) -or
+                    ($code -ge 0xfe10 -and $code -le 0xfe19) -or
+                    ($code -ge 0xfe30 -and $code -le 0xfe6f) -or
+                    ($code -ge 0xff00 -and $code -le 0xff60) -or
+                    ($code -ge 0xffe0 -and $code -le 0xffe6)
+                )
+                $width += if ($isWide) { 2 } else { 1 }
+            }
+
+            return $width
+        }
+
+        $helpDisplayStrings = [System.Resources.ResourceManager]::new(
+            'System.Management.Automation.resources.HelpDisplayStrings',
+            [System.Management.Automation.PSObject].Assembly)
+        $zhHansCulture = [System.Globalization.CultureInfo]::GetCultureInfo('zh-CN')
+        $labelNames = @(
+            'ParameterRequired'
+            'ParameterPosition'
+            'ParameterDefaultValue'
+            'AcceptsPipelineInput'
+            'AcceptsWildCardCharacters'
+            'ParameterAliases'
+            'ParameterIsDynamic'
+            'ParameterSetName'
+        )
+        $labels = @{}
+        foreach ($name in $labelNames) {
+            $labels[$name] = $helpDisplayStrings.GetString($name, $zhHansCulture).TrimEnd()
+        }
+
         function Get-LabelValueOffset {
             param([string[]]$Lines, [int]$Indent, [string]$Label)
 
@@ -771,16 +814,30 @@ $sections -join "`n===SECTION===`n" | Set-Content -LiteralPath $ResultPath -Enco
             }
 
             $padding = $remainder.Length - $remainder.TrimStart().Length
-            return $Host.UI.RawUI.LengthInBufferCells($prefix + $remainder.Substring(0, $padding))
+            return Get-DisplayWidth ($prefix + $remainder.Substring(0, $padding))
         }
 
-        # In zh-Hans the widest label is 13 display cells, so values start after 15 label cells.
-        $functionLabels = @('必需?', '位置?', '接受管道输入?', '参数集名称', '别名', '动态?', '接受通配符?')
-        $cmdletLabels = @('必需?', '位置?', '默认值', '接受管道输入?', '别名', '接受通配符?')
-        $widestLabel = ($functionLabels | ForEach-Object { $Host.UI.RawUI.LengthInBufferCells($_) } | Measure-Object -Maximum).Maximum
-        $labelWidth = $widestLabel + 2
+        $labelWidth = ($labels.Values | ForEach-Object { Get-DisplayWidth $_ } | Measure-Object -Maximum).Maximum + 2
+        $functionLabelNames = @(
+            'ParameterRequired'
+            'ParameterPosition'
+            'AcceptsPipelineInput'
+            'ParameterSetName'
+            'ParameterAliases'
+            'ParameterIsDynamic'
+            'AcceptsWildCardCharacters'
+        )
+        $cmdletLabelNames = @(
+            'ParameterRequired'
+            'ParameterPosition'
+            'ParameterDefaultValue'
+            'AcceptsPipelineInput'
+            'ParameterAliases'
+            'AcceptsWildCardCharacters'
+        )
 
-        $missingLines = foreach ($label in $functionLabels) {
+        $missingLines = foreach ($labelName in $functionLabelNames) {
+            $label = $labels[$labelName]
             $parameterOffset = Get-LabelValueOffset -Lines $parameterLines -Indent 4 -Label $label
             $expectedParameterOffset = 4 + $labelWidth
             if ($parameterOffset -ne $expectedParameterOffset) {
@@ -794,7 +851,8 @@ $sections -join "`n===SECTION===`n" | Set-Content -LiteralPath $ResultPath -Enco
             }
         }
 
-        $missingLines += foreach ($label in $cmdletLabels) {
+        $missingLines += foreach ($labelName in $cmdletLabelNames) {
+            $label = $labels[$labelName]
             $cmdletOffset = Get-LabelValueOffset -Lines $cmdletParameterLines -Indent 4 -Label $label
             $expectedCmdletOffset = 4 + $labelWidth
             if ($cmdletOffset -ne $expectedCmdletOffset) {
