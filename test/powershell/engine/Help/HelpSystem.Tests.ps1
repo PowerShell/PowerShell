@@ -769,9 +769,12 @@ Describe 'Get-Help aligns localized parameter detail labels' -Tags 'CI' {
             return
         }
 
-        # Install the bundled Core MAML help so the command-help view exists even
-        # when this test runs alone on a clean build.
-        UpdateHelpFromLocalContentPath Microsoft.PowerShell.Core
+        # Install the bundled Core MAML help only when needed so this test also
+        # works alone on a clean build without overwriting existing user help.
+        $currentCmdletHelp = Get-Help Get-Help -Parameter Name -ErrorAction SilentlyContinue
+        if (-not ($currentCmdletHelp.PSObject.TypeNames -contains 'MamlCommandHelpInfo#parameter')) {
+            UpdateHelpFromLocalContentPath Microsoft.PowerShell.Core
+        }
 
         $helpDisplayStrings = [System.Resources.ResourceManager]::new(
             'System.Management.Automation.resources.HelpDisplayStrings',
@@ -796,6 +799,14 @@ $zhHansCulture = [System.Globalization.CultureInfo]::GetCultureInfo('zh-CN')
 [System.Management.Automation.Internal.InternalTestHooks]::SetTestHook('CurrentUICulture', $zhHansCulture)
 if ($PSUICulture -ne 'zh-CN') {
     throw "Expected the zh-CN UI culture, got '$PSUICulture'."
+}
+
+$helpDisplayStrings = [System.Resources.ResourceManager]::new(
+    'System.Management.Automation.resources.HelpDisplayStrings',
+    [System.Management.Automation.PSObject].Assembly)
+$zhRequired = $helpDisplayStrings.GetString('ParameterRequired', $zhHansCulture)
+if ([string]::IsNullOrEmpty($zhRequired) -or $zhRequired.TrimEnd() -eq 'Required') {
+    throw 'The zh-Hans help display strings did not resolve in the probe process.'
 }
 
 # Format data was loaded under the parent process UI culture; rebuild it for zh-CN, as in the issue repro.
