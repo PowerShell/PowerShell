@@ -746,10 +746,12 @@ $sections -join "`n===SECTION===`n" | Set-Content -LiteralPath $ResultPath -Enco
 '@ | Set-Content -LiteralPath $probePath -Encoding utf8
 
         $pwshFile = $IsWindows ? 'pwsh.exe' : 'pwsh'
-        & (Join-Path $PSHOME $pwshFile) -NoProfile -NonInteractive -File $probePath $resultPath
-        $LASTEXITCODE | Should -Be 0 -Because 'The isolated zh-CN help probe should complete successfully.'
+        $probeOutput = & (Join-Path $PSHOME $pwshFile) -NoProfile -NonInteractive -File $probePath $resultPath 2>&1
+        $probeOutput | Out-String | Write-Verbose
+        $LASTEXITCODE | Should -Be 0 -Because "The isolated zh-CN help probe should complete successfully. Output: $($probeOutput | Out-String)"
 
         $sections = (Get-Content -Raw -LiteralPath $resultPath) -split '\r?\n===SECTION===\r?\n'
+        $sections.Count | Should -Be 3 -Because 'The probe script should emit the -Parameter, -Full, and Get-Help -Parameter sections.'
         $parameterLines = $sections[0] -split '\r?\n'
         $fullLines = $sections[1] -split '\r?\n'
         $cmdletParameterLines = $sections[2] -split '\r?\n'

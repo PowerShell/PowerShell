@@ -19,6 +19,8 @@ namespace System.Management.Automation.Runspaces
 
         internal HelpDisplayLabel()
         {
+            // Keep this list in sync with all parameter-detail labels rendered by
+            // the HelpV3 and MAML help format views.
             string[] labels =
             {
                 HelpDisplayStrings.ParameterRequired,
@@ -57,6 +59,8 @@ namespace System.Management.Automation.Runspaces
 
             label = label.TrimEnd();
             int padding = _targetWidth - _displayCells.Length(label);
+            // Do not truncate a label that is wider than the shared column;
+            // it still needs at least one separating space.
             return label + StringUtil.Padding(Math.Max(1, padding));
         }
     }
