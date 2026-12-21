@@ -11,6 +11,7 @@ namespace System.Management.Automation.Runspaces
     /// <summary>
     /// Aligns localized help detail labels by display width rather than by the
     /// padding embedded in the localized resource strings.
+    /// Rebuild format data after changing the current UI culture.
     /// </summary>
     internal sealed class HelpDisplayLabel
     {
@@ -36,7 +37,7 @@ namespace System.Management.Automation.Runspaces
             int maxWidth = 0;
             foreach (string localizedLabel in labels)
             {
-                int width = _displayCells.Length(localizedLabel.TrimEnd());
+                int width = _displayCells.Length(localizedLabel?.TrimEnd() ?? string.Empty);
                 if (width > maxWidth)
                 {
                     maxWidth = width;
@@ -54,7 +55,7 @@ namespace System.Management.Automation.Runspaces
         {
             if (label is null)
             {
-                return null;
+                return string.Empty;
             }
 
             label = label.TrimEnd();

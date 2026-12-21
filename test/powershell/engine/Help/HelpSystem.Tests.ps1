@@ -719,8 +719,13 @@ Describe 'Get-Help aligns localized parameter detail labels' -Tags 'CI' {
         $zhHansDir = Join-Path $PSHOME 'zh-Hans'
         $satelliteAssembly = Join-Path $zhHansDir 'System.Management.Automation.resources.dll'
         if (-not (Test-Path $satelliteAssembly)) {
-            Set-ItResult -Skipped -Because 'The zh-Hans satellite resource assembly is not available in this build.'
-            return
+            if ($IsWindows) {
+                throw 'The zh-Hans satellite resource assembly is missing from this Windows build.'
+            }
+            else {
+                Set-ItResult -Skipped -Because 'Non-Windows builds do not produce localized satellite assemblies.'
+                return
+            }
         }
 
         $pwshFile = $IsWindows ? 'pwsh.exe' : 'pwsh'
@@ -734,11 +739,6 @@ Describe 'Get-Help aligns localized parameter detail labels' -Tags 'CI' {
             'System.Management.Automation.resources.HelpDisplayStrings',
             [System.Management.Automation.PSObject].Assembly)
         $zhHansCulture = [System.Globalization.CultureInfo]::GetCultureInfo('zh-CN')
-        $probeRequired = $helpDisplayStrings.GetString('ParameterRequired', $zhHansCulture)
-        if ([string]::IsNullOrEmpty($probeRequired) -or $probeRequired.TrimEnd() -eq 'Required') {
-            Set-ItResult -Skipped -Because 'zh-Hans help display strings are not resolvable in this environment.'
-            return
-        }
 
         $probeId = [guid]::NewGuid().ToString('N')
         $probePath = Join-Path $TestDrive "GetHelpLabelPadding28666_$probeId.ps1"
@@ -753,6 +753,10 @@ function Test-HelpLabelPadding28666 {
 }
 
 [System.Globalization.CultureInfo]::CurrentUICulture = [System.Globalization.CultureInfo]::GetCultureInfo('zh-CN')
+if ($PSUICulture -ne 'zh-CN') {
+    throw "Expected the zh-CN UI culture, got '$PSUICulture'."
+}
+
 # Format data was loaded under the parent process UI culture; rebuild it for zh-CN, as in the issue repro.
 Update-FormatData
 
@@ -776,7 +780,7 @@ $sections -join "`n===SECTION===`n" | Set-Content -LiteralPath $ResultPath -Enco
         $fullLines = $sections[1] -split '\r?\n'
         $cmdletParameterLines = $sections[2] -split '\r?\n'
 
-        # Mirrors the formatter's buffer-cell width calculation without requiring a host RawUI.
+        # Mirrors DisplayCells.CharLengthInBufferCells (ILineOutput.cs) without requiring a host RawUI.
         function Get-DisplayWidth {
             param([string]$Text)
 
@@ -813,7 +817,12 @@ $sections -join "`n===SECTION===`n" | Set-Content -LiteralPath $ResultPath -Enco
         )
         $labels = @{}
         foreach ($name in $labelNames) {
-            $labels[$name] = $helpDisplayStrings.GetString($name, $zhHansCulture).TrimEnd()
+            $value = $helpDisplayStrings.GetString($name, $zhHansCulture)
+            if ([string]::IsNullOrEmpty($value)) {
+                throw "The zh-Hans help resource '$name' could not be resolved."
+            }
+
+            $labels[$name] = $value.TrimEnd()
         }
 
         function Get-LabelValueOffset {
