@@ -517,7 +517,8 @@ namespace System.Management.Automation
                 guid,
                 requiredVersion,
                 minimumVersion,
-                maximumVersion
+                maximumVersion,
+                moduleInfo.ManifestPath
             );
         }
 
@@ -582,13 +583,20 @@ namespace System.Management.Automation
             Guid? requiredGuid,
             Version requiredVersion,
             Version minimumRequiredVersion,
-            Version maximumRequiredVersion)
+            Version maximumRequiredVersion,
+            string moduleManifestPath = null)
         {
             // If a name is required, check that it matches.
             // A required module name may also be an absolute path, so check it against the given module's path as well.
+#if UNIX
+            const StringComparison manifestPathComparison = StringComparison.Ordinal;
+#else
+            const StringComparison manifestPathComparison = StringComparison.OrdinalIgnoreCase;
+#endif
             if (requiredName != null
                 && !requiredName.Equals(moduleName, StringComparison.OrdinalIgnoreCase)
-                && !MatchesModulePath(modulePath, requiredName))
+                && !MatchesModulePath(modulePath, requiredName)
+                && !(moduleManifestPath != null && moduleManifestPath.Equals(requiredName, manifestPathComparison)))
             {
                 matchFailureReason = ModuleMatchFailure.Name;
                 return false;
