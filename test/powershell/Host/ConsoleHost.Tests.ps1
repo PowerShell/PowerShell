@@ -37,6 +37,27 @@ Describe 'minishell for native executables' -Tag 'CI' {
             $output | Should -BeOfType System.Management.Automation.InformationRecord
             $output | Should -Be 'foo'
         }
+
+        It 'rehydrates objects with TargetTypeForDeserialization from minishell' {
+            $output = & $powershell -noprofile { [ipaddress]'1.2.3.4' }
+            $output | Should -BeOfType ([ipaddress])
+            $output | Should -Be ([ipaddress]'1.2.3.4')
+        }
+
+        It 'rehydrates TargetObject on the error stream from minishell' {
+            $PSNativeCommandUseErrorActionPreference = $false
+            $output = & $powershell -noprofile { Write-Error -Message 'foo' -TargetObject ([ipaddress]'1.2.3.4') } 2>&1
+            $output | Should -BeOfType System.Management.Automation.ErrorRecord
+            $output.TargetObject | Should -BeOfType ([ipaddress])
+            $output.TargetObject | Should -Be ([ipaddress]'1.2.3.4')
+        }
+
+        It 'rehydrates MessageData on the information stream from minishell' {
+            $output = & $powershell -noprofile { Write-Information -MessageData ([ipaddress]'1.2.3.4') } 6>&1
+            $output | Should -BeOfType System.Management.Automation.InformationRecord
+            $output.MessageData | Should -BeOfType ([ipaddress])
+            $output.MessageData | Should -Be ([ipaddress]'1.2.3.4')
+        }
     }
 
     Context 'Streams to minishell' {
@@ -47,6 +68,16 @@ Describe 'minishell for native executables' -Tag 'CI' {
             $val[0] | Should -Be 1
             $val[1] | Should -Be 2
             $val[2] | Should -Be 3
+        }
+
+        It 'rehydrates objects with TargetTypeForDeserialization passed into minishell' {
+            $typeName = [ipaddress]'1.2.3.4' | & $powershell -noprofile -command { $input | ForEach-Object { $_.GetType().FullName } }
+            $typeName | Should -Be 'System.Net.IPAddress'
+        }
+
+        It 'rehydrates objects with TargetTypeForDeserialization passed via -args to minishell' {
+            $typeName = & $powershell -noprofile -command { param($a) $a.GetType().FullName } -args ([ipaddress]'1.2.3.4')
+            $typeName | Should -Be 'System.Net.IPAddress'
         }
     }
 }

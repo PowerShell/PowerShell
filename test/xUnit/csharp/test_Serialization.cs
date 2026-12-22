@@ -8,6 +8,10 @@ using System.IO;
 using System.Linq;
 using System.Management.Automation;
 using System.Management.Automation.Language;
+using System.Management.Automation.Runspaces;
+using System.Net;
+using System.Threading.Tasks;
+using Microsoft.PowerShell;
 using Xunit;
 using BindingFlags = System.Reflection.BindingFlags;
 
@@ -101,6 +105,42 @@ namespace PSTests.Parallel
             Assert.Equal(1, arrayList[0]);
             Assert.Equal(2, arrayList[1]);
             Assert.Equal(3, arrayList[2]);
+        }
+
+        [Fact]
+        public static async Task TestWrappedDeserializerRehydratesWithTypeTableWithoutExecutionContext()
+        {
+            var expected = IPAddress.Parse("1.2.3.4");
+            string cliXml = "#< CLIXML" + Environment.NewLine + PSSerializer.Serialize(expected);
+            TypeTable typeTable = TypeTable.LoadDefaultTypeFiles();
+
+            object deserialized = await Task.Run(() =>
+            {
+                Assert.Null(LocalPipeline.GetExecutionContextFromTLS());
+                using var reader = new StringReader(cliXml);
+                var wrapped = new WrappedDeserializer(WrappedDeserializer.DataFormat.XML, "Input", reader, typeTable);
+                object result = wrapped.Deserialize();
+                wrapped.End();
+                return result;
+            });
+
+            Assert.Equal(expected, Assert.IsType<IPAddress>(PSObject.AsPSObject(deserialized).BaseObject));
+        }
+
+        [Fact]
+        public static async Task TestBase64ToArgsConverterRehydratesWithoutExecutionContext()
+        {
+            var expected = IPAddress.Parse("1.2.3.4");
+            string encodedArgs = StringToBase64Converter.StringToBase64String(PSSerializer.Serialize(new ArrayList { expected }));
+
+            object[] decoded = await Task.Run(() =>
+            {
+                Assert.Null(LocalPipeline.GetExecutionContextFromTLS());
+                return StringToBase64Converter.Base64ToArgsConverter(encodedArgs);
+            });
+
+            object arg = Assert.Single(decoded);
+            Assert.Equal(expected, Assert.IsType<IPAddress>(PSObject.AsPSObject(arg).BaseObject));
         }
     }
 }

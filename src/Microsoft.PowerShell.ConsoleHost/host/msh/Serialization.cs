@@ -4,6 +4,7 @@
 using System;
 using System.IO;
 using System.Management.Automation;
+using System.Management.Automation.Runspaces;
 using System.Xml;
 
 using Dbg = System.Management.Automation.Diagnostics;
@@ -145,7 +146,7 @@ namespace Microsoft.PowerShell
     class WrappedDeserializer : Serialization
     {
         internal
-        WrappedDeserializer(DataFormat dataFormat, string streamName, TextReader input)
+        WrappedDeserializer(DataFormat dataFormat, string streamName, TextReader input, TypeTable typeTable = null)
             : base(dataFormat, streamName)
         {
             Dbg.Assert(input != null, "input should have a value");
@@ -168,6 +169,7 @@ namespace Microsoft.PowerShell
                 case DataFormat.XML:
                     _xmlReader = XmlReader.Create(textReader, new XmlReaderSettings { XmlResolver = null });
                     _xmlDeserializer = new Deserializer(_xmlReader);
+                    _xmlDeserializer.TypeTable = typeTable;
                     break;
                 case DataFormat.Text:
                 default:
