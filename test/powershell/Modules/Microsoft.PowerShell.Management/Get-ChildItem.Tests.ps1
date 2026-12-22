@@ -414,3 +414,26 @@ Describe 'FileSystem Provider Formatting' -Tag "CI","RequireAdminOnWindows" {
         $item.Attributes | Should -Be $fileAttributes
     }
 }
+
+Describe "Get-ChildItem -Recurse with wildcard matching a directory name (Issue #26550)" -Tag "CI" {
+    BeforeAll {
+        $testRoot = Join-Path $TestDrive "Issue26550"
+        $subDir = Join-Path $testRoot "hoge\xxhtml\nested"
+        New-Item -Path $subDir -ItemType Directory -Force | Out-Null
+        New-Item -Path (Join-Path $testRoot "hoge\xxhtml\aaa.html") -ItemType File -Force | Out-Null
+        New-Item -Path (Join-Path $subDir "bbb.html") -ItemType File -Force | Out-Null
+        New-Item -Path (Join-Path $testRoot "hoge\xxhtml\ccc.txt") -ItemType File -Force | Out-Null
+    }
+
+    It "Should recurse into matching directory when -File and wildcard -Path are used" {
+        Push-Location (Join-Path $testRoot "hoge")
+        try {
+            $result = @(Get-ChildItem -Recurse -File *html)
+            $result.Count | Should -Be 2
+            ($result.Name | Sort-Object) | Should -Be @("aaa.html", "bbb.html")
+        }
+        finally {
+            Pop-Location
+        }
+    }
+}
