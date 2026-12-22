@@ -4864,6 +4864,12 @@ Describe "Web cmdlets HTTPS-to-HTTP manual redirect protection" -Tags "CI" {
                 $callParams['Uri'] = $uri
                 $callParams['SkipCertificateCheck'] = $true
                 $callParams['ErrorAction'] = 'Stop'
+                if (-not $callParams.ContainsKey('ConnectionTimeoutSeconds')) {
+                    $callParams['ConnectionTimeoutSeconds'] = 5
+                }
+                if (-not $callParams.ContainsKey('OperationTimeoutSeconds')) {
+                    $callParams['OperationTimeoutSeconds'] = 5
+                }
 
                 { & $CmdletName @callParams } | Should -Throw -ErrorId "InsecureRedirection,Microsoft.PowerShell.Commands.$expectedCommand"
                 $httpSink.Pending() | Should -BeFalse
@@ -4936,7 +4942,7 @@ Describe "Web cmdlets HTTPS-to-HTTP manual redirect protection" -Tags "CI" {
         $httpUri = Get-WebListenerUrl -Test 'Get'
         $uri = Get-WebListenerUrl -Test 'Redirect' -Https -Query @{ destination = $httpUri; type = 'Found' }
 
-        $result = & $CmdletName -Uri $uri -SkipCertificateCheck -Headers @{ Authorization = 'test' } -Method POST -PreserveAuthorizationOnRedirect -PreserveHttpMethodOnRedirect -AllowInsecureRedirect
+        $result = & $CmdletName -Uri $uri -SkipCertificateCheck -Headers @{ Authorization = 'test' } -Method POST -PreserveAuthorizationOnRedirect -PreserveHttpMethodOnRedirect -AllowInsecureRedirect -ConnectionTimeoutSeconds 5 -OperationTimeoutSeconds 5
         $content = if ($CmdletName -eq 'Invoke-WebRequest') { $result.Content | ConvertFrom-Json } else { $result }
 
         $content.headers.Authorization | Should -BeExactly 'test'
@@ -4948,7 +4954,7 @@ Describe "Web cmdlets HTTPS-to-HTTP manual redirect protection" -Tags "CI" {
         $httpsUri = Get-WebListenerUrl -Test 'Get' -Https
         $uri = Get-WebListenerUrl -Test 'Redirect' -Https -Query @{ destination = $httpsUri; type = 'Found' }
 
-        $result = & $CmdletName -Uri $uri -SkipCertificateCheck -Headers @{ Authorization = 'test' } -Method POST -PreserveAuthorizationOnRedirect -PreserveHttpMethodOnRedirect
+        $result = & $CmdletName -Uri $uri -SkipCertificateCheck -Headers @{ Authorization = 'test' } -Method POST -PreserveAuthorizationOnRedirect -PreserveHttpMethodOnRedirect -ConnectionTimeoutSeconds 5 -OperationTimeoutSeconds 5
         $content = if ($CmdletName -eq 'Invoke-WebRequest') { $result.Content | ConvertFrom-Json } else { $result }
 
         $content.headers.Authorization | Should -BeExactly 'test'
