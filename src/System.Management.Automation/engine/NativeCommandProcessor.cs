@@ -13,6 +13,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Management.Automation.Internal;
+using System.Management.Automation.Runspaces;
 using System.Runtime.CompilerServices;
 using System.Runtime.Serialization;
 using System.Text;
@@ -1003,7 +1004,8 @@ namespace System.Management.Automation
                             _nativeProcessOutputQueue,
                             stdOutDestination,
                             stdOutSource,
-                            out _stdOutByteTransfer);
+                            out _stdOutByteTransfer,
+                            this.Context?.TypeTable);
                     }
                 }
             }
@@ -1980,6 +1982,7 @@ namespace System.Management.Automation
         private bool _isXmlCliOutput;
         private bool _isXmlCliError;
         private readonly string _processFileName;
+        private readonly TypeTable _typeTable;
 
         private readonly AsyncByteStreamTransfer _stdOutDrainer;
 
@@ -1993,12 +1996,14 @@ namespace System.Management.Automation
             BlockingCollection<ProcessOutputObject> queue,
             BytePipe stdOutDestination,
             BytePipe stdOutSource,
-            out AsyncByteStreamTransfer stdOutDrainer)
+            out AsyncByteStreamTransfer stdOutDrainer,
+            TypeTable typeTable = null)
         {
             Debug.Assert(process.StartInfo.RedirectStandardOutput || process.StartInfo.RedirectStandardError, "Caller should redirect at least one stream");
             _refCount = 0;
             _processFileName = process.StartInfo.FileName;
             _queue = queue;
+            _typeTable = typeTable;
 
             // we incrementing refCount on the same thread and before running any processing
             // so it's safe to do it without Interlocked.
@@ -2132,6 +2137,7 @@ namespace System.Management.Automation
                 {
                     XmlReader xmlReader = XmlReader.Create(streamReader, InternalDeserializer.XmlReaderSettingsForCliXml);
                     Deserializer des = new Deserializer(xmlReader);
+                    des.TypeTable = _typeTable;
                     while (!des.Done())
                     {
                         string streamName;
