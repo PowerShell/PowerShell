@@ -1524,8 +1524,8 @@ namespace System.Management.Automation
                     // If -File or -Directory is specified and childName contains wildcards,
                     // we should still convert the wildcard leaf into an Include filter
                     // even if a matching container exists at the current level.
-                    bool hasWildcardInChild = WildcardPattern.ContainsWildcardCharacters(childName);
-
+                    bool hasWildcardInChild = !string.Equals(childName, "*", StringComparison.OrdinalIgnoreCase) &&
+                         WildcardPattern.ContainsWildcardCharacters(childName);
                     if (!string.IsNullOrEmpty(path) && (!IsItemContainer(path) || (isFileOrDirectoryPresent && hasWildcardInChild)))
                     {
                         if (!string.Equals(childName, "*", StringComparison.OrdinalIgnoreCase))

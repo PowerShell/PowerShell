@@ -436,4 +436,9 @@ Describe "Get-ChildItem -Recurse with wildcard matching a directory name (Issue 
             Pop-Location
         }
     }
+
+    It "Should not truncate root path when -File and wildcard '*' are used" {
+        $result = @(Get-ChildItem -Path "$TestDrive\*" -Recurse -File)
+        $result.Count | Should -Be 3
+    }
 }
