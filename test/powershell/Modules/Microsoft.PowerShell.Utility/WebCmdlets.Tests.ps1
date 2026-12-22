@@ -4888,8 +4888,11 @@ Describe "Web cmdlets HTTPS-to-HTTP manual redirect protection" -Tags "CI" {
 
     It "Blocks HTTPS-to-HTTP redirect with -Authentication Bearer and -PreserveAuthorizationOnRedirect for <CmdletName> (<RedirectType>)" -TestCases $downgradeTestCases {
         param($CmdletName, $RedirectType)
-        #[SuppressMessage("Microsoft.Security", "CS002:SecretInNextLine", Justification="Demo/doc/test secret.")]
-        $testToken = 'test' | ConvertTo-SecureString -AsPlainText -Force
+        $testToken = [System.Security.SecureString]::new()
+        foreach ($ch in 'test'.ToCharArray()) {
+            $testToken.AppendChar($ch)
+        }
+        $testToken.MakeReadOnly()
         $params = @{
             Authentication                = 'Bearer'
             Token                         = $testToken

@@ -599,7 +599,7 @@ namespace Microsoft.PowerShell.Commands
                             // Detect insecure redirection.
                             if (!AllowInsecureRedirect)
                             {
-                                ThrowIfInsecureRedirect(response.RequestMessage.RequestUri, response.Headers.Location, request);
+                                ThrowIfInsecureRedirect(this, response.RequestMessage.RequestUri, response.Headers.Location, request);
                             }
 
                             if (ShouldCheckHttpStatus && !_isSuccess)
@@ -1332,7 +1332,7 @@ namespace Microsoft.PowerShell.Commands
                     currentUri = new Uri(originUri, response.Headers.Location);
                     if (!AllowInsecureRedirect)
                     {
-                        ThrowIfInsecureRedirect(originUri, currentUri, currentRequest, response);
+                        ThrowIfInsecureRedirect(this, originUri, currentUri, currentRequest, response);
                     }
 
                     _cancelToken.Cancel();
@@ -2063,7 +2063,7 @@ namespace Microsoft.PowerShell.Commands
             return formattedError;
         }
 
-        private void ThrowIfInsecureRedirect(Uri originUri, Uri destinationUri, HttpRequestMessage request, HttpResponseMessage responseToDispose = null)
+        private static void ThrowIfInsecureRedirect(PSCmdlet cmdlet, Uri originUri, Uri destinationUri, HttpRequestMessage request, HttpResponseMessage responseToDispose = null)
         {
             // We will skip detection if either of the URIs is relative, because the 'Scheme' property is not supported on a relative URI.
             // If we have to skip the check, an error may be thrown later if it's actually an insecure https-to-http redirect.
@@ -2075,7 +2075,7 @@ namespace Microsoft.PowerShell.Commands
                 responseToDispose?.Dispose();
                 ErrorRecord er = new(new InvalidOperationException(), "InsecureRedirection", ErrorCategory.InvalidOperation, request);
                 er.ErrorDetails = new ErrorDetails(WebCmdletStrings.InsecureRedirection);
-                ThrowTerminatingError(er);
+                cmdlet.ThrowTerminatingError(er);
             }
         }
 
