@@ -11,6 +11,7 @@ using System.Management.Automation.Internal;
 using System.Management.Automation.Remoting;
 using System.Management.Automation.Runspaces;
 using System.Management.Automation.Security;
+using AutomationNull = System.Management.Automation.AutomationNull;
 
 namespace Microsoft.PowerShell.Commands
 {

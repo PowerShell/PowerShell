@@ -18,6 +18,7 @@ using System.Management.Automation.Runspaces;
 using System.Threading;
 
 using Dbg = System.Management.Automation.Diagnostics;
+using AutomationNull = System.Management.Automation.AutomationNull;
 
 namespace Microsoft.PowerShell.Commands
 {

@@ -9,6 +9,7 @@ using System.Management.Automation;
 using System.Management.Automation.Internal;
 using System.Management.Automation.Runspaces;
 using System.Threading;
+using AutomationNull = System.Management.Automation.AutomationNull;
 
 namespace Microsoft.PowerShell.Commands
 {
@@ -34,9 +35,9 @@ namespace Microsoft.PowerShell.Commands
         [Parameter(Position = 0, Mandatory = true)]
         public string[] Name
         {
-            get { return base.NameInternal; }
+            get { return this.NameInternal; }
 
-            set { base.NameInternal = value; }
+            set { this.NameInternal = value; }
         }
 
         /// <summary>
@@ -48,12 +49,12 @@ namespace Microsoft.PowerShell.Commands
         {
             get
             {
-                return base.OptionsInternal;
+                return this.OptionsInternal;
             }
 
             set
             {
-                base.OptionsInternal = value;
+                this.OptionsInternal = value;
             }
         }
 
@@ -87,12 +88,12 @@ namespace Microsoft.PowerShell.Commands
         {
             get
             {
-                return base.ListenerOptionsInternal;
+                return this.ListenerOptionsInternal;
             }
 
             set
             {
-                base.ListenerOptionsInternal = value;
+                this.ListenerOptionsInternal = value;
             }
         }
 
@@ -104,9 +105,9 @@ namespace Microsoft.PowerShell.Commands
         [Alias("PSPath", "Path")]
         public string FilePath
         {
-            get { return base.FileListener; }
+            get { return this.FileListener; }
 
-            set { base.FileListener = value; }
+            set { this.FileListener = value; }
         }
 
         /// <summary>
@@ -115,9 +116,9 @@ namespace Microsoft.PowerShell.Commands
         [Parameter]
         public SwitchParameter Force
         {
-            get { return base.ForceWrite; }
+            get { return this.ForceWrite; }
 
-            set { base.ForceWrite = value; }
+            set { this.ForceWrite = value; }
         }
 
         /// <summary>
@@ -127,9 +128,9 @@ namespace Microsoft.PowerShell.Commands
         [Parameter]
         public SwitchParameter Debugger
         {
-            get { return base.DebuggerListener; }
+            get { return this.DebuggerListener; }
 
-            set { base.DebuggerListener = value; }
+            set { this.DebuggerListener = value; }
         }
 
         /// <summary>
@@ -139,9 +140,9 @@ namespace Microsoft.PowerShell.Commands
         [Parameter]
         public SwitchParameter PSHost
         {
-            get { return base.PSHostListener; }
+            get { return this.PSHostListener; }
 
-            set { base.PSHostListener = value; }
+            set { this.PSHostListener = value; }
         }
 
         #endregion Parameters
@@ -156,7 +157,7 @@ namespace Microsoft.PowerShell.Commands
         protected override void BeginProcessing()
         {
             Collection<PSTraceSource> preconfiguredSources = null;
-            _matchingSources = ConfigureTraceSource(base.NameInternal, false, out preconfiguredSources);
+            _matchingSources = ConfigureTraceSource(this.NameInternal, false, out preconfiguredSources);
 
             TurnOnTracing(_matchingSources, false);
             TurnOnTracing(preconfiguredSources, true);
