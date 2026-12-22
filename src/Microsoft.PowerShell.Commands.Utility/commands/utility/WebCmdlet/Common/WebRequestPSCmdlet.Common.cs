@@ -599,17 +599,7 @@ namespace Microsoft.PowerShell.Commands
                             // Detect insecure redirection.
                             if (!AllowInsecureRedirect)
                             {
-                                // We will skip detection if either of the URIs is relative, because the 'Scheme' property is not supported on a relative URI.
-                                // If we have to skip the check, an error may be thrown later if it's actually an insecure https-to-http redirect.
-                                bool originIsHttps = response.RequestMessage.RequestUri.IsAbsoluteUri && response.RequestMessage.RequestUri.Scheme == "https";
-                                bool destinationIsHttp = response.Headers.Location is not null && response.Headers.Location.IsAbsoluteUri && response.Headers.Location.Scheme == "http";
-
-                                if (originIsHttps && destinationIsHttp)
-                                {
-                                    ErrorRecord er = new(new InvalidOperationException(), "InsecureRedirection", ErrorCategory.InvalidOperation, request);
-                                    er.ErrorDetails = new ErrorDetails(WebCmdletStrings.InsecureRedirection);
-                                    ThrowTerminatingError(er);
-                                }
+                                ThrowIfInsecureRedirect(this, response.RequestMessage.RequestUri, response.Headers.Location, request);
                             }
 
                             if (ShouldCheckHttpStatus && !_isSuccess)
@@ -1338,6 +1328,13 @@ namespace Microsoft.PowerShell.Commands
                     && IsRedirectCode(response.StatusCode)
                     && response.Headers.Location is not null)
                 {
+                    Uri originUri = response.RequestMessage?.RequestUri ?? currentRequest.RequestUri;
+                    currentUri = new Uri(originUri, response.Headers.Location);
+                    if (!AllowInsecureRedirect)
+                    {
+                        ThrowIfInsecureRedirect(this, originUri, currentUri, currentRequest, response);
+                    }
+
                     _cancelToken.Cancel();
                     _cancelToken = null;
 
@@ -1353,8 +1350,6 @@ namespace Microsoft.PowerShell.Commands
                         Method = WebRequestMethod.Get;
                         CustomMethod = string.Empty;
                     }
-
-                    currentUri = new Uri(request.RequestUri, response.Headers.Location);
 
                     // Continue to handle redirection
                     using HttpRequestMessage redirectRequest = GetRequest(currentUri, isRedirect: true);
@@ -2066,6 +2061,22 @@ namespace Microsoft.PowerShell.Commands
             }
 
             return formattedError;
+        }
+
+        private static void ThrowIfInsecureRedirect(PSCmdlet cmdlet, Uri originUri, Uri destinationUri, HttpRequestMessage request, HttpResponseMessage responseToDispose = null)
+        {
+            // We will skip detection if either of the URIs is relative, because the 'Scheme' property is not supported on a relative URI.
+            // If we have to skip the check, an error may be thrown later if it's actually an insecure https-to-http redirect.
+            bool originIsHttps = originUri is not null && originUri.IsAbsoluteUri && originUri.Scheme == Uri.UriSchemeHttps;
+            bool destinationIsHttp = destinationUri is not null && destinationUri.IsAbsoluteUri && destinationUri.Scheme == Uri.UriSchemeHttp;
+
+            if (originIsHttps && destinationIsHttp)
+            {
+                responseToDispose?.Dispose();
+                ErrorRecord er = new(new InvalidOperationException(), "InsecureRedirection", ErrorCategory.InvalidOperation, request);
+                er.ErrorDetails = new ErrorDetails(WebCmdletStrings.InsecureRedirection);
+                cmdlet.ThrowTerminatingError(er);
+            }
         }
 
         // Returns true if the status code is one of the supported redirection codes.
