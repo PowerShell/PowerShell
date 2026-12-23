@@ -3691,9 +3691,25 @@ namespace System.Management.Automation
                 CBhost.InternalUI.TranscribeResult(textChoices.ToString());
 
                 int defaultOption = 0;
-                if (hasSecurityImpact)
+                if (hasSecurityImpact
+                    || ExperimentalFeature.IsEnabled(ExperimentalFeature.PSSafeConfirmPromptDefault))
                 {
-                    defaultOption = skipOneOption;
+                    if (skipOneOption != Int32.MaxValue)
+                    {
+                        defaultOption = skipOneOption;
+                    }
+                    else if (haltOption != Int32.MaxValue)
+                    {
+                        defaultOption = haltOption;
+                    }
+                    else
+                    {
+                        defaultOption = 0;
+                    }
+                }
+                else
+                {
+                    defaultOption = 0;
                 }
 
                 int response = this.CBhost.UI.PromptForChoice(
