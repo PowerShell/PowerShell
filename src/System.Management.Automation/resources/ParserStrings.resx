@@ -235,7 +235,10 @@
     <value>The '{0}' operator failed: {1}.</value>
   </data>
   <data name="BadReplaceArgument" xml:space="preserve">
-    <value>The {0} operator allows only two elements to follow it, not {1}.</value>
+    <value>The {0} operator allows only three elements to follow it, not {1}.</value>
+  </data>
+  <data name="InvalidReplaceOption" xml:space="preserve">
+    <value>The options specified for the -replace operator are not valid. SimpleMatch can only be combined with IgnoreCase.</value>
   </data>
   <data name="ExpectedValueExpression" xml:space="preserve">
     <value>You must provide a value expression following the '{0}' operator.</value>

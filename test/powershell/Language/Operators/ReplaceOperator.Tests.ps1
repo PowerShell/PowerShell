@@ -47,6 +47,54 @@ Describe "Replace Operator" -Tags CI {
             $res[0] | Should -BeExactly "Power1"
             $res[1] | Should -BeExactly "Power2"
         }
+
+        It "Replace operator can take an optional SimpleMatch option" {
+            $res = 'foo\bar\baz' -replace '\', '/', 'SimpleMatch'
+            $res | Should -BeExactly 'foo/bar/baz'
+
+            $res = 'a.b*c' -replace '.', '_', 'SimpleMatch'
+            $res | Should -BeExactly 'a_b*c'
+
+            $res = 'foo\bar' -replace '\', '', 'SimpleMatch'
+            $res | Should -BeExactly 'foobar'
+
+            $res = 'foo\bar' -replace '\', $null, 'SimpleMatch'
+            $res | Should -BeExactly 'foobar'
+
+            $res = 'a.b', 'c.d' -replace '.', '-', 'SimpleMatch'
+            $res.Count | Should -Be 2
+            $res[0] | Should -BeExactly 'a-b'
+            $res[1] | Should -BeExactly 'c-d'
+        }
+
+        It "Replace operator can take the SimpleMatch option from a variable" {
+            $rval = '\', '/', 'SimpleMatch'
+            $res = 'foo\bar\baz' -replace $rval
+            $res | Should -BeExactly 'foo/bar/baz'
+        }
+
+        It "Replace operator SimpleMatch respects case sensitivity" {
+            $res = 'aA' -creplace 'A', 'x', 'SimpleMatch'
+            $res | Should -BeExactly 'ax'
+
+            $res = 'aA' -creplace 'a', 'x', 'SimpleMatch'
+            $res | Should -BeExactly 'xA'
+
+            $res = 'aA' -replace 'A', 'x', 'SimpleMatch'
+            $res | Should -BeExactly 'xx'
+
+            $res = 'aA' -creplace 'A', 'x', 'SimpleMatch,IgnoreCase'
+            $res | Should -BeExactly 'xx'
+        }
+
+        It "Replace operator rejects an invalid SimpleMatch option combination" {
+            { 'abc' -replace 'b', 'x', 'SimpleMatch,RegexMatch' } | Should -Throw -ErrorId 'InvalidReplaceOption'
+            { 'abc' -replace 'b', 'x', 'SimpleMatch,Singleline' } | Should -Throw -ErrorId 'InvalidReplaceOption'
+        }
+
+        It "Replace operator rejects more than three arguments" {
+            { 'abc' -replace 'b', 'x', 'SimpleMatch', 'extra' } | Should -Throw -ErrorId 'BadReplaceArgument'
+        }
     }
 
     Context "Replace operator substitutions" {
