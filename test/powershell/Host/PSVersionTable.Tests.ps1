@@ -29,6 +29,10 @@ Describe "PSVersionTable" -Tags "CI" {
        $PSVersionTable.Count | Should -Be 9
     }
 
+    It "Should not append the Git commit ID to ProductVersion twice" {
+        $formattedVersion | Should -Not -Match '\+'
+    }
+
     It "Should have the right version table entries" {
        $PSVersionTable.ContainsKey("PSVersion")                 | Should -BeTrue
        $PSVersionTable.ContainsKey("PSEdition")                 | Should -BeTrue
