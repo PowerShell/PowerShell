@@ -778,10 +778,18 @@ namespace Microsoft.PowerShell.Commands
 
         private void CleanUp()
         {
-            if (_fs != null)
+            try
             {
-                _fs.Dispose();
-                _fs = null;
+                _xr?.Dispose();
+                _xr = null;
+            }
+            finally
+            {
+                if (_fs != null)
+                {
+                    _fs.Dispose();
+                    _fs = null;
+                }
             }
         }
 
