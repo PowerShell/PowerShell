@@ -249,6 +249,39 @@ public sealed class OverloadTests
         }
     }
 
+    Context "TypeConversion traces" {
+
+        BeforeAll {
+            $filePath = Join-Path $TestDrive 'testtracefile.txt'
+
+            # Conversions are cached per type pair, so a dedicated type is needed
+            # to make sure that the lookup for a cast operator is traced.
+            Add-Type -TypeDefinition 'namespace TraceCommandTests { public sealed class TypeWithoutCastOperator { } }'
+        }
+
+        AfterEach {
+            Remove-Item $filePath -Force -ErrorAction SilentlyContinue
+        }
+
+        It "Restores the indentation after a failed conversion" {
+            # Casts of constants are evaluated at compile time, so use a variable.
+            $number = '123'
+
+            Trace-Command -Name TypeConversion -Expression {
+                [int]$number
+                $null = 'text' -as [TraceCommandTests.TypeWithoutCastOperator]
+                [int]$number
+            } -FilePath $filePath | Should -Be 123, 123
+
+            $log = Get-Content $filePath
+            $log | Where-Object { $_ -like '*Cast operator for "op_Implicit" not found.' } | Should -Not -BeNullOrEmpty
+
+            $conversionTraces = @($log | Where-Object { $_ -like '*Converting to integer.' })
+            $conversionTraces | Should -HaveCount 2
+            $conversionTraces[1] | Should -BeExactly $conversionTraces[0]
+        }
+    }
+
     Context "Trace-Command tests for code coverage" {
 
         BeforeAll {

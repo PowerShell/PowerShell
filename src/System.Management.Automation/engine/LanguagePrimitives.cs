@@ -2280,7 +2280,7 @@ namespace System.Management.Automation
                     return method;
                 }
 
-                typeConversion.TraceScope("Cast operator for \"{0}\" not found.", methodName);
+                typeConversion.WriteLine("Cast operator for \"{0}\" not found.", methodName);
                 return null;
             }
         }
