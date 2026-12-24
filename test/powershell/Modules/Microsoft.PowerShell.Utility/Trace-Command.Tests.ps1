@@ -253,10 +253,6 @@ public sealed class OverloadTests
 
         BeforeAll {
             $filePath = Join-Path $TestDrive 'testtracefile.txt'
-
-            # Conversions are cached per type pair, so a dedicated type is needed
-            # to make sure that the lookup for a cast operator is traced.
-            Add-Type -TypeDefinition 'namespace TraceCommandTests { public sealed class TypeWithoutCastOperator { } }'
         }
 
         AfterEach {
@@ -264,12 +260,17 @@ public sealed class OverloadTests
         }
 
         It "Restores the indentation after a failed conversion" {
+            # Failed conversions are cached per type pair, so use a new type for every run
+            # to make sure that the lookup for a cast operator is traced.
+            $typeName = "TypeWithoutCastOperator$([guid]::NewGuid().ToString('N'))"
+            $targetType = Add-Type -TypeDefinition "public sealed class $typeName { }" -PassThru
+
             # Casts of constants are evaluated at compile time, so use a variable.
             $number = '123'
 
             Trace-Command -Name TypeConversion -Expression {
                 [int]$number
-                $null = 'text' -as [TraceCommandTests.TypeWithoutCastOperator]
+                $null = 'text' -as $targetType
                 [int]$number
             } -FilePath $filePath | Should -Be 123, 123
 
