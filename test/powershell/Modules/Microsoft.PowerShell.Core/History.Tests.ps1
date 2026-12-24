@@ -178,6 +178,28 @@ Describe "History cmdlet test cases" -Tags "CI" {
         $h.Duration | Should -Be $duration
     }
 
+    It "HistoryInfo calculates Duration when the UTC offset changes during execution" {
+        $start = [datetimeoffset]::new(2021, 1, 1, 10, 0, 0, [timespan]::FromHours(-8))
+        $end = $start.AddSeconds(1).ToOffset([timespan]::FromHours(-9))
+
+        $flags = [System.Reflection.BindingFlags]::Instance -bor [System.Reflection.BindingFlags]::NonPublic
+        $ctor = [Microsoft.PowerShell.Commands.HistoryInfo].GetConstructors($flags) |
+            Where-Object { $_.GetParameters()[-1].ParameterType -eq [datetimeoffset] } |
+            Select-Object -First 1
+
+        $historyInfo = $ctor.Invoke(@(
+            [long]1,
+            'command',
+            [Management.Automation.Runspaces.PipelineState]::Completed,
+            $start,
+            $end))
+
+        # The wall clock advances by one hour, but only one second of real time elapsed.
+        $historyInfo.Duration | Should -Be ([timespan]::FromSeconds(1))
+        $historyInfo.StartExecutionTime | Should -Be $start.LocalDateTime
+        $historyInfo.EndExecutionTime | Should -Be $end.LocalDateTime
+    }
+
     It "Simple recursive invocation of 'Invoke-History' can be detected" {
         Set-Content -Path $TestDrive/history.csv -Value @'
 #TYPE Microsoft.PowerShell.Commands.HistoryInfo
