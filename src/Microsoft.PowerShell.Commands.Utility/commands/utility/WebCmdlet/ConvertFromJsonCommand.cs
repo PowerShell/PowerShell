@@ -35,6 +35,14 @@ namespace Microsoft.PowerShell.Commands
         [Parameter]
         public SwitchParameter AsHashtable { get; set; }
 
+        private const string AsListFeatureName = "Microsoft.PowerShell.Utility.ConvertFromJsonAsList";
+
+        /// <summary>
+        /// Returned data structure for JSON arrays is a List[object] instead of an object array.
+        /// </summary>
+        [Parameter(AsListFeatureName, ExperimentAction.Show)]
+        public SwitchParameter AsList { get; set; }
+
         /// <summary>
         /// Gets or sets the maximum depth the JSON input is allowed to have. By default, it is 1024.
         /// </summary>
@@ -119,7 +127,7 @@ namespace Microsoft.PowerShell.Commands
         private bool ConvertFromJsonHelper(string input)
         {
             ErrorRecord error = null;
-            object result = JsonObject.ConvertFromJson(input, AsHashtable.IsPresent, Depth, DateKind, out error);
+            object result = JsonObject.ConvertFromJson(input, AsHashtable.IsPresent, Depth, DateKind, AsList.IsPresent, out error);
 
             if (error != null)
             {
