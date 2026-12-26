@@ -1093,10 +1093,16 @@ namespace System.Management.Automation
             // Check first to see if File is a variable path. If so, we'll not create the FileBytePipe
             bool redirectToVariable = false;
 
-            context.SessionState.Path.GetUnresolvedProviderPathFromPSPath(File, out ProviderInfo p, out _);
-            if (p != null && p.NameEquals(context.ProviderNames.Variable))
+            // '> $null' has an empty target, which GetRedirectionPipe turns into a NullPipe.
+            // Resolving an empty path uses the current provider, and that provider can be private
+            // (for example in a RestrictedRemoteServer session), so skip the lookup for an empty target.
+            if (!string.IsNullOrWhiteSpace(File))
             {
-                redirectToVariable = true;
+                context.SessionState.Path.GetUnresolvedProviderPathFromPSPath(File, out ProviderInfo p, out _);
+                if (p != null && p.NameEquals(context.ProviderNames.Variable))
+                {
+                    redirectToVariable = true;
+                }
             }
 
             if (commandProcessor is NativeCommandProcessor nativeCommand
