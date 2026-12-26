@@ -536,6 +536,19 @@ using module FooForPaths
 
             & "TestDrive:\modules\$name.ps1" | Should -BeExactly "Worked"
         }
+
+        It 'can be accessed by relative path from a script in a directory with wildcard characters' {
+            $scriptDirectory = Join-Path $TestDrive 'wildcard[abc]'
+            $null = New-Item -ItemType Directory -Path $scriptDirectory -Force
+            'class WildcardClass { [string] $Prop }' | Set-Content -Path (Join-Path $scriptDirectory 'sub1.psm1')
+            @"
+using module .$([System.IO.Path]::DirectorySeparatorChar)sub1.psm1
+`$a = [WildcardClass] @{ Prop = 'OK' }
+`$a.Prop
+"@ | Set-Content -Path (Join-Path $scriptDirectory 'main.ps1')
+
+            & (Join-Path $scriptDirectory 'main.ps1') | Should -BeExactly 'OK'
+        }
     }
 
     Context "module has non-terminating error handled with 'SilentlyContinue'" {

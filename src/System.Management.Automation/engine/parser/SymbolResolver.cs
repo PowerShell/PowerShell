@@ -461,6 +461,7 @@ namespace System.Management.Automation.Language
 
             // fullyQualifiedName can be string or hashtable
             object fullyQualifiedName;
+            string parameterName = "FullyQualifiedName";
             if (usingStatementAst.ModuleSpecification != null)
             {
                 object resultObject;
@@ -503,8 +504,13 @@ namespace System.Management.Automation.Language
                     string rootPath = Path.GetDirectoryName(_parser._fileName);
                     if (rootPath != null)
                     {
-                        fullyQualifiedNameStr = Path.Combine(rootPath, fullyQualifiedNameStr);
+                        // The directory of the script is a literal path, so escape any wildcard characters in it.
+                        fullyQualifiedNameStr = Path.Combine(WildcardPattern.Escape(rootPath), fullyQualifiedNameStr);
                     }
+
+                    // 'FullyQualifiedName' resolves a path twice, and the escaping is lost after the first time.
+                    // 'Name' resolves it only once.
+                    parameterName = "Name";
                 }
 
                 // case 2: Module by name
@@ -520,7 +526,7 @@ namespace System.Management.Automation.Language
             try
             {
                 return UsingStatementResolvePowerShell.AddCommand(commandInfo)
-                    .AddParameter("FullyQualifiedName", fullyQualifiedName)
+                    .AddParameter(parameterName, fullyQualifiedName)
                     .AddParameter("ListAvailable", true)
                     .Invoke<PSModuleInfo>();
             }
