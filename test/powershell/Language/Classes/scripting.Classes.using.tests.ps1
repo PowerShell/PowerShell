@@ -536,6 +536,92 @@ using module FooForPaths
 
             & "TestDrive:\modules\$name.ps1" | Should -BeExactly "Worked"
         }
+
+        It 'can be accessed by relative path from a script in a directory with wildcard characters' {
+            $scriptDirectory = Join-Path $TestDrive 'wildcard[abc]'
+            $null = New-Item -ItemType Directory -Path $scriptDirectory -Force
+            'class WildcardClass { [string] $Prop }' | Set-Content -LiteralPath (Join-Path $scriptDirectory 'sub1.psm1')
+            @"
+using module .$([System.IO.Path]::DirectorySeparatorChar)sub1.psm1
+`$a = [WildcardClass] @{ Prop = 'OK' }
+`$a.Prop
+"@ | Set-Content -LiteralPath (Join-Path $scriptDirectory 'main.ps1')
+
+            & (Join-Path $scriptDirectory 'main.ps1') | Should -BeExactly 'OK'
+        }
+
+        It 'loads the literal module when a sibling directory matches the wildcard path' {
+            $scriptDirectory = Join-Path $TestDrive 'sibling[abc]'
+            $siblingDirectory = Join-Path $TestDrive 'siblings'
+            $null = New-Item -ItemType Directory -Path $scriptDirectory -Force
+            $null = New-Item -ItemType Directory -Path $siblingDirectory -Force
+
+            @'
+class SiblingClass { [string] $Prop }
+function Get-Origin { 'literal' }
+'@ | Set-Content -LiteralPath (Join-Path $scriptDirectory 'sub1.psm1')
+            @'
+class SiblingClass { [string] $Prop }
+function Get-Origin { 'sibling' }
+'@ | Set-Content -LiteralPath (Join-Path $siblingDirectory 'sub1.psm1')
+
+            @"
+using module .$([System.IO.Path]::DirectorySeparatorChar)sub1.psm1
+`$a = [SiblingClass] @{ Prop = 'OK' }
+Get-Origin
+"@ | Set-Content -LiteralPath (Join-Path $scriptDirectory 'main.ps1')
+
+            & (Join-Path $scriptDirectory 'main.ps1') | Should -BeExactly 'literal'
+        }
+
+        It 'loads literal root and nested modules from a manifest in a directory with wildcard characters' {
+            $scriptDirectory = Join-Path $TestDrive 'manifest[abc]'
+            $siblingDirectory = Join-Path $TestDrive 'manifesta'
+            $null = New-Item -ItemType Directory -Path $scriptDirectory -Force
+            $null = New-Item -ItemType Directory -Path $siblingDirectory -Force
+
+            $rootContent = @'
+class ManifestRootClass { [string] $Prop }
+function Get-RootOrigin { 'root-literal' }
+'@
+            $nestedContent = @'
+class ManifestNestedClass { [string] $Prop }
+function Get-NestedOrigin { 'nested-literal' }
+'@
+            $rootContent | Set-Content -LiteralPath (Join-Path $scriptDirectory 'root.psm1')
+            $nestedContent | Set-Content -LiteralPath (Join-Path $scriptDirectory 'nested.psm1')
+
+            $siblingRootContent = @'
+class ManifestRootClass { [string] $Prop }
+function Get-RootOrigin { 'root-sibling' }
+'@
+            $siblingNestedContent = @'
+class ManifestNestedClass { [string] $Prop }
+function Get-NestedOrigin { 'nested-sibling' }
+'@
+            $siblingRootContent | Set-Content -LiteralPath (Join-Path $siblingDirectory 'root.psm1')
+            $siblingNestedContent | Set-Content -LiteralPath (Join-Path $siblingDirectory 'nested.psm1')
+
+            @"
+@{
+    ModuleVersion = '1.0'
+    RootModule = 'root.psm1'
+    NestedModules = @('.$([System.IO.Path]::DirectorySeparatorChar)nested.psm1')
+}
+"@ | Set-Content -LiteralPath (Join-Path $scriptDirectory 'mod.psd1')
+
+            @"
+using module .$([System.IO.Path]::DirectorySeparatorChar)mod.psd1
+`$a = [ManifestRootClass] @{ Prop = 'OK' }
+`$b = [ManifestNestedClass] @{ Prop = 'OK' }
+Get-RootOrigin
+Get-NestedOrigin
+"@ | Set-Content -LiteralPath (Join-Path $scriptDirectory 'main.ps1')
+
+            $output = & (Join-Path $scriptDirectory 'main.ps1')
+            $output[0] | Should -BeExactly 'root-literal'
+            $output[1] | Should -BeExactly 'nested-literal'
+        }
     }
 
     Context "module has non-terminating error handled with 'SilentlyContinue'" {
