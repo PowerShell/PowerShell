@@ -151,7 +151,7 @@ namespace Microsoft.PowerShell.Commands
         /// if the <paramref name="returnHashtable"/> parameter is true.</returns>
         [SuppressMessage("Microsoft.Naming", "CA1704:IdentifiersShouldBeSpelledCorrectly", Justification = "Preferring Json over JSON")]
         public static object ConvertFromJson(string input, bool returnHashtable, int? maxDepth, out ErrorRecord error)
-            => ConvertFromJson(input, returnHashtable, maxDepth, jsonDateKind: JsonDateKind.Default, out error);
+            => ConvertFromJson(input, returnHashtable, maxDepth, jsonDateKind: JsonDateKind.Default, returnList: false, out error);
 
         /// <summary>
         /// Convert a JSON string back to an object of type <see cref="System.Management.Automation.PSObject"/> or
@@ -162,11 +162,12 @@ namespace Microsoft.PowerShell.Commands
         /// instead of a <see cref="System.Management.Automation.PSObject"/>.</param>
         /// <param name="maxDepth">The max depth allowed when deserializing the json input. Set to null for no maximum.</param>
         /// <param name="jsonDateKind">Controls how DateTime values are to be converted.</param>
+        /// <param name="returnList">True if JSON arrays should be returned as <see cref="List{Object}"/> instead of object arrays.</param>
         /// <param name="error">An error record if the conversion failed.</param>
         /// <returns>A <see cref="System.Management.Automation.PSObject"/> or a <see cref="System.Collections.Hashtable"/>
         /// if the <paramref name="returnHashtable"/> parameter is true.</returns>
         [SuppressMessage("Microsoft.Naming", "CA1704:IdentifiersShouldBeSpelledCorrectly", Justification = "Preferring Json over JSON")]
-        internal static object ConvertFromJson(string input, bool returnHashtable, int? maxDepth, JsonDateKind jsonDateKind, out ErrorRecord error)
+        internal static object ConvertFromJson(string input, bool returnHashtable, int? maxDepth, JsonDateKind jsonDateKind, bool returnList, out ErrorRecord error)
         {
             ArgumentNullException.ThrowIfNull(input);
 
@@ -224,12 +225,12 @@ namespace Microsoft.PowerShell.Commands
                     case JObject dictionary:
                         // JObject is a IDictionary
                         return returnHashtable
-                                   ? PopulateHashTableFromJDictionary(dictionary, out error)
-                                   : PopulateFromJDictionary(dictionary, new DuplicateMemberHashSet(dictionary.Count), out error);
+                                   ? PopulateHashTableFromJDictionary(dictionary, returnList, out error)
+                                   : PopulateFromJDictionary(dictionary, new DuplicateMemberHashSet(dictionary.Count), returnList, out error);
                     case JArray list:
                         return returnHashtable
-                                   ? PopulateHashTableFromJArray(list, out error)
-                                   : PopulateFromJArray(list, out error);
+                                   ? PopulateHashTableFromJArray(list, returnList, out error)
+                                   : PopulateFromJArray(list, returnList, out error);
                     default:
                         return obj;
                 }
@@ -244,7 +245,7 @@ namespace Microsoft.PowerShell.Commands
         }
 
         // This function is a clone of PopulateFromDictionary using JObject as an input.
-        private static PSObject PopulateFromJDictionary(JObject entries, DuplicateMemberHashSet memberHashTracker, out ErrorRecord error)
+        private static PSObject PopulateFromJDictionary(JObject entries, DuplicateMemberHashSet memberHashTracker, bool returnList, out ErrorRecord error)
         {
             error = null;
             var result = new PSObject(entries.Count);
@@ -293,7 +294,7 @@ namespace Microsoft.PowerShell.Commands
                     case JArray list:
                         {
                             // Array
-                            var listResult = PopulateFromJArray(list, out error);
+                            var listResult = PopulateFromJArray(list, returnList, out error);
                             if (error != null)
                             {
                                 return null;
@@ -305,7 +306,7 @@ namespace Microsoft.PowerShell.Commands
                     case JObject dic:
                         {
                             // Dictionary
-                            var dicResult = PopulateFromJDictionary(dic, new DuplicateMemberHashSet(dic.Count), out error);
+                            var dicResult = PopulateFromJDictionary(dic, new DuplicateMemberHashSet(dic.Count), returnList, out error);
                             if (error != null)
                             {
                                 return null;
@@ -328,19 +329,22 @@ namespace Microsoft.PowerShell.Commands
         }
 
         // This function is a clone of PopulateFromList using JArray as input.
-        private static ICollection<object> PopulateFromJArray(JArray list, out ErrorRecord error)
+        private static ICollection<object> PopulateFromJArray(JArray list, bool returnList, out ErrorRecord error)
         {
             error = null;
-            var result = new object[list.Count];
+            List<object> listResult = returnList ? new List<object>(list.Count) : null;
+            object[] arrayResult = returnList ? null : new object[list.Count];
             var i = 0;
 
             foreach (var element in list)
             {
+                object item;
+
                 switch (element)
                 {
                     case JArray subList:
                         // Array
-                        result[i++] = PopulateFromJArray(subList, out error);
+                        item = PopulateFromJArray(subList, returnList, out error);
                         if (error != null)
                         {
                             return null;
@@ -350,7 +354,7 @@ namespace Microsoft.PowerShell.Commands
 
                     case JObject dic:
                         // Dictionary
-                        result[i++] = PopulateFromJDictionary(dic, new DuplicateMemberHashSet(dic.Count), out error);
+                        item = PopulateFromJDictionary(dic, new DuplicateMemberHashSet(dic.Count), returnList, out error);
                         if (error != null)
                         {
                             return null;
@@ -358,22 +362,40 @@ namespace Microsoft.PowerShell.Commands
 
                         break;
 
-                    case JValue value:
-                        if (value.Type != JTokenType.Comment)
+                    case JValue jValue:
+                        if (jValue.Type == JTokenType.Comment)
                         {
-                            result[i++] = value.Value;
+                            continue;
                         }
 
+                        item = jValue.Value;
                         break;
+
+                    default:
+                        continue;
+                }
+
+                if (returnList)
+                {
+                    listResult.Add(item);
+                }
+                else
+                {
+                    arrayResult[i++] = item;
                 }
             }
 
+            if (returnList)
+            {
+                return listResult;
+            }
+
             // In the common case of not having any comments, return the original array, otherwise create a sliced copy.
-            return i == list.Count ? result : result[..i];
+            return i == list.Count ? arrayResult : arrayResult[..i];
         }
 
         // This function is a clone of PopulateFromDictionary using JObject as an input.
-        private static Hashtable PopulateHashTableFromJDictionary(JObject entries, out ErrorRecord error)
+        private static Hashtable PopulateHashTableFromJDictionary(JObject entries, bool returnList, out ErrorRecord error)
         {
             error = null;
             OrderedHashtable result = new(entries.Count);
@@ -397,7 +419,7 @@ namespace Microsoft.PowerShell.Commands
                     case JArray list:
                         {
                             // Array
-                            var listResult = PopulateHashTableFromJArray(list, out error);
+                            var listResult = PopulateHashTableFromJArray(list, returnList, out error);
                             if (error != null)
                             {
                                 return null;
@@ -409,7 +431,7 @@ namespace Microsoft.PowerShell.Commands
                     case JObject dic:
                         {
                             // Dictionary
-                            var dicResult = PopulateHashTableFromJDictionary(dic, out error);
+                            var dicResult = PopulateHashTableFromJDictionary(dic, returnList, out error);
                             if (error != null)
                             {
                                 return null;
@@ -430,19 +452,22 @@ namespace Microsoft.PowerShell.Commands
         }
 
         // This function is a clone of PopulateFromList using JArray as input.
-        private static ICollection<object> PopulateHashTableFromJArray(JArray list, out ErrorRecord error)
+        private static ICollection<object> PopulateHashTableFromJArray(JArray list, bool returnList, out ErrorRecord error)
         {
             error = null;
-            var result = new object[list.Count];
+            List<object> listResult = returnList ? new List<object>(list.Count) : null;
+            object[] arrayResult = returnList ? null : new object[list.Count];
             var i = 0;
 
             foreach (var element in list)
             {
+                object item;
+
                 switch (element)
                 {
                     case JArray subList:
                         // Array
-                        result[i++] = PopulateHashTableFromJArray(subList, out error);
+                        item = PopulateHashTableFromJArray(subList, returnList, out error);
                         if (error != null)
                         {
                             return null;
@@ -452,7 +477,7 @@ namespace Microsoft.PowerShell.Commands
 
                     case JObject dic:
                         // Dictionary
-                        result[i++] = PopulateHashTableFromJDictionary(dic, out error);
+                        item = PopulateHashTableFromJDictionary(dic, returnList, out error);
                         if (error != null)
                         {
                             return null;
@@ -460,18 +485,36 @@ namespace Microsoft.PowerShell.Commands
 
                         break;
 
-                    case JValue value:
-                        if (value.Type != JTokenType.Comment)
+                    case JValue jValue:
+                        if (jValue.Type == JTokenType.Comment)
                         {
-                            result[i++] = value.Value;
+                            continue;
                         }
 
+                        item = jValue.Value;
                         break;
+
+                    default:
+                        continue;
+                }
+
+                if (returnList)
+                {
+                    listResult.Add(item);
+                }
+                else
+                {
+                    arrayResult[i++] = item;
                 }
             }
 
+            if (returnList)
+            {
+                return listResult;
+            }
+
             // In the common case of not having any comments, return the original array, otherwise create a sliced copy.
-            return i == list.Count ? result : result[..i];
+            return i == list.Count ? arrayResult : arrayResult[..i];
         }
 
         #endregion ConvertFromJson
