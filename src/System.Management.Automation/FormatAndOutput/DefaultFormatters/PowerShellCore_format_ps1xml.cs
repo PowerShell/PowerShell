@@ -1264,7 +1264,7 @@ namespace System.Management.Automation.Runspaces
                                             }
                                         }
                                         else {
-                                           $message += $err.ErrorDetails.Message
+                                            $message += $err.ErrorDetails.Message
                                         }
 
                                         # FIX #24108: Always normalize newlines for ConciseView consistency
