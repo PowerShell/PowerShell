@@ -15,6 +15,8 @@ namespace Microsoft.PowerShell.Commands
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Microsoft.Naming", "CA1704:IdentifiersShouldBeSpelledCorrectly")]
     public class ConvertFromJsonCommand : Cmdlet
     {
+        private const string AsListFeatureName = "Microsoft.PowerShell.Utility.ConvertFromJsonAsList";
+
         #region parameters
 
         /// <summary>
@@ -34,8 +36,6 @@ namespace Microsoft.PowerShell.Commands
         /// </summary>
         [Parameter]
         public SwitchParameter AsHashtable { get; set; }
-
-        private const string AsListFeatureName = "Microsoft.PowerShell.Utility.ConvertFromJsonAsList";
 
         /// <summary>
         /// Returned data structure for JSON arrays is a List[object] instead of an object array.

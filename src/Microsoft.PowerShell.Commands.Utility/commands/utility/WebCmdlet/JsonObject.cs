@@ -332,9 +332,7 @@ namespace Microsoft.PowerShell.Commands
         private static ICollection<object> PopulateFromJArray(JArray list, bool returnList, out ErrorRecord error)
         {
             error = null;
-            List<object> listResult = returnList ? new List<object>(list.Count) : null;
-            object[] arrayResult = returnList ? null : new object[list.Count];
-            var i = 0;
+            var result = new List<object>(list.Count);
 
             foreach (var element in list)
             {
@@ -345,21 +343,11 @@ namespace Microsoft.PowerShell.Commands
                     case JArray subList:
                         // Array
                         item = PopulateFromJArray(subList, returnList, out error);
-                        if (error != null)
-                        {
-                            return null;
-                        }
-
                         break;
 
                     case JObject dic:
                         // Dictionary
                         item = PopulateFromJDictionary(dic, new DuplicateMemberHashSet(dic.Count), returnList, out error);
-                        if (error != null)
-                        {
-                            return null;
-                        }
-
                         break;
 
                     case JValue jValue:
@@ -375,23 +363,15 @@ namespace Microsoft.PowerShell.Commands
                         continue;
                 }
 
-                if (returnList)
+                if (error != null)
                 {
-                    listResult.Add(item);
+                    return null;
                 }
-                else
-                {
-                    arrayResult[i++] = item;
-                }
+
+                result.Add(item);
             }
 
-            if (returnList)
-            {
-                return listResult;
-            }
-
-            // In the common case of not having any comments, return the original array, otherwise create a sliced copy.
-            return i == list.Count ? arrayResult : arrayResult[..i];
+            return returnList ? result : result.ToArray();
         }
 
         // This function is a clone of PopulateFromDictionary using JObject as an input.
@@ -455,9 +435,7 @@ namespace Microsoft.PowerShell.Commands
         private static ICollection<object> PopulateHashTableFromJArray(JArray list, bool returnList, out ErrorRecord error)
         {
             error = null;
-            List<object> listResult = returnList ? new List<object>(list.Count) : null;
-            object[] arrayResult = returnList ? null : new object[list.Count];
-            var i = 0;
+            var result = new List<object>(list.Count);
 
             foreach (var element in list)
             {
@@ -468,21 +446,11 @@ namespace Microsoft.PowerShell.Commands
                     case JArray subList:
                         // Array
                         item = PopulateHashTableFromJArray(subList, returnList, out error);
-                        if (error != null)
-                        {
-                            return null;
-                        }
-
                         break;
 
                     case JObject dic:
                         // Dictionary
                         item = PopulateHashTableFromJDictionary(dic, returnList, out error);
-                        if (error != null)
-                        {
-                            return null;
-                        }
-
                         break;
 
                     case JValue jValue:
@@ -498,23 +466,15 @@ namespace Microsoft.PowerShell.Commands
                         continue;
                 }
 
-                if (returnList)
+                if (error != null)
                 {
-                    listResult.Add(item);
+                    return null;
                 }
-                else
-                {
-                    arrayResult[i++] = item;
-                }
+
+                result.Add(item);
             }
 
-            if (returnList)
-            {
-                return listResult;
-            }
-
-            // In the common case of not having any comments, return the original array, otherwise create a sliced copy.
-            return i == list.Count ? arrayResult : arrayResult[..i];
+            return returnList ? result : result.ToArray();
         }
 
         #endregion ConvertFromJson
