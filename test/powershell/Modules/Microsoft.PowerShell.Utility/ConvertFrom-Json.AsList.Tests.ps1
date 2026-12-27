@@ -2,26 +2,23 @@
 # Licensed under the MIT License.
 
 Describe 'ConvertFrom-Json -AsList feature discovery' -tags "CI" {
-    BeforeAll {
-        $featureName = 'Microsoft.PowerShell.Utility.ConvertFromJsonAsList'
-        $isEnabled = [ExperimentalFeature]::IsEnabled($featureName)
-        $command = Get-Command -Name ConvertFrom-Json
-    }
-
     It 'Discovers the experimental feature from the module manifest' {
+        $featureName = 'Microsoft.PowerShell.Utility.ConvertFromJsonAsList'
         $feature = Get-ExperimentalFeature -Name $featureName
         $feature | Should -Not -BeNullOrEmpty
         $feature.Name | Should -BeExactly $featureName
-        $feature.Enabled | Should -Be $isEnabled
+        $feature.Enabled | Should -Be ([ExperimentalFeature]::IsEnabled($featureName))
         Split-Path -Leaf $feature.Source | Should -BeExactly 'Microsoft.PowerShell.Utility.psd1'
     }
 
     It 'Exposes the AsList parameter only when the feature is enabled' {
+        $isEnabled = [ExperimentalFeature]::IsEnabled('Microsoft.PowerShell.Utility.ConvertFromJsonAsList')
+        $command = Get-Command -Name ConvertFrom-Json
         $command.Parameters.ContainsKey('AsList') | Should -Be $isEnabled
     }
 
     It 'Rejects -AsList when the feature is disabled' {
-        if ($isEnabled) {
+        if ([ExperimentalFeature]::IsEnabled('Microsoft.PowerShell.Utility.ConvertFromJsonAsList')) {
             Set-ItResult -Skipped -Because 'The experimental feature is enabled.'
             return
         }
@@ -30,7 +27,7 @@ Describe 'ConvertFrom-Json -AsList feature discovery' -tags "CI" {
     }
 
     It 'Accepts -AsList when the feature is enabled' {
-        if (-not $isEnabled) {
+        if (-not [ExperimentalFeature]::IsEnabled('Microsoft.PowerShell.Utility.ConvertFromJsonAsList')) {
             Set-ItResult -Skipped -Because 'The experimental feature is disabled.'
             return
         }
