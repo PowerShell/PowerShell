@@ -3,6 +3,48 @@
 
 Import-Module HelpersCommon
 
+Describe "Validate Register-PSSessionConfiguration architecture" -Tags "CI" {
+    BeforeAll {
+        if ($IsWindows) {
+            # Inspect the generated XML without registering endpoints or requiring plugins of both architectures.
+            $constructPluginContent = [Microsoft.PowerShell.Commands.RegisterPSSessionConfigurationCommand].GetMethod(
+                'ConstructPluginContent',
+                [System.Reflection.BindingFlags]'NonPublic, Instance')
+
+            function Get-PluginConfiguration {
+                param([string] $ProcessorArchitecture)
+
+                $command = [Microsoft.PowerShell.Commands.RegisterPSSessionConfigurationCommand]::new()
+                $command.Name = 'ArchitectureTest'
+                if ($PSBoundParameters.ContainsKey('ProcessorArchitecture')) {
+                    $command.ProcessorArchitecture = $ProcessorArchitecture
+                }
+
+                [xml] $configuration = $constructPluginContent.Invoke($command, [object[]]@($null, $null))
+                return $configuration
+            }
+        }
+    }
+
+    It "Defaults to the process bitness, including under WOW64" -Skip:(!$IsWindows) {
+        $configuration = Get-PluginConfiguration
+        $expectedArchitecture = if ([System.Environment]::Is64BitProcess) { '64' } else { '32' }
+
+        $configuration.DocumentElement.GetAttribute('Architecture') | Should -BeExactly $expectedArchitecture
+    }
+
+    It "Honors explicit -ProcessorArchitecture <ProcessorArchitecture>" -Skip:(!$IsWindows) -TestCases @(
+        @{ ProcessorArchitecture = 'x86'; ExpectedArchitecture = '32' }
+        @{ ProcessorArchitecture = 'amd64'; ExpectedArchitecture = '64' }
+    ) {
+        param($ProcessorArchitecture, $ExpectedArchitecture)
+
+        $configuration = Get-PluginConfiguration -ProcessorArchitecture $ProcessorArchitecture
+
+        $configuration.DocumentElement.GetAttribute('Architecture') | Should -BeExactly $ExpectedArchitecture
+    }
+}
+
 try
 {
     # Skip all tests on non-windows and non-PowerShellCore and non-elevated platforms.

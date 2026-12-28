@@ -1,0 +1,164 @@
+# Copyright (c) Microsoft Corporation.
+# Licensed under the MIT License.
+
+name: apiscan-genNotice-1ES-official-$(BUILD.SOURCEBRANCHNAME)-$(Build.BuildId)
+trigger: none
+
+parameters:
+  - name: UseEarlyAccessModules
+    displayName: Use early-access modules
+    type: boolean
+    default: false
+  - name: IsEarlyAccess
+    type: boolean
+    default: false
+  - name: EarlyAccessFeed
+    displayName: Early Access Feed
+    type: string
+    default: net10
+    values:
+      - net8
+      - net9
+      - net10
+      - net11
+  - name: DOTNET_RUNTIME_VERSION
+    displayName: Runtime version of early access build
+    type: string
+    default: ' '
+  - name: DOTNET_SDK_VERSION
+    displayName: SDK version of early access build
+    type: string
+    default: ' '
+  - name: FORCE_CODEQL
+    displayName: Debugging - Enable CodeQL and set cadence to 1 hour
+    type: boolean
+    default: false
+
+variables:
+  - name: UseEarlyAccessModules
+    value: ${{ parameters.UseEarlyAccessModules }}
+  - group: symbols
+  - name: ob_outputDirectory
+    value: '$(Build.ArtifactStagingDirectory)/ONEBRANCH_ARTIFACT'
+  - name: CDP_DEFINITION_BUILD_COUNT
+    value: $[counter('', 0)]
+  - group: 'Azure Blob variable group'
+  - group: 'ComponentGovernance'
+  - name: EARLY_ACCESS_FEED
+    value: ${{ parameters.EarlyAccessFeed }}
+  - name: IsEarlyAccess
+    value: ${{ parameters.IsEarlyAccess }}
+  - name: DOTNET_SDK_VERSION
+    value: ${{ parameters.DOTNET_SDK_VERSION }}
+  - ${{ if eq(parameters['FORCE_CODEQL'],'true') }}:
+    - name: CodeQL.Cadence
+      value: 0
+  - name: CODEQL_ENABLED
+    ${{ if or(eq(variables['Build.SourceBranch'], 'refs/heads/master'), eq(parameters['FORCE_CODEQL'],'true')) }}:
+      value: true
+    ${{ else }}:
+      value: false
+  - name: Codeql.TSAEnabled
+    value: $(CODEQL_ENABLED)
+  - name: Codeql.AnalyzeInPipeline
+    ${{ if or(eq(variables['Build.SourceBranch'], 'refs/heads/master'), eq(parameters['FORCE_CODEQL'],'true')) }}:
+      value: false
+    ${{ else }}:
+      value: true
+  - name: APIScanVersionNumber
+    ${{ if startsWith(variables['Build.SourceBranchName'], 'v') }}:
+      value: ${{ replace(split(variables['Build.SourceBranchName'], '-')[0], 'v', '') }}
+    ${{ else }}:
+      value: '7.9'
+
+resources:
+  repositories:
+    - repository: 1ESPipelineTemplates
+      type: git
+      name: 1ESPipelineTemplates/1ESPipelineTemplates
+      ref: refs/tags/release
+    - repository: PowerShellEngineeringSystem
+      type: git
+      name: PowerShellCore/PowerShell-Engineering-System
+      ref: refs/heads/main
+
+extends:
+  template: v1/1ES.Official.PipelineTemplate.yml@1ESPipelineTemplates
+  parameters:
+    featureFlags:
+      autoEnableRoslynWithNewRuleset: false
+    pool:
+      name: PowerShell1ES
+      image: MMS2022
+      os: windows
+    sdl:
+      sourceRepositoriesToScan:
+        include:
+          - repository: PowerShellEngineeringSystem
+      codeql:
+        compiled:
+          enabled: $(CODEQL_ENABLED)
+        tsaEnabled: $(CODEQL_ENABLED)
+      sbom:
+        enabled: false
+      cg:
+        enabled: true
+        ignoreDirectories: '.devcontainer,demos,docker,docs,src,test,tools/packaging'
+      tsa:
+        enabled: true
+        configFile: $(Build.SourcesDirectory)\.config\tsaoptions.json
+      credscan:
+        enabled: true
+        scanFolder: $(Build.SourcesDirectory)
+        suppressionsFile: $(Build.SourcesDirectory)\.config\suppress.json
+      binskim:
+        break: true
+      policheck:
+        break: true
+      apiscan:
+        enabled: true
+        softwareName: PowerShell
+        versionNumber: ${{ variables.APIScanVersionNumber }}
+        isLargeApp: false
+        symbolsFolder: $(SymbolsServerUrl);$(ob_outputDirectory)
+      psscriptanalyzer:
+        enabled: true
+        policyName: Microsoft
+        break: false
+    stages:
+      - stage: prep
+        displayName: Prepare early access .NET
+        dependsOn: []
+        jobs:
+          - ${{ if eq(parameters.IsEarlyAccess, true) }}:
+            - template: /templates/1ES/download-dotnet-early-access.yml@PowerShellEngineeringSystem
+              parameters:
+                DotnetRuntimeVersion: ${{ parameters.DOTNET_RUNTIME_VERSION }}
+                DotnetSdkVersion: ${{ parameters.DOTNET_SDK_VERSION }}
+          - ${{ else }}:
+            - job: skip_download_dotnet_early_access
+              displayName: Skip early access .NET download
+              pool:
+                name: PowerShell1ES
+                image: MMS2022
+                os: windows
+              steps:
+                - checkout: PowerShellEngineeringSystem
+                  path: PowerShellEngineeringSystem
+                - pwsh: |
+                    Import-Module '$(Pipeline.Workspace)/PowerShellEngineeringSystem/scripts/OneES/download-dotnet-early-access.psm1' -Force
+                    Write-OneESEarlyAccessDotnetSkipped
+      - stage: APIScan
+        displayName: ApiScan
+        dependsOn: [prep]
+        jobs:
+          - template: /templates/1ES/compliance/apiscan.yml@PowerShellEngineeringSystem
+            parameters:
+              parentJobs: []
+      - stage: notice
+        displayName: Generate Notice File
+        dependsOn: []
+        jobs:
+          - template: /templates/1ES/compliance/generateNotice.yml@PowerShellEngineeringSystem
+            parameters:
+              parentJobs: []

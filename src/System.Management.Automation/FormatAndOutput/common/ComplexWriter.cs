@@ -385,11 +385,17 @@ namespace Microsoft.PowerShell.Commands.Internal.Format
                 }
 
                 string delimiter = null;
-                if (s[i] is ' ' or '\t' or SoftHyphen)
+                if (s[i] is ' ' or '\t')
+                {
+                    // Include ordinary delimiters before materializing the word.
+                    sb.Append(s[i]);
+                    delimiter = string.Empty;
+                }
+                else if (s[i] is SoftHyphen)
                 {
                     // Soft hyphen = \u00AD - Should break, and add a hyphen if needed.
                     // If not needed for a break, hyphen should be absent.
-                    delimiter = new string(s[i], 1);
+                    delimiter = "\u00AD";
                 }
                 else if (s[i] is HardHyphen or NonBreakingSpace)
                 {

@@ -66,16 +66,6 @@ namespace Microsoft.PowerShell
             // Warm up some components concurrently on background threads.
             EarlyStartup.Init();
 
-            // Windows Vista and later support non-traditional UI fallback ie., a
-            // user on an Arabic machine can choose either French or English(US) as
-            // UI fallback language.
-            // CLR does not support this (non-traditional) fallback mechanism.
-            // The currentUICulture returned NativeCultureResolver supports this non
-            // traditional fallback on Vista. So it is important to set currentUICulture
-            // in the beginning before we do anything.
-            Thread.CurrentThread.CurrentUICulture = NativeCultureResolver.UICulture;
-            Thread.CurrentThread.CurrentCulture = NativeCultureResolver.Culture;
-
             ConsoleHost.ParseCommandLine(args);
 
             // NOTE: On Unix, logging depends on a command line parsing

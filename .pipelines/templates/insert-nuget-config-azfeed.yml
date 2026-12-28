@@ -42,7 +42,7 @@ steps:
       throw
     }
   displayName: 'Switch to production Azure DevOps feed for all nuget.configs'
-  condition: and(succeededOrFailed(), or(ne(variables['UseAzDevOpsFeed'], ''), eq(variables['UseEarlyAccessModules'], 'true')))
+  condition: and(succeededOrFailed(), or(ne(variables['UseAzDevOpsFeed'], ''), eq(variables['IsEarlyAccess'], 'true'), eq(variables['UseEarlyAccessModules'], 'true')))
   env:
     NugetConfigDir: ${{ parameters.repoRoot }}/src/Modules
     ob_restore_phase: ${{ parameters.ob_restore_phase }}
