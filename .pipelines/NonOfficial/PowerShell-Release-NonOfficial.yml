@@ -153,6 +153,10 @@ extends:
             value: false
           - name: ob_sdl_codeSignValidation_enabled
             value: false
+          - name: ob_sdl_credscan_suppressionsFile
+            value: $(Build.SourcesDirectory)\PowerShell\.config\suppress.json
+          - name: ob_sdl_tsa_configFile
+            value: $(Build.SourcesDirectory)\PowerShell\.config\tsaoptions.json
           steps:
           - checkout: self
             clean: true
@@ -180,6 +184,10 @@ extends:
             value: false
           - name: ob_sdl_codeSignValidation_enabled
             value: false
+          - name: ob_sdl_credscan_suppressionsFile
+            value: $(Build.SourcesDirectory)\PowerShell\.config\suppress.json
+          - name: ob_sdl_tsa_configFile
+            value: $(Build.SourcesDirectory)\PowerShell\.config\tsaoptions.json
           steps:
           - checkout: self
             clean: true
