@@ -314,17 +314,10 @@ stages:
       instructions: |
         This is typically done by the community 1-2 days after the release.
 
-- stage: PublishMsix
-  dependsOn:
-    - setReleaseTagAndChangelog
-    - PushGitTagAndMakeDraftPublic
-  displayName: Publish MSIX to store
-  variables:
-    ob_release_environment: ${{ parameters.releaseEnvironment }}
-  jobs:
-  - template: /.pipelines/templates/release-MSIX-Publish.yml@self
-    parameters:
-      skipMSIXPublish: ${{ parameters.skipMSIXPublish }}
+- template: /.pipelines/templates/stages/PowerShell-Release-MSIX-Stage.yml@self
+  parameters:
+    releaseEnvironment: ${{ parameters.releaseEnvironment }}
+    skipMSIXPublish: ${{ parameters.skipMSIXPublish }}
 
 - stage: PublishVPack
   dependsOn: PushGitTagAndMakeDraftPublic
