@@ -1,6 +1,21 @@
+# StoreReleaseNotesOnly compiles just AI generation/review and local JSON preparation,
+# plus required OneBranch checks. Set ReleaseTagVar to the release in the pinned
+# changelog. This mode downloads no binaries and contains no publishing tasks.
 trigger: none
 
 parameters: # parameters are shown up in ADO UI in a build queue time
+  - name: StoreReleaseNotesOnly
+    displayName: Test AI notes, translations and Store listings only (no publishing; set Release Tag)
+    type: boolean
+    default: false
+  - name: StoreNotesChangelogCommit
+    displayName: Dry-run changelog commit SHA (default is PR 28180)
+    type: string
+    default: 7064b798571de39f25818aee60dfa19d2ba0a17c
+  - name: StoreNotesChangelogPath
+    displayName: Dry-run changelog repository path
+    type: string
+    default: CHANGELOG/preview.md
   - name: UseEarlyAccessModules
     displayName: Use early-access modules
     type: boolean
@@ -123,13 +138,87 @@ extends:
       tsaOptionsFile: .config\tsaoptions.json
 
     stages:
-    - template: /.pipelines/templates/stages/PowerShell-Release-Stages.yml@self
-      parameters:
-        releaseEnvironment: Test
-        SkipPublish: ${{ parameters.SkipPublish }}
-        SkipPSInfraInstallers: ${{ parameters.SkipPSInfraInstallers }}
-        skipMSIXPublish: ${{ parameters.skipMSIXPublish }}
-        IsEarlyAccess: ${{ parameters.IsEarlyAccess }}
-        DOTNET_RUNTIME_VERSION: ${{ parameters.DOTNET_RUNTIME_VERSION }}
-        DOTNET_SDK_VERSION: ${{ parameters.DOTNET_SDK_VERSION }}
-        EarlyAccessFeed: ${{ parameters.EarlyAccessFeed }}
+    - ${{ if parameters.StoreReleaseNotesOnly }}:
+      - stage: StoreReleaseNotes
+        displayName: Generate, translate and review Store release notes (dry run)
+        jobs:
+        - job: GenerateStoreNotes
+          timeoutInMinutes: 30
+          pool:
+            type: windows
+          variables:
+          - name: ob_outputDirectory
+            value: $(Build.ArtifactStagingDirectory)\store-release-notes
+          - name: ob_signing_setup_enabled
+            value: false
+          - name: ob_sdl_codeSignValidation_enabled
+            value: false
+          steps:
+          - checkout: self
+            clean: true
+            persistCredentials: false
+            fetchDepth: 1
+          - template: /.pipelines/templates/store-release-notes-ai.yml@self
+            parameters:
+              ChangelogCommit: ${{ parameters.StoreNotesChangelogCommit }}
+              ChangelogPath: ${{ parameters.StoreNotesChangelogPath }}
+              ReleaseTag: ${{ parameters.ReleaseTagVar }}
+              RepositoryRoot: $(Build.SourcesDirectory)\PowerShell
+              OutputDirectory: $(ob_outputDirectory)\notes
+              DiagnosticDirectory: $(ob_outputDirectory)\diagnostics
+      - stage: PrepareStoreListing
+        displayName: Prepare Store listing JSON only (no publishing)
+        dependsOn: StoreReleaseNotes
+        jobs:
+        - job: PrepareStoreListing
+          pool:
+            type: windows
+          variables:
+          - name: ob_outputDirectory
+            value: $(Build.ArtifactStagingDirectory)\store-listing-dry-run
+          - name: ob_signing_setup_enabled
+            value: false
+          - name: ob_sdl_codeSignValidation_enabled
+            value: false
+          steps:
+          - checkout: self
+            clean: true
+          - task: DownloadPipelineArtifact@2
+            displayName: Download generated localized notes and advisory review
+            inputs:
+              buildType: current
+              artifactName: drop_StoreReleaseNotes_GenerateStoreNotes
+              targetPath: $(Pipeline.Workspace)\notes-input
+          - download: PSPackagesOfficial
+            artifact: drop_store_package_CreateStorePackage
+            patterns: '**/PowerShellStorePackage.json'
+            displayName: Download existing nonofficial Store listing JSON (no binaries)
+          - pwsh: |
+              $ErrorActionPreference = 'Stop'
+              $packageRoot = '$(Pipeline.Workspace)\PSPackagesOfficial\drop_store_package_CreateStorePackage'
+              $jsonFiles = @(Get-ChildItem -LiteralPath $packageRoot -Filter PowerShellStorePackage.json -File -Recurse)
+              if ($jsonFiles.Count -ne 1) {
+                throw 'Expected exactly one nonofficial StoreBroker listing JSON input.'
+              }
+              $outputDirectory = '$(ob_outputDirectory)'
+              $null = New-Item -ItemType Directory -Path $outputDirectory -Force
+              $jsonPath = Join-Path $outputDirectory 'PowerShellStorePackage.json'
+              Copy-Item -LiteralPath $jsonFiles[0].FullName -Destination $jsonPath
+              $translationDirectory = '$(Pipeline.Workspace)\notes-input\notes\translations'
+              & '$(Build.SourcesDirectory)\PowerShell\.pipelines\store\Set-StoreReleaseNotes.ps1' `
+                -JsonPath $jsonPath -TranslationDirectory $translationDirectory -ReleaseTag $env:STORE_RELEASE_TAG
+              Write-Host 'Prepared listing metadata only. No package was submitted or published.'
+            displayName: Set Store Listing Variables (dry run)
+            env:
+              STORE_RELEASE_TAG: ${{ parameters.ReleaseTagVar }}
+    - ${{ else }}:
+      - template: /.pipelines/templates/stages/PowerShell-Release-Stages.yml@self
+        parameters:
+          releaseEnvironment: Test
+          SkipPublish: ${{ parameters.SkipPublish }}
+          SkipPSInfraInstallers: ${{ parameters.SkipPSInfraInstallers }}
+          skipMSIXPublish: ${{ parameters.skipMSIXPublish }}
+          IsEarlyAccess: ${{ parameters.IsEarlyAccess }}
+          DOTNET_RUNTIME_VERSION: ${{ parameters.DOTNET_RUNTIME_VERSION }}
+          DOTNET_SDK_VERSION: ${{ parameters.DOTNET_SDK_VERSION }}
+          EarlyAccessFeed: ${{ parameters.EarlyAccessFeed }}

@@ -50,6 +50,8 @@ jobs:
       $storeReleaseNotes = & "$(Build.SourcesDirectory)\PowerShell\.pipelines\store\Get-StoreReleaseNotes.ps1" `
         -ChangelogPath $filePath -ReleaseTag '$(OutputReleaseTag.releaseTag)'
       $storeReleaseNotes | Set-Content -LiteralPath "$(ob_outputDirectory)\CHANGELOG\store-release-notes.txt" -Encoding utf8 -NoNewline
+      Copy-Item -LiteralPath "$(Build.SourcesDirectory)\PowerShell\.pipelines\store\Set-StoreReleaseNotes.ps1" `
+        -Destination "$(ob_outputDirectory)\CHANGELOG"
     displayName: Upload Changelog
 
   - template: channelSelection.yml@self

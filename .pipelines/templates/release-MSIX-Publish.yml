@@ -40,63 +40,13 @@ jobs:
     inputs:
       targetType: inline
       script: |
-        if ("$(ReleaseTag)" -eq '') {
-          Write-Error "ReleaseTag is not set. Cannot proceed with publishing to the Store."
-          exit 1
-        }
-        $tagString = "$(ReleaseTag)"
-        $storeReleaseNotesPath = "$(Pipeline.Workspace)\CHANGELOG\store-release-notes.txt"
-        $storeReleaseNotes = Get-Content -LiteralPath $storeReleaseNotesPath -Raw -Encoding utf8
-        if ([string]::IsNullOrWhiteSpace($storeReleaseNotes) -or $storeReleaseNotes.Length -gt 1500) {
-          throw "Store release notes in '$storeReleaseNotesPath' must contain between 1 and 1,500 characters."
-        }
-
-        Write-Verbose -Verbose "Release Notes for the Store:"
-        $jsonPath = "$(Pipeline.Workspace)\SBOutDir\PowerShellStorePackage.json"
-        $json = Get-Content $jsonPath -Raw | ConvertFrom-Json
-
-        $listingProperties = @($json.listings.PSObject.Properties)
-        if ($listingProperties.Count -eq 0) {
-          throw "Store listings are missing from '$jsonPath'."
-        }
-
-        foreach ($listingProperty in $listingProperties) {
-          $language = $listingProperty.Name
-          $baseListing = $listingProperty.Value.baseListing
-
-          $description = $baseListing.description
-          if ([string]::IsNullOrWhiteSpace($description)) {
-            throw "Store description for '$language' is missing from '$jsonPath'."
-          }
-
-          $releaseNotes = $baseListing.releaseNotes
-          if ([string]::IsNullOrWhiteSpace($releaseNotes)) {
-            throw "Store release notes for '$language' are missing from '$jsonPath'."
-          }
-
-          # Localized listings may retain the version in release notes until localization propagates the en-US change.
-          if ($description.Contains('___VERSION___')) {
-            $baseListing.description = $description.Replace('___VERSION___', $tagString)
-          }
-          elseif ($releaseNotes.Contains('___VERSION___')) {
-            $releaseNotes = $releaseNotes.Replace('___VERSION___', $tagString)
-          }
-          else {
-            throw "Store listing for '$language' does not contain the required placeholder '___VERSION___'."
-          }
-
-          if (-not $releaseNotes.Contains('___CHANGELOGLINK___')) {
-            throw "Store release notes for '$language' do not contain the required placeholder '___CHANGELOGLINK___'."
-          }
-          # Release highlights are generated in English for every listing language.
-          $baseListing.releaseNotes = $storeReleaseNotes
-
-          Write-Verbose -Verbose "Release notes for '$language':"
-          Write-Verbose -Verbose $baseListing.releaseNotes
-        }
-
-        $json | ConvertTo-Json -Depth 100 | Set-Content $jsonPath -Encoding UTF8
+        & "$(Pipeline.Workspace)\CHANGELOG\Set-StoreReleaseNotes.ps1" `
+          -JsonPath "$(Pipeline.Workspace)\SBOutDir\PowerShellStorePackage.json" `
+          -ReleaseNotesPath "$(Pipeline.Workspace)\CHANGELOG\store-release-notes.txt" `
+          -ReleaseTag $env:STORE_RELEASE_TAG
     displayName: 'Set Store Listing Variables'
+    env:
+      STORE_RELEASE_TAG: $(ReleaseTag)
 
   - task: PowerShell@2
     condition: or(eq(variables['LTS'], 'true'), eq(variables['STABLE'], 'true'), eq(variables['PREVIEW'], 'true'))

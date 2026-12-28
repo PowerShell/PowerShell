@@ -7,6 +7,81 @@ Describe 'Store release notes' {
         $script:changelogPath = Join-Path $TestDrive 'changelog.md'
     }
 
+    Describe 'Preparing Store release-note listings' {
+        BeforeAll {
+            $script:setNotes = Join-Path $PSScriptRoot '..\..\.pipelines\store\Set-StoreReleaseNotes.ps1'
+        }
+
+        BeforeEach {
+            $script:listingPath = Join-Path $TestDrive 'StorePackage.json'
+            $script:notesPath = Join-Path $TestDrive 'store-release-notes.txt'
+            $script:listing = @{
+                applicationPackages = @(@{ fileName = 'unchanged.msixbundle' })
+                listings = @{
+                    'en-us' = @{ baseListing = @{ description = 'PowerShell ___VERSION___'; releaseNotes = '___CHANGELOGLINK___' } }
+                    'fr' = @{ baseListing = @{ description = 'PowerShell'; releaseNotes = 'Version ___VERSION___: ___CHANGELOGLINK___' } }
+                }
+            }
+            $listing | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $listingPath
+            "Version: v7.7.0`n`n- Fix a cmdlet`n- The latest security fixes" |
+                Set-Content -LiteralPath $notesPath -NoNewline
+        }
+
+        It 'updates current and older localized placeholders while preserving package metadata' {
+            & $setNotes -JsonPath $listingPath -ReleaseNotesPath $notesPath -ReleaseTag v7.7.0
+            $result = Get-Content -LiteralPath $listingPath -Raw | ConvertFrom-Json
+            $result.listings.'en-us'.baseListing.description | Should -BeExactly 'PowerShell v7.7.0'
+            $result.listings.fr.baseListing.description | Should -BeExactly 'PowerShell'
+            foreach ($property in $result.listings.PSObject.Properties) {
+                $property.Value.baseListing.releaseNotes | Should -BeExactly (Get-Content -LiteralPath $notesPath -Raw)
+            }
+            $result.applicationPackages[0].fileName | Should -BeExactly 'unchanged.msixbundle'
+        }
+
+        It 'does not save partially updated listings when <Placeholder> is missing' -TestCases @(
+            @{ Placeholder = 'version'; Description = 'PowerShell'; ReleaseNotes = '___CHANGELOGLINK___' }
+            @{ Placeholder = 'changelog'; Description = 'PowerShell ___VERSION___'; ReleaseNotes = 'Missing link placeholder' }
+        ) {
+            param($Description, $ReleaseNotes)
+            $listing.listings.fr.baseListing.description = $Description
+            $listing.listings.fr.baseListing.releaseNotes = $ReleaseNotes
+            $listing | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $listingPath
+            $before = (Get-FileHash -LiteralPath $listingPath).Hash
+            { & $setNotes -JsonPath $listingPath -ReleaseNotesPath $notesPath -ReleaseTag v7.7.0 } |
+                Should -Throw '*required placeholder*'
+            (Get-FileHash -LiteralPath $listingPath).Hash | Should -BeExactly $before
+        }
+
+        It 'rejects oversized notes without changing the listing file' {
+            ('x' * 1501) | Set-Content -LiteralPath $notesPath -NoNewline
+            $before = (Get-FileHash -LiteralPath $listingPath).Hash
+            { & $setNotes -JsonPath $listingPath -ReleaseNotesPath $notesPath -ReleaseTag v7.7.0 } |
+                Should -Throw '*1,500 characters*'
+            (Get-FileHash -LiteralPath $listingPath).Hash | Should -BeExactly $before
+        }
+
+        It 'maps generated locale names case-insensitively without substituting English for translations' {
+            $directory = Join-Path $TestDrive 'translations'
+            $null = New-Item -ItemType Directory -Path $directory -Force
+            'English notes' | Set-Content -LiteralPath (Join-Path $directory 'en-US.txt') -NoNewline
+            'French notes' | Set-Content -LiteralPath (Join-Path $directory 'fr.txt') -NoNewline
+            & $setNotes -JsonPath $listingPath -TranslationDirectory $directory -ReleaseTag v7.7.0
+            $result = Get-Content -LiteralPath $listingPath -Raw | ConvertFrom-Json
+            $result.listings.'en-us'.baseListing.releaseNotes | Should -BeExactly 'English notes'
+            $result.listings.fr.baseListing.releaseNotes | Should -BeExactly 'French notes'
+        }
+
+        It 'rejects a missing translation rather than saving a partially updated listing' {
+            $directory = Join-Path $TestDrive 'incomplete-translations'
+            $null = New-Item -ItemType Directory -Path $directory -Force
+            'English notes' | Set-Content -LiteralPath (Join-Path $directory 'en-US.txt') -NoNewline
+            $before = (Get-FileHash -LiteralPath $listingPath).Hash
+            { & $setNotes -JsonPath $listingPath -TranslationDirectory $directory -ReleaseTag v7.7.0 } |
+                Should -Throw "*No generated release-note translation for Store listing 'fr'*"
+            (Get-FileHash -LiteralPath $listingPath).Hash | Should -BeExactly $before
+        }
+    }
+
     It 'selects the requested release and prioritizes community and general changes without Markdown or PR numbers' {
         @'
 # Preview Changelog
