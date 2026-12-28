@@ -61,7 +61,7 @@ Describe 'Store release notes AI smoke test' {
         Mock Invoke-RestMethod -MockWith ({
             param($Body)
             $payload = [System.Text.Encoding]::UTF8.GetString($Body) | ConvertFrom-Json
-            if ($payload.response_format.json_schema.name -eq 'store_release_notes_rewrite') {
+            if ($payload.response_format.json_schema.name -like 'store_release_notes_rewrite*') {
                 $capturedResponse
             } else {
                 $translationInput = $payload.messages[1].content | ConvertFrom-Json
@@ -241,6 +241,81 @@ Describe 'Store release notes AI smoke test' {
     It 'propagates authentication and network failures without publishing output' {
         Mock Invoke-RestMethod { throw '403 Forbidden' }
         { & $smokeTest @callParameter } | Should -Throw '*403 Forbidden*'
+        $outputDirectory | Should -Not -Exist
+    }
+
+    It 'corrects a missing translated identifier and validates the correction before saving it' {
+        $rejected = $translationResponse.fr.choices[0].message.content | ConvertFrom-Json
+        $rejected.items[1].text = 'Exiger -FetchExternalReference pour les schemas externes'
+        $badResponse = @{
+            choices = @(@{ finish_reason = 'stop'; message = @{ content = ($rejected | ConvertTo-Json -Depth 5) } })
+        }
+        $validRewrite = $mockResponse
+        $validTranslations = $translationResponse
+        Mock Invoke-RestMethod -MockWith ({
+            param($Body)
+            $payload = [System.Text.Encoding]::UTF8.GetString($Body) | ConvertFrom-Json
+            $data = $payload.messages[1].content | ConvertFrom-Json
+            if ($payload.response_format.json_schema.name -eq 'store_release_notes_rewrite') {
+                $validRewrite
+            } elseif ($payload.response_format.json_schema.name -eq 'store_release_notes_fr') {
+                $badResponse
+            } else {
+                $validTranslations[$data.locale]
+            }
+        }.GetNewClosure())
+
+        & $smokeTest @callParameter -WarningAction SilentlyContinue
+        Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter {
+            $payload = [System.Text.Encoding]::UTF8.GetString($Body) | ConvertFrom-Json
+            $data = $payload.messages[1].content | ConvertFrom-Json
+            $payload.response_format.json_schema.name -eq 'store_release_notes_fr_correction' -and
+            $data.validationError -like "*technical identifier 'Test-Json'*" -and
+            $data.rejectedOutput.items[1].text -notmatch 'Test-Json' -and
+            $data.protectedIdentifiers -contains 'Test-Json' -and
+            $data.source.items[1].text -match 'Test-Json'
+        }
+        Should -Invoke Invoke-RestMethod -Times 4 -Exactly
+        Get-Content -LiteralPath (Join-Path $outputDirectory 'translations\fr.txt') -Raw |
+            Should -Match 'Test-Json'
+        $audit = @(Get-Content -LiteralPath (Join-Path $outputDirectory 'corrections.json') -Raw | ConvertFrom-Json)
+        $audit.Count | Should -Be 1
+        $audit[0].status | Should -BeExactly 'corrected-and-validated'
+    }
+
+    It 'corrects rewrite attribution without changing the source or calling unrelated corrections' {
+        $validRewrite = $mockResponse
+        $rejected = $mockResponse.choices[0].message.content | ConvertFrom-Json
+        $rejected.items[0].text = 'Fix Clear-Host in remote Windows sessions from non-Windows platforms'
+        $badResponse = @{
+            choices = @(@{ finish_reason = 'stop'; message = @{ content = ($rejected | ConvertTo-Json -Depth 5) } })
+        }
+        $validTranslations = $translationResponse
+        Mock Invoke-RestMethod -MockWith ({
+            param($Body)
+            $payload = [System.Text.Encoding]::UTF8.GetString($Body) | ConvertFrom-Json
+            if ($payload.response_format.json_schema.name -eq 'store_release_notes_rewrite') {
+                $badResponse
+            } elseif ($payload.response_format.json_schema.name -eq 'store_release_notes_rewrite_correction') {
+                $validRewrite
+            } else {
+                $data = $payload.messages[1].content | ConvertFrom-Json
+                $validTranslations[$data.locale]
+            }
+        }.GetNewClosure())
+
+        & $smokeTest @callParameter -WarningAction SilentlyContinue
+        Should -Invoke Invoke-RestMethod -Times 4 -Exactly
+        Get-Content -LiteralPath (Join-Path $outputDirectory 'translations\en-US.txt') -Raw |
+            Should -Match '\(Thanks @jborean93!\)'
+    }
+
+    It 'stops after one unsuccessful correction without accepting invalid output' {
+        $content = $translationResponse.fr.choices[0].message.content | ConvertFrom-Json
+        $content.items[1].text = 'Exiger -FetchExternalReference pour les schemas externes'
+        $translationResponse.fr.choices[0].message.content = $content | ConvertTo-Json -Depth 5
+        { & $smokeTest @callParameter -WarningAction SilentlyContinue } | Should -Throw "*technical identifier 'Test-Json'*"
+        Should -Invoke Invoke-RestMethod -Times 3 -Exactly
         $outputDirectory | Should -Not -Exist
     }
 
