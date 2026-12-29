@@ -80,6 +80,28 @@ Describe 'Store release notes' {
                 Should -Throw "*No generated release-note translation for Store listing 'fr'*"
             (Get-FileHash -LiteralPath $listingPath).Hash | Should -BeExactly $before
         }
+
+        It 'logs the full saved release notes for each locale even when verbose output is not requested' {
+            $directory = Join-Path $TestDrive 'logged-translations'
+            $null = New-Item -ItemType Directory -Path $directory -Force
+            "Version: v7.7.0`n`n- English highlight`n- Security fixes" |
+                Set-Content -LiteralPath (Join-Path $directory 'en-US.txt') -NoNewline
+            "Version: v7.7.0`n`n- French highlight`n- Security fixes" |
+                Set-Content -LiteralPath (Join-Path $directory 'fr.txt') -NoNewline
+
+            $output = @(& $setNotes -JsonPath $listingPath -TranslationDirectory $directory `
+                -ReleaseTag v7.7.0 -Verbose:$false 4>&1)
+            $saved = Get-Content -LiteralPath $listingPath -Raw | ConvertFrom-Json
+            $output.Count | Should -Be 5
+            $output[0] | Should -BeOfType ([System.Management.Automation.VerboseRecord])
+            $output[0].Message | Should -BeExactly 'Release Notes for the Store:'
+            $index = 1
+            foreach ($property in $saved.listings.PSObject.Properties) {
+                $output[$index].Message | Should -BeExactly "Release notes for '$($property.Name)':"
+                $output[$index + 1].Message | Should -BeExactly $property.Value.baseListing.releaseNotes
+                $index += 2
+            }
+        }
     }
 
     It 'selects the requested release and prioritizes community and general changes without Markdown or PR numbers' {

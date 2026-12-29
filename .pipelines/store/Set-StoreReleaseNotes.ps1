@@ -73,6 +73,10 @@ foreach ($listingProperty in $listingProperties) {
         throw "Store release notes for '$language' do not contain the required placeholder '___CHANGELOGLINK___'."
     }
     $baseListing.releaseNotes = $storeReleaseNotes
-    Write-Verbose -Message "Prepared release notes for '$language'."
 }
 $json | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath $JsonPath -Encoding utf8
+Write-Verbose -Verbose -Message 'Release Notes for the Store:'
+foreach ($listingProperty in $listingProperties) {
+    Write-Verbose -Verbose -Message "Release notes for '$($listingProperty.Name)':"
+    Write-Verbose -Verbose -Message $listingProperty.Value.baseListing.releaseNotes
+}
