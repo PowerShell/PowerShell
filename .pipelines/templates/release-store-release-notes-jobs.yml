@@ -20,7 +20,11 @@ jobs:
   displayName: Generate, translate and review Store release notes
   timeoutInMinutes: 30
   pool:
-    type: windows
+    ${{ if parameters.StoreReleaseNotesOnly }}:
+      type: windows
+    ${{ else }}:
+      type: release
+      os: windows
   variables:
   - ${{ if not(parameters.StoreReleaseNotesOnly) }}:
     - name: ReleaseTag
@@ -59,6 +63,13 @@ jobs:
       RepositoryRoot: $(Build.SourcesDirectory)\PowerShell
       OutputDirectory: $(ob_outputDirectory)\notes
       DiagnosticDirectory: $(ob_outputDirectory)\diagnostics
+  - ${{ if not(parameters.StoreReleaseNotesOnly) }}:
+    - task: PublishPipelineArtifact@1
+      displayName: Retain generated notes, advisory review and diagnostics
+      condition: succeededOrFailed()
+      inputs:
+        targetPath: $(ob_outputDirectory)
+        artifactName: drop_PublishMsix_GenerateStoreNotes
 
 - ${{ if not(parameters.StoreReleaseNotesOnly) }}:
   - template: /.pipelines/templates/release-MSIX-Publish.yml@self
