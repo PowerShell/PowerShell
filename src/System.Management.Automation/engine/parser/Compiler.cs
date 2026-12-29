@@ -4579,6 +4579,8 @@ namespace System.Management.Automation.Language
                            {
                                SwitchFlags flags = switchStatementAst.Flags;
                                Expression conditionExpr = constValue is Regex || constValue is WildcardPattern
+                                                    || ((flags & (SwitchFlags.Regex | SwitchFlags.File)) == (SwitchFlags.Regex | SwitchFlags.File)
+                                                        && constValue is string)
                                                     ? (Expression)Expression.Constant(constValue)
                                                     : DynamicExpression.Dynamic(
                                                             PSToStringBinder.Get(),
