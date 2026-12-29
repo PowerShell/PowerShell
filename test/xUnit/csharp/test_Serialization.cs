@@ -102,5 +102,30 @@ namespace PSTests.Parallel
             Assert.Equal(2, arrayList[1]);
             Assert.Equal(3, arrayList[2]);
         }
+
+        [Fact]
+        public static void TestDeserializeDeepMemberSetThrowsXmlException()
+        {
+            const int depth = 60;
+            var open = string.Concat(Enumerable.Range(0, depth).Select(i => $"<MS N=\"m{i}\">"));
+            var close = string.Concat(Enumerable.Repeat("</MS>", depth));
+            var clixml = $"<Objs Version=\"1.1.0.1\" xmlns=\"http://schemas.microsoft.com/powershell/2004/04\"><Obj RefId=\"0\">{open}<S N=\"leaf\">x</S>{close}</Obj></Objs>";
+
+            Assert.Throws<System.Xml.XmlException>(() => PSSerializer.Deserialize(clixml));
+        }
+
+        [Fact]
+        public static void TestDeserializeCyclicCustomControlRehydrationDoesNotStackOverflow()
+        {
+            var clixml = "<Objs Version=\"1.1.0.1\" xmlns=\"http://schemas.microsoft.com/powershell/2004/04\">"
+                + "<Obj RefId=\"0\">"
+                + "<TN RefId=\"0\"><T>System.Management.Automation.CustomControl</T><T>System.Management.Automation.PSControl</T><T>System.Object</T></TN>"
+                + "<Props>"
+                + "<Obj N=\"Entries\" RefId=\"1\"><TN RefId=\"1\"><T>System.Collections.Generic.List`1[[System.Management.Automation.CustomControlEntry, System.Management.Automation]]</T><T>System.Object</T></TN><LST /></Obj>"
+                + "<Obj N=\"GroupBy\" RefId=\"2\"><TN RefId=\"2\"><T>System.Management.Automation.PSControlGroupBy</T><T>System.Object</T></TN><Props><Ref N=\"CustomControl\" RefId=\"0\" /></Props></Obj>"
+                + "</Props></Obj></Objs>";
+
+            Assert.ThrowsAny<Exception>(() => PSSerializer.Deserialize(clixml));
+        }
     }
 }
