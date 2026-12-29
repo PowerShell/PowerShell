@@ -558,7 +558,16 @@ namespace Microsoft.PowerShell.Commands
                 Context.SetVariable(SpecialVariables.PSScriptRootVarPath, Path.GetDirectoryName(moduleManifestPath));
                 Context.SetVariable(SpecialVariables.PSCommandPathVarPath, moduleManifestPath);
 
-                result = PSObject.Base(scriptBlock.InvokeReturnAsIs());
+                PSLanguageMode oldLanguageMode = Context.LanguageMode;
+                Context.LanguageMode = PSLanguageMode.RestrictedLanguage;
+                try
+                {
+                    result = PSObject.Base(scriptBlock.InvokeReturnAsIs());
+                }
+                finally
+                {
+                    Context.LanguageMode = oldLanguageMode;
+                }
             }
             finally
             {

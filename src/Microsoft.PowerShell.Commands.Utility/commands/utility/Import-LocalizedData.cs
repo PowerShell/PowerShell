@@ -147,8 +147,10 @@ namespace Microsoft.PowerShell.Commands
                 return;
             }
 
-            // Prevent additional commands in ConstrainedLanguage mode
-            if (_setSupportedCommand && Context.LanguageMode == PSLanguageMode.ConstrainedLanguage)
+            // Prevent additional commands in ConstrainedLanguage or RestrictedLanguage mode
+            if (_setSupportedCommand
+                && (Context.LanguageMode == PSLanguageMode.ConstrainedLanguage
+                    || Context.LanguageMode == PSLanguageMode.RestrictedLanguage))
             {
                 if (SystemPolicy.GetSystemLockdownPolicy() != SystemEnforcementMode.Audit)
                 {
