@@ -1,6 +1,72 @@
 # Copyright (c) Microsoft Corporation.
 # Licensed under the MIT License.
 
+Describe 'Store AI pipeline release changelog input' {
+    BeforeAll {
+        Import-Module powershell-yaml
+        $templatePath = Join-Path $PSScriptRoot '..\..\.pipelines\templates\store-release-notes-ai.yml'
+        $script:generationScript = (Get-Content -LiteralPath $templatePath -Raw | ConvertFrom-Yaml).steps[0].inputs.inlineScript
+    }
+
+    BeforeEach {
+        $script:fixtureRoot = Join-Path $TestDrive ([guid]::NewGuid().ToString())
+        foreach ($directory in @('tools\buildCommon', '.pipelines\store', 'changelog', 'output')) {
+            $null = New-Item -ItemType Directory -Path (Join-Path $fixtureRoot $directory) -Force
+        }
+        'function Start-NativeExecution { "test-token-not-a-credential" }' |
+            Set-Content -LiteralPath (Join-Path $fixtureRoot 'tools\buildCommon\startNativeExecution.ps1')
+        @'
+param($Endpoint, $DeploymentName, $AccessToken, $OutputDirectory, $DiagnosticDirectory, $ChangelogPath, $ReleaseTag)
+[ordered]@{ ChangelogPath = $ChangelogPath; ReleaseTag = $ReleaseTag } |
+    ConvertTo-Json | Set-Content -LiteralPath (Join-Path $OutputDirectory 'received.json')
+'@ | Set-Content -LiteralPath (Join-Path $fixtureRoot '.pipelines\store\Test-StoreReleaseNotesAI.ps1')
+        '# Listing preparation fixture' |
+            Set-Content -LiteralPath (Join-Path $fixtureRoot '.pipelines\store\Set-StoreReleaseNotes.ps1')
+        $script:previousEnvironment = @{}
+        foreach ($name in @('AI_CHANGELOG_DIRECTORY', 'AI_CHANGELOG_COMMIT', 'AI_CHANGELOG_PATH', 'AI_RELEASE_TAG')) {
+            $previousEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
+        }
+        $env:AI_CHANGELOG_DIRECTORY = Join-Path $fixtureRoot 'changelog'
+        $env:AI_CHANGELOG_COMMIT = 'not-a-fixture-commit'
+        $env:AI_CHANGELOG_PATH = 'not-a-fixture-path'
+        $env:AI_RELEASE_TAG = 'v7.7.1'
+        $script:inputScript = $generationScript.
+            Replace('${{ parameters.RepositoryRoot }}', $fixtureRoot).
+            Replace('${{ parameters.OutputDirectory }}', (Join-Path $fixtureRoot 'output')).
+            Replace('${{ parameters.DiagnosticDirectory }}', (Join-Path $fixtureRoot 'diagnostics'))
+        Mock Invoke-WebRequest { throw 'Release input must not fetch a remote fixture.' }
+    }
+
+    AfterEach {
+        foreach ($name in $previousEnvironment.Keys) {
+            [Environment]::SetEnvironmentVariable($name, $previousEnvironment[$name])
+        }
+    }
+
+    It 'uses the current release artifact and tag rather than the pinned test changelog' {
+        $path = Join-Path $env:AI_CHANGELOG_DIRECTORY '7.7.md'
+        '## [7.7.1]' | Set-Content -LiteralPath $path
+        & ([scriptblock]::Create($inputScript))
+        $received = Get-Content -LiteralPath (Join-Path $fixtureRoot 'output\received.json') -Raw | ConvertFrom-Json
+        $received.ChangelogPath | Should -BeExactly $path
+        $received.ReleaseTag | Should -BeExactly 'v7.7.1'
+        Join-Path $fixtureRoot 'output\Set-StoreReleaseNotes.ps1' | Should -Exist
+        Should -Invoke Invoke-WebRequest -Times 0 -Exactly
+    }
+
+    It 'rejects <Count> changelog files without falling back to the pinned test source' -TestCases @(
+        @{ Count = 0 }
+        @{ Count = 2 }
+    ) {
+        param($Count)
+        for ($index = 0; $index -lt $Count; $index++) {
+            '## [7.7.1]' | Set-Content -LiteralPath (Join-Path $env:AI_CHANGELOG_DIRECTORY "$index.md")
+        }
+        { & ([scriptblock]::Create($inputScript)) } | Should -Throw '*Expected exactly one release changelog*'
+        Should -Invoke Invoke-WebRequest -Times 0 -Exactly
+    }
+}
+
 Describe 'Store release notes AI smoke test' {
     BeforeAll {
         $script:smokeTest = Join-Path $PSScriptRoot '..\..\.pipelines\store\Test-StoreReleaseNotesAI.ps1'

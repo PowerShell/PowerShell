@@ -2,6 +2,10 @@
 # Licensed under the MIT License.
 
 parameters:
+- name: StoreReleaseNotesOnly
+  type: boolean
+- name: skipMSIXPublish
+  type: boolean
 - name: ReleaseTag
   type: string
 - name: ChangelogCommit
@@ -10,12 +14,17 @@ parameters:
   type: string
 
 jobs:
+# Normal releases use this run's changelog/tag; only the nonofficial dry run uses
+# the pinned test changelog. Content review remains advisory in both paths.
 - job: GenerateStoreNotes
   displayName: Generate, translate and review Store release notes
   timeoutInMinutes: 30
   pool:
     type: windows
   variables:
+  - ${{ if not(parameters.StoreReleaseNotesOnly) }}:
+    - name: ReleaseTag
+      value: $[ stageDependencies.setReleaseTagAndChangelog.setTagAndChangelog.outputs['OutputReleaseTag.releaseTag'] ]
   - name: ob_outputDirectory
     value: $(Build.ArtifactStagingDirectory)\store-release-notes
   - name: ob_signing_setup_enabled
@@ -31,59 +40,76 @@ jobs:
     clean: true
     persistCredentials: false
     fetchDepth: 1
+  - ${{ if not(parameters.StoreReleaseNotesOnly) }}:
+    - task: DownloadPipelineArtifact@2
+      displayName: Download current release changelog
+      inputs:
+        buildType: current
+        artifactName: drop_setReleaseTagAndChangelog_setTagAndChangelog
+        targetPath: $(Pipeline.Workspace)\release-changelog
   - template: /.pipelines/templates/store-release-notes-ai.yml@self
     parameters:
       ChangelogCommit: ${{ parameters.ChangelogCommit }}
       ChangelogPath: ${{ parameters.ChangelogPath }}
-      ReleaseTag: ${{ parameters.ReleaseTag }}
+      ${{ if parameters.StoreReleaseNotesOnly }}:
+        ReleaseTag: ${{ parameters.ReleaseTag }}
+      ${{ else }}:
+        ReleaseTag: $(ReleaseTag)
+        ChangelogDirectory: $(Pipeline.Workspace)\release-changelog\CHANGELOG
       RepositoryRoot: $(Build.SourcesDirectory)\PowerShell
       OutputDirectory: $(ob_outputDirectory)\notes
       DiagnosticDirectory: $(ob_outputDirectory)\diagnostics
 
-- job: Store_Publish_MSIX
-  displayName: Prepare MSIX Store listing (publishing disabled)
-  dependsOn: GenerateStoreNotes
-  pool:
-    type: windows
-  variables:
-  - name: ob_outputDirectory
-    value: $(Build.ArtifactStagingDirectory)\store-listing-dry-run
-  - name: ob_signing_setup_enabled
-    value: false
-  - name: ob_sdl_codeSignValidation_enabled
-    value: false
-  - name: ob_sdl_credscan_suppressionsFile
-    value: $(Build.SourcesDirectory)\PowerShell\.config\suppress.json
-  - name: ob_sdl_tsa_configFile
-    value: $(Build.SourcesDirectory)\PowerShell\.config\tsaoptions.json
-  steps:
-  - checkout: self
-    clean: true
-  - task: DownloadPipelineArtifact@2
-    displayName: Download generated localized notes and advisory review
-    inputs:
-      buildType: current
-      artifactName: drop_PublishMsix_GenerateStoreNotes
-      targetPath: $(Pipeline.Workspace)\notes-input
-  - download: PSPackagesOfficial
-    artifact: drop_store_package_CreateStorePackage
-    patterns: '**/PowerShellStorePackage.json'
-    displayName: Download existing nonofficial Store listing JSON (no binaries)
-  - pwsh: |
-      $ErrorActionPreference = 'Stop'
-      $packageRoot = '$(Pipeline.Workspace)\PSPackagesOfficial\drop_store_package_CreateStorePackage'
-      $jsonFiles = @(Get-ChildItem -LiteralPath $packageRoot -Filter PowerShellStorePackage.json -File -Recurse)
-      if ($jsonFiles.Count -ne 1) {
-        throw 'Expected exactly one nonofficial StoreBroker listing JSON input.'
-      }
-      $outputDirectory = '$(ob_outputDirectory)'
-      $null = New-Item -ItemType Directory -Path $outputDirectory -Force
-      $jsonPath = Join-Path $outputDirectory 'PowerShellStorePackage.json'
-      Copy-Item -LiteralPath $jsonFiles[0].FullName -Destination $jsonPath
-      $translationDirectory = '$(Pipeline.Workspace)\notes-input\notes\translations'
-      & '$(Build.SourcesDirectory)\PowerShell\.pipelines\store\Set-StoreReleaseNotes.ps1' `
-        -JsonPath $jsonPath -TranslationDirectory $translationDirectory -ReleaseTag $env:STORE_RELEASE_TAG
-      Write-Host 'Prepared listing metadata only. No package was submitted or published.'
-    displayName: Set Store Listing Variables (dry run)
-    env:
-      STORE_RELEASE_TAG: ${{ parameters.ReleaseTag }}
+- ${{ if not(parameters.StoreReleaseNotesOnly) }}:
+  - template: /.pipelines/templates/release-MSIX-Publish.yml@self
+    parameters:
+      skipMSIXPublish: ${{ parameters.skipMSIXPublish }}
+
+- ${{ else }}:
+  - job: Store_Publish_MSIX
+    displayName: Prepare MSIX Store listing (publishing disabled)
+    dependsOn: GenerateStoreNotes
+    pool:
+      type: windows
+    variables:
+    - name: ob_outputDirectory
+      value: $(Build.ArtifactStagingDirectory)\store-listing-dry-run
+    - name: ob_signing_setup_enabled
+      value: false
+    - name: ob_sdl_codeSignValidation_enabled
+      value: false
+    - name: ob_sdl_credscan_suppressionsFile
+      value: $(Build.SourcesDirectory)\PowerShell\.config\suppress.json
+    - name: ob_sdl_tsa_configFile
+      value: $(Build.SourcesDirectory)\PowerShell\.config\tsaoptions.json
+    steps:
+    - checkout: self
+      clean: true
+    - task: DownloadPipelineArtifact@2
+      displayName: Download generated localized notes and advisory review
+      inputs:
+        buildType: current
+        artifactName: drop_PublishMsix_GenerateStoreNotes
+        targetPath: $(Pipeline.Workspace)\notes-input
+    - download: PSPackagesOfficial
+      artifact: drop_store_package_CreateStorePackage
+      patterns: '**/PowerShellStorePackage.json'
+      displayName: Download existing nonofficial Store listing JSON (no binaries)
+    - pwsh: |
+        $ErrorActionPreference = 'Stop'
+        $packageRoot = '$(Pipeline.Workspace)\PSPackagesOfficial\drop_store_package_CreateStorePackage'
+        $jsonFiles = @(Get-ChildItem -LiteralPath $packageRoot -Filter PowerShellStorePackage.json -File -Recurse)
+        if ($jsonFiles.Count -ne 1) {
+          throw 'Expected exactly one nonofficial StoreBroker listing JSON input.'
+        }
+        $outputDirectory = '$(ob_outputDirectory)'
+        $null = New-Item -ItemType Directory -Path $outputDirectory -Force
+        $jsonPath = Join-Path $outputDirectory 'PowerShellStorePackage.json'
+        Copy-Item -LiteralPath $jsonFiles[0].FullName -Destination $jsonPath
+        $translationDirectory = '$(Pipeline.Workspace)\notes-input\notes\translations'
+        & '$(Build.SourcesDirectory)\PowerShell\.pipelines\store\Set-StoreReleaseNotes.ps1' `
+          -JsonPath $jsonPath -TranslationDirectory $translationDirectory -ReleaseTag $env:STORE_RELEASE_TAG
+        Write-Host 'Prepared listing metadata only. No package was submitted or published.'
+      displayName: Set Store Listing Variables (dry run)
+      env:
+        STORE_RELEASE_TAG: ${{ parameters.ReleaseTag }}

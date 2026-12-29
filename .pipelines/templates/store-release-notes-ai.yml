@@ -17,6 +17,9 @@ parameters:
 - name: ChangelogPath
   type: string
   default: CHANGELOG/preview.md
+- name: ChangelogDirectory
+  type: string
+  default: ''
 - name: ReleaseTag
   type: string
 - name: RepositoryRoot
@@ -36,13 +39,21 @@ steps:
     visibleAzLogin: false
     inlineScript: |
       $ErrorActionPreference = 'Stop'
-      if ($env:AI_CHANGELOG_COMMIT -notmatch '^[0-9a-fA-F]{40}$' -or
-          $env:AI_CHANGELOG_PATH -notmatch '^CHANGELOG/(?:preview|\d+\.\d+)\.md$') {
-          throw 'Specify a full commit SHA and a CHANGELOG/preview.md or CHANGELOG/major.minor.md path.'
+      if (-not [string]::IsNullOrWhiteSpace($env:AI_CHANGELOG_DIRECTORY)) {
+          $changelogFiles = @(Get-ChildItem -LiteralPath $env:AI_CHANGELOG_DIRECTORY -Filter '*.md' -File)
+          if ($changelogFiles.Count -ne 1) {
+              throw 'Expected exactly one release changelog Markdown file from the current pipeline run.'
+          }
+          $changelogPath = $changelogFiles[0].FullName
+      } else {
+          if ($env:AI_CHANGELOG_COMMIT -notmatch '^[0-9a-fA-F]{40}$' -or
+              $env:AI_CHANGELOG_PATH -notmatch '^CHANGELOG/(?:preview|\d+\.\d+)\.md$') {
+              throw 'Specify a full commit SHA and a CHANGELOG/preview.md or CHANGELOG/major.minor.md path.'
+          }
+          $changelogPath = Join-Path '$(Agent.TempDirectory)' 'store-ai-changelog.md'
+          $changelogUri = "https://raw.githubusercontent.com/PowerShell/PowerShell/$env:AI_CHANGELOG_COMMIT/$env:AI_CHANGELOG_PATH"
+          Invoke-WebRequest -Uri $changelogUri -OutFile $changelogPath -MaximumRedirection 0 -ErrorAction Stop
       }
-      $changelogPath = Join-Path '$(Agent.TempDirectory)' 'store-ai-changelog.md'
-      $changelogUri = "https://raw.githubusercontent.com/PowerShell/PowerShell/$env:AI_CHANGELOG_COMMIT/$env:AI_CHANGELOG_PATH"
-      Invoke-WebRequest -Uri $changelogUri -OutFile $changelogPath -MaximumRedirection 0 -ErrorAction Stop
       . '${{ parameters.RepositoryRoot }}\tools\buildCommon\startNativeExecution.ps1'
       $accessToken = Start-NativeExecution {
           az account get-access-token --resource https://cognitiveservices.azure.com/ --query accessToken --output tsv
@@ -62,6 +73,8 @@ steps:
               -DiagnosticDirectory '${{ parameters.DiagnosticDirectory }}' `
               -ChangelogPath $changelogPath `
               -ReleaseTag $env:AI_RELEASE_TAG
+          Copy-Item -LiteralPath '${{ parameters.RepositoryRoot }}\.pipelines\store\Set-StoreReleaseNotes.ps1' `
+              -Destination '${{ parameters.OutputDirectory }}'
           Write-Host '##vso[task.setvariable variable=StoreNotesGenerated]true'
       } finally {
           $secureToken.Dispose()
@@ -71,6 +84,7 @@ steps:
     AI_DEPLOYMENT: ${{ parameters.DeploymentName }}
     AI_CHANGELOG_COMMIT: ${{ parameters.ChangelogCommit }}
     AI_CHANGELOG_PATH: ${{ parameters.ChangelogPath }}
+    AI_CHANGELOG_DIRECTORY: ${{ parameters.ChangelogDirectory }}
     AI_RELEASE_TAG: ${{ parameters.ReleaseTag }}
 - task: AzureCLI@2
   displayName: Check release-note accuracy with Azure OpenAI

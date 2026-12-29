@@ -5,6 +5,7 @@ parameters:
 jobs:
 - job: Store_Publish_MSIX
   displayName: Publish MSIX to the Microsoft Store
+  dependsOn: GenerateStoreNotes
   pool:
     type: release
     os: windows
@@ -14,7 +15,7 @@ jobs:
         pipeline: PSPackagesOfficial
         artifactName: drop_store_package_CreateStorePackage
       - input: pipelineArtifact
-        artifactName: drop_setReleaseTagAndChangelog_SetTagAndChangelog
+        artifactName: drop_PublishMsix_GenerateStoreNotes
   variables:
     - group: 'Store Publish Variables'
     - name: LTS
@@ -40,9 +41,9 @@ jobs:
     inputs:
       targetType: inline
       script: |
-        & "$(Pipeline.Workspace)\CHANGELOG\Set-StoreReleaseNotes.ps1" `
+        & "$(Pipeline.Workspace)\notes\Set-StoreReleaseNotes.ps1" `
           -JsonPath "$(Pipeline.Workspace)\SBOutDir\PowerShellStorePackage.json" `
-          -ReleaseNotesPath "$(Pipeline.Workspace)\CHANGELOG\store-release-notes.txt" `
+          -TranslationDirectory "$(Pipeline.Workspace)\notes\translations" `
           -ReleaseTag $env:STORE_RELEASE_TAG
     displayName: 'Set Store Listing Variables'
     env:
@@ -89,7 +90,7 @@ jobs:
 
   - task: MS-RDX-MRO.windows-store-publish.publish-task.store-publish@3
     displayName: 'Publish StoreBroker Package (Stable/LTS)'
-    condition: and(not(${{ parameters.skipMSIXPublish }}), or(eq(variables['STABLE'], 'true'), eq(variables['LTS'], 'true')))
+    condition: and(succeeded(), not(${{ parameters.skipMSIXPublish }}), or(eq(variables['STABLE'], 'true'), eq(variables['LTS'], 'true')))
     inputs:
       serviceEndpoint: 'StoreAppPublish-Stable'
       appId: '$(AppID)'
@@ -105,7 +106,7 @@ jobs:
 
   - task: MS-RDX-MRO.windows-store-publish.publish-task.store-publish@3
     displayName: 'Publish StoreBroker Package (Preview)'
-    condition: and(not(${{ parameters.skipMSIXPublish }}), eq(variables['PREVIEW'], 'true'))
+    condition: and(succeeded(), not(${{ parameters.skipMSIXPublish }}), eq(variables['PREVIEW'], 'true'))
     inputs:
       serviceEndpoint: 'StoreAppPublish-Preview'
       appId: '$(AppID)'
