@@ -6046,8 +6046,8 @@ namespace Microsoft.PowerShell.Commands
                                 scriptWriter.WriteScriptModule(cmdletizationProxyModuleWriter);
                                 ScriptBlock sb = ScriptBlock.Create(this.Context, cmdletizationProxyModuleWriter.ToString());
 
-                                // CDXML doesn't allow script injection, so it is trusted.
-                                sb.LanguageMode = PSLanguageMode.FullLanguage;
+                                // Preserve the defining language mode of the CDXML file rather than forcing FullLanguage.
+                                sb.LanguageMode = cdxmlScriptInfo.DefiningLanguageMode;
 
                                 // proceed with regular module import
                                 List<object> results;
