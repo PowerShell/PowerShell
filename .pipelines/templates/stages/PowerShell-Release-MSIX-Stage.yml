@@ -6,40 +6,17 @@ parameters:
   type: string
 - name: skipMSIXPublish
   type: boolean
-- name: StoreReleaseNotesOnly
-  type: boolean
-  default: false
-- name: ReleaseTag
-  type: string
-  default: ''
-- name: ChangelogCommit
-  type: string
-  default: 7064b798571de39f25818aee60dfa19d2ba0a17c
-- name: ChangelogPath
-  type: string
-  default: CHANGELOG/preview.md
 
 stages:
 - stage: PublishMsix
   displayName: Publish MSIX to store
-  ${{ if parameters.StoreReleaseNotesOnly }}:
-    dependsOn: []
-  ${{ else }}:
-    dependsOn:
-    - setReleaseTagAndChangelog
-    - PushGitTagAndMakeDraftPublic
-    - GenerateStoreReleaseNotes
+  dependsOn:
+  - setReleaseTagAndChangelog
+  - PushGitTagAndMakeDraftPublic
+  - GenerateStoreReleaseNotes
   variables:
     ob_release_environment: ${{ parameters.releaseEnvironment }}
   jobs:
-  - ${{ if parameters.StoreReleaseNotesOnly }}:
-    - template: /.pipelines/templates/release-store-release-notes-jobs.yml@self
-      parameters:
-        StoreReleaseNotesOnly: true
-        ReleaseTag: ${{ parameters.ReleaseTag }}
-        ChangelogCommit: ${{ parameters.ChangelogCommit }}
-        ChangelogPath: ${{ parameters.ChangelogPath }}
-  - ${{ else }}:
-    - template: /.pipelines/templates/release-MSIX-Publish.yml@self
-      parameters:
-        skipMSIXPublish: ${{ parameters.skipMSIXPublish }}
+  - template: /.pipelines/templates/release-MSIX-Publish.yml@self
+    parameters:
+      skipMSIXPublish: ${{ parameters.skipMSIXPublish }}

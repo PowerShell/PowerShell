@@ -320,9 +320,7 @@ stages:
   displayName: Generate Store Release Notes
   dependsOn: setReleaseTagAndChangelog
   jobs:
-  - template: /.pipelines/templates/release-store-release-notes-jobs.yml@self
-    parameters:
-      StoreReleaseNotesOnly: false
+  - template: /.pipelines/templates/release-store-release-notes-job.yml@self
 
 - template: /.pipelines/templates/stages/PowerShell-Release-MSIX-Stage.yml@self
   parameters:

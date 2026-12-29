@@ -139,14 +139,15 @@ extends:
 
     stages:
     - ${{ if parameters.StoreReleaseNotesOnly }}:
-      - template: /.pipelines/templates/stages/PowerShell-Release-MSIX-Stage.yml@self
-        parameters:
-          releaseEnvironment: Test
-          skipMSIXPublish: true
-          StoreReleaseNotesOnly: true
-          ReleaseTag: ${{ parameters.ReleaseTagVar }}
-          ChangelogCommit: ${{ parameters.StoreNotesChangelogCommit }}
-          ChangelogPath: ${{ parameters.StoreNotesChangelogPath }}
+      - stage: PublishMsix
+        displayName: Publish MSIX to store
+        dependsOn: []
+        jobs:
+        - template: /.pipelines/templates/release-store-release-notes-jobs.yml@self
+          parameters:
+            ReleaseTag: ${{ parameters.ReleaseTagVar }}
+            ChangelogCommit: ${{ parameters.StoreNotesChangelogCommit }}
+            ChangelogPath: ${{ parameters.StoreNotesChangelogPath }}
     - ${{ else }}:
       - template: /.pipelines/templates/stages/PowerShell-Release-Stages.yml@self
         parameters:
