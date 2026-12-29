@@ -1359,8 +1359,14 @@ namespace System.Management.Automation
         /// <returns>New or cached Regex.</returns>
         internal static Regex NewRegex(string patternString, RegexOptions options)
         {
-            var subordinateRegexCache = s_regexCache.GetOrAdd(options, s_subordinateRegexCacheCreationDelegate);
-            if (subordinateRegexCache.TryGetValue(patternString, out Regex result))
+            // Inline options such as (?i) can make a pattern culture-sensitive even without RegexOptions.IgnoreCase.
+            CultureInfo culture = (options & RegexOptions.CultureInvariant) != 0
+                ? CultureInfo.InvariantCulture
+                : CultureInfo.CurrentCulture;
+            var key = new RegexCacheKey(patternString, culture.Name);
+
+            var subordinateRegexCache = s_regexCache.GetOrAdd(options, static _ => new());
+            if (subordinateRegexCache.TryGetValue(key, out Regex result))
             {
                 return result;
             }
@@ -1373,15 +1379,13 @@ namespace System.Management.Automation
                 }
 
                 var regex = new Regex(patternString, options);
-                return subordinateRegexCache.GetOrAdd(patternString, regex);
+                return subordinateRegexCache.GetOrAdd(key, regex);
             }
         }
 
-        private static readonly ConcurrentDictionary<RegexOptions, ConcurrentDictionary<string, Regex>> s_regexCache =
-            new ConcurrentDictionary<RegexOptions, ConcurrentDictionary<string, Regex>>();
+        private static readonly ConcurrentDictionary<RegexOptions, ConcurrentDictionary<RegexCacheKey, Regex>> s_regexCache = new();
 
-        private static readonly Func<RegexOptions, ConcurrentDictionary<string, Regex>> s_subordinateRegexCacheCreationDelegate =
-            key => new ConcurrentDictionary<string, Regex>(StringComparer.Ordinal);
+        private readonly record struct RegexCacheKey(string Pattern, string CultureName);
 
         private const int MaxRegexCache = 1000;
 

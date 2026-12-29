@@ -2483,7 +2483,7 @@ namespace System.Management.Automation
                 }
                 else
                 {
-                    pattern = PSObject.ToStringParser(context, condition);
+                    pattern = condition as string ?? PSObject.ToStringParser(context, condition);
 
                     regex = ParserOps.NewRegex(pattern, options);
                     m = regex.Match(str);

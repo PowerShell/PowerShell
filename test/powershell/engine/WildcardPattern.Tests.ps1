@@ -75,3 +75,61 @@ Describe "WildcardPattern.ToRegex Tests" -Tags "CI" {
 
     }
 }
+
+Describe 'WildcardPattern culture across instances' -Tags 'CI' {
+    It 'Uses the current culture for <Method> on a new wildcard' -TestCases @(
+        @{ Method = 'IsMatch'; Pattern = '[I3]' }
+        @{ Method = 'ToRegex'; Pattern = '[I4]' }
+    ) {
+        param($Method, $Pattern)
+
+        $original = [cultureinfo]::CurrentCulture
+        try {
+            foreach ($culture in 'tr-TR', 'en-US') {
+                [cultureinfo]::CurrentCulture = $culture
+                $wildcard = [WildcardPattern]::new($Pattern, 'IgnoreCase')
+                $matcher = if ($Method -eq 'ToRegex') { $wildcard.ToRegex() } else { $wildcard }
+                $matcher.IsMatch('i') | Should -Be ($culture -eq 'en-US')
+            }
+        }
+        finally {
+            [cultureinfo]::CurrentCulture = $original
+        }
+    }
+
+    It 'Shares the cache limit across cultures with the same options' {
+        $original = [cultureinfo]::CurrentCulture
+        try {
+            [cultureinfo]::CurrentCulture = 'tr-TR'
+            $first = [WildcardPattern]::new('[I6]', 'IgnoreCase').ToRegex()
+
+            # Exceed MaxRegexCache in a different culture to force eviction.
+            [cultureinfo]::CurrentCulture = 'en-US'
+            for ($i = 0; $i -lt 1002; $i++) {
+                $null = [WildcardPattern]::new("cache-$i", 'IgnoreCase').ToRegex()
+            }
+
+            [cultureinfo]::CurrentCulture = 'tr-TR'
+            $next = [WildcardPattern]::new('[I6]', 'IgnoreCase').ToRegex()
+            [object]::ReferenceEquals($first, $next) | Should -BeFalse
+            $next.IsMatch('i') | Should -BeFalse
+        }
+        finally {
+            [cultureinfo]::CurrentCulture = $original
+        }
+    }
+
+    It 'Shares the CultureInvariant regex across cultures' {
+        $original = [cultureinfo]::CurrentCulture
+        try {
+            [cultureinfo]::CurrentCulture = 'tr-TR'
+            $turkish = [WildcardPattern]::new('[I5]', 'IgnoreCase,CultureInvariant').ToRegex()
+            [cultureinfo]::CurrentCulture = 'en-US'
+            $english = [WildcardPattern]::new('[I5]', 'IgnoreCase,CultureInvariant').ToRegex()
+            [object]::ReferenceEquals($turkish, $english) | Should -BeTrue
+        }
+        finally {
+            [cultureinfo]::CurrentCulture = $original
+        }
+    }
+}
