@@ -3910,7 +3910,20 @@ namespace System.Management.Automation
                         string name = ReadNameAttribute();
                         PSMemberSet set = new PSMemberSet(name);
                         collection.Add(set);
-                        ReadMemberSet(set.Members);
+                        try
+                        {
+                            _depthBelowTopLevel++;
+                            if (_depthBelowTopLevel >= MaxDepthBelowTopLevel)
+                            {
+                                throw NewXmlException(Serialization.DeserializationTooDeep, null);
+                            }
+
+                            ReadMemberSet(set.Members);
+                        }
+                        finally
+                        {
+                            _depthBelowTopLevel--;
+                        }
 
                         PSGetMemberBinder.SetHasInstanceMember(name);
                     }
@@ -7497,114 +7510,157 @@ namespace Microsoft.PowerShell
             return result;
         }
 
+        private const int MaxRehydrationDepth = 50;
+
+        [ThreadStatic]
+        private static HashSet<PSObject> s_activeRehydrations;
+
+        private static void EnterRehydration(PSObject instance)
+        {
+            s_activeRehydrations ??= new HashSet<PSObject>(System.Collections.Generic.ReferenceEqualityComparer.Instance);
+            if (s_activeRehydrations.Count >= MaxRehydrationDepth || !s_activeRehydrations.Add(instance))
+            {
+                throw PSTraceSource.NewArgumentException(nameof(instance), Serialization.DeserializationTooDeep);
+            }
+        }
+
+        private static void ExitRehydration(PSObject instance)
+        {
+            s_activeRehydrations?.Remove(instance);
+        }
+
         private static CustomItemBase RehydrateCustomItemBase(PSObject deserializedItem)
         {
-            CustomItemBase result;
+            EnterRehydration(deserializedItem);
+            try
+            {
+                CustomItemBase result;
 
-            if (Deserializer.IsDeserializedInstanceOfType(deserializedItem, typeof(CustomItemNewline)))
-            {
-                result = new CustomItemNewline
+                if (Deserializer.IsDeserializedInstanceOfType(deserializedItem, typeof(CustomItemNewline)))
                 {
-                    Count = GetPropertyValue<int>(deserializedItem, "Count", RehydrationFlags.MissingPropertyBad)
-                };
-            }
-            else if (Deserializer.IsDeserializedInstanceOfType(deserializedItem, typeof(CustomItemText)))
-            {
-                result = new CustomItemText
+                    result = new CustomItemNewline
+                    {
+                        Count = GetPropertyValue<int>(deserializedItem, "Count", RehydrationFlags.MissingPropertyBad)
+                    };
+                }
+                else if (Deserializer.IsDeserializedInstanceOfType(deserializedItem, typeof(CustomItemText)))
                 {
-                    Text = GetPropertyValue<string>(deserializedItem, "Text", RehydrationFlags.MissingPropertyBad)
-                };
-            }
-            else if (Deserializer.IsDeserializedInstanceOfType(deserializedItem, typeof(CustomItemFrame)))
-            {
-                result = new CustomItemFrame
+                    result = new CustomItemText
+                    {
+                        Text = GetPropertyValue<string>(deserializedItem, "Text", RehydrationFlags.MissingPropertyBad)
+                    };
+                }
+                else if (Deserializer.IsDeserializedInstanceOfType(deserializedItem, typeof(CustomItemFrame)))
                 {
-                    FirstLineHanging = GetPropertyValue<uint>(deserializedItem, "FirstLineHanging"),
-                    FirstLineIndent = GetPropertyValue<uint>(deserializedItem, "FirstLineIndent"),
-                    RightIndent = GetPropertyValue<uint>(deserializedItem, "RightIndent"),
-                    LeftIndent = GetPropertyValue<uint>(deserializedItem, "LeftIndent"),
-                    CustomItems = RehydrateList<List<CustomItemBase>, CustomItemBase>(deserializedItem, "CustomItems", RehydrationFlags.MissingPropertyBad)
-                };
-            }
-            else if (Deserializer.IsDeserializedInstanceOfType(deserializedItem, typeof(CustomItemExpression)))
-            {
-                result = new CustomItemExpression
+                    result = new CustomItemFrame
+                    {
+                        FirstLineHanging = GetPropertyValue<uint>(deserializedItem, "FirstLineHanging"),
+                        FirstLineIndent = GetPropertyValue<uint>(deserializedItem, "FirstLineIndent"),
+                        RightIndent = GetPropertyValue<uint>(deserializedItem, "RightIndent"),
+                        LeftIndent = GetPropertyValue<uint>(deserializedItem, "LeftIndent"),
+                        CustomItems = RehydrateList<List<CustomItemBase>, CustomItemBase>(deserializedItem, "CustomItems", RehydrationFlags.MissingPropertyBad)
+                    };
+                }
+                else if (Deserializer.IsDeserializedInstanceOfType(deserializedItem, typeof(CustomItemExpression)))
                 {
-                    EnumerateCollection = GetPropertyValue<bool>(deserializedItem, "EnumerateCollection"),
-                    CustomControl = GetPropertyValue<CustomControl>(deserializedItem, "CustomControl", RehydrationFlags.MissingPropertyOk),
-                    Expression = GetPropertyValue<DisplayEntry>(deserializedItem, "Expression", RehydrationFlags.MissingPropertyOk),
-                    ItemSelectionCondition = GetPropertyValue<DisplayEntry>(deserializedItem, "ItemSelectionCondition", RehydrationFlags.MissingPropertyOk)
-                };
-            }
-            else
-            {
-                throw PSTraceSource.NewArgumentException(nameof(deserializedItem));
-            }
+                    result = new CustomItemExpression
+                    {
+                        EnumerateCollection = GetPropertyValue<bool>(deserializedItem, "EnumerateCollection"),
+                        CustomControl = GetPropertyValue<CustomControl>(deserializedItem, "CustomControl", RehydrationFlags.MissingPropertyOk),
+                        Expression = GetPropertyValue<DisplayEntry>(deserializedItem, "Expression", RehydrationFlags.MissingPropertyOk),
+                        ItemSelectionCondition = GetPropertyValue<DisplayEntry>(deserializedItem, "ItemSelectionCondition", RehydrationFlags.MissingPropertyOk)
+                    };
+                }
+                else
+                {
+                    throw PSTraceSource.NewArgumentException(nameof(deserializedItem));
+                }
 
-            return result;
+                return result;
+            }
+            finally
+            {
+                ExitRehydration(deserializedItem);
+            }
         }
 
         private static PSControl RehydratePSControl(PSObject deserializedControl)
         {
-            // Earlier versions of PowerShell did not have all of the possible properties in a control, so we must
-            // use MissingPropertyOk to allow for connections to those older endpoints.
-            PSControl result;
-            if (Deserializer.IsDeserializedInstanceOfType(deserializedControl, typeof(TableControl)))
+            EnterRehydration(deserializedControl);
+            try
             {
-                var tableControl = new TableControl
+                // Earlier versions of PowerShell did not have all of the possible properties in a control, so we must
+                // use MissingPropertyOk to allow for connections to those older endpoints.
+                PSControl result;
+                if (Deserializer.IsDeserializedInstanceOfType(deserializedControl, typeof(TableControl)))
                 {
-                    AutoSize = GetPropertyValue<bool>(deserializedControl, "AutoSize", RehydrationFlags.MissingPropertyOk),
-                    HideTableHeaders = GetPropertyValue<bool>(deserializedControl, "HideTableHeaders", RehydrationFlags.MissingPropertyOk),
-                    Headers = RehydrateList<List<TableControlColumnHeader>, TableControlColumnHeader>(deserializedControl, "Headers", RehydrationFlags.NullValueBad),
-                    Rows = RehydrateList<List<TableControlRow>, TableControlRow>(deserializedControl, "Rows", RehydrationFlags.NullValueBad)
-                };
-                result = tableControl;
-            }
-            else if (Deserializer.IsDeserializedInstanceOfType(deserializedControl, typeof(ListControl)))
-            {
-                var listControl = new ListControl
+                    var tableControl = new TableControl
+                    {
+                        AutoSize = GetPropertyValue<bool>(deserializedControl, "AutoSize", RehydrationFlags.MissingPropertyOk),
+                        HideTableHeaders = GetPropertyValue<bool>(deserializedControl, "HideTableHeaders", RehydrationFlags.MissingPropertyOk),
+                        Headers = RehydrateList<List<TableControlColumnHeader>, TableControlColumnHeader>(deserializedControl, "Headers", RehydrationFlags.NullValueBad),
+                        Rows = RehydrateList<List<TableControlRow>, TableControlRow>(deserializedControl, "Rows", RehydrationFlags.NullValueBad)
+                    };
+                    result = tableControl;
+                }
+                else if (Deserializer.IsDeserializedInstanceOfType(deserializedControl, typeof(ListControl)))
                 {
-                    Entries = RehydrateList<List<ListControlEntry>, ListControlEntry>(deserializedControl, "Entries", RehydrationFlags.NullValueBad)
-                };
-                result = listControl;
-            }
-            else if (Deserializer.IsDeserializedInstanceOfType(deserializedControl, typeof(WideControl)))
-            {
-                var wideControl = new WideControl
+                    var listControl = new ListControl
+                    {
+                        Entries = RehydrateList<List<ListControlEntry>, ListControlEntry>(deserializedControl, "Entries", RehydrationFlags.NullValueBad)
+                    };
+                    result = listControl;
+                }
+                else if (Deserializer.IsDeserializedInstanceOfType(deserializedControl, typeof(WideControl)))
                 {
-                    AutoSize = GetPropertyValue<bool>(deserializedControl, "Alignment", RehydrationFlags.MissingPropertyOk),
-                    Columns = GetPropertyValue<uint>(deserializedControl, "Columns"),
-                    Entries = RehydrateList<List<WideControlEntryItem>, WideControlEntryItem>(deserializedControl, "Entries", RehydrationFlags.NullValueBad)
-                };
-                result = wideControl;
-            }
-            else if (Deserializer.IsDeserializedInstanceOfType(deserializedControl, typeof(CustomControl)))
-            {
-                var customControl = new CustomControl
+                    var wideControl = new WideControl
+                    {
+                        AutoSize = GetPropertyValue<bool>(deserializedControl, "Alignment", RehydrationFlags.MissingPropertyOk),
+                        Columns = GetPropertyValue<uint>(deserializedControl, "Columns"),
+                        Entries = RehydrateList<List<WideControlEntryItem>, WideControlEntryItem>(deserializedControl, "Entries", RehydrationFlags.NullValueBad)
+                    };
+                    result = wideControl;
+                }
+                else if (Deserializer.IsDeserializedInstanceOfType(deserializedControl, typeof(CustomControl)))
                 {
-                    Entries = RehydrateList<List<CustomControlEntry>, CustomControlEntry>(deserializedControl, "Entries", RehydrationFlags.NullValueBad)
-                };
-                result = customControl;
-            }
-            else
-            {
-                throw PSTraceSource.NewArgumentException("pso");
-            }
+                    var customControl = new CustomControl
+                    {
+                        Entries = RehydrateList<List<CustomControlEntry>, CustomControlEntry>(deserializedControl, "Entries", RehydrationFlags.NullValueBad)
+                    };
+                    result = customControl;
+                }
+                else
+                {
+                    throw PSTraceSource.NewArgumentException("pso");
+                }
 
-            result.GroupBy = GetPropertyValue<PSControlGroupBy>(deserializedControl, "GroupBy", RehydrationFlags.MissingPropertyOk);
-            result.OutOfBand = GetPropertyValue<bool>(deserializedControl, "OutOfBand", RehydrationFlags.MissingPropertyOk);
-            return result;
+                result.GroupBy = GetPropertyValue<PSControlGroupBy>(deserializedControl, "GroupBy", RehydrationFlags.MissingPropertyOk);
+                result.OutOfBand = GetPropertyValue<bool>(deserializedControl, "OutOfBand", RehydrationFlags.MissingPropertyOk);
+                return result;
+            }
+            finally
+            {
+                ExitRehydration(deserializedControl);
+            }
         }
 
         private static PSControlGroupBy RehydrateGroupBy(PSObject deserializedGroupBy)
         {
-            var result = new PSControlGroupBy
+            EnterRehydration(deserializedGroupBy);
+            try
             {
-                CustomControl = GetPropertyValue<CustomControl>(deserializedGroupBy, "CustomControl", RehydrationFlags.MissingPropertyOk),
-                Expression = GetPropertyValue<DisplayEntry>(deserializedGroupBy, "Expression", RehydrationFlags.MissingPropertyOk),
-                Label = GetPropertyValue<string>(deserializedGroupBy, "Label", RehydrationFlags.NullValueOk)
-            };
-            return result;
+                var result = new PSControlGroupBy
+                {
+                    CustomControl = GetPropertyValue<CustomControl>(deserializedGroupBy, "CustomControl", RehydrationFlags.MissingPropertyOk),
+                    Expression = GetPropertyValue<DisplayEntry>(deserializedGroupBy, "Expression", RehydrationFlags.MissingPropertyOk),
+                    Label = GetPropertyValue<string>(deserializedGroupBy, "Label", RehydrationFlags.NullValueOk)
+                };
+                return result;
+            }
+            finally
+            {
+                ExitRehydration(deserializedGroupBy);
+            }
         }
 
         /// <summary>

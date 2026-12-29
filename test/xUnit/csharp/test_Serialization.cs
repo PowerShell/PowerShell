@@ -102,5 +102,108 @@ namespace PSTests.Parallel
             Assert.Equal(2, arrayList[1]);
             Assert.Equal(3, arrayList[2]);
         }
+
+        [Fact]
+        public static void TestDeserializeDeepMemberSetThrowsXmlException()
+        {
+            const int depth = 60;
+            var open = string.Concat(Enumerable.Range(0, depth).Select(i => $"<MS N=\"m{i}\">"));
+            var close = string.Concat(Enumerable.Repeat("</MS>", depth));
+            var clixml = $"<Objs Version=\"1.1.0.1\" xmlns=\"http://schemas.microsoft.com/powershell/2004/04\"><Obj RefId=\"0\">{open}<S N=\"leaf\">x</S>{close}</Obj></Objs>";
+
+            Assert.Throws<System.Xml.XmlException>(() => PSSerializer.Deserialize(clixml));
+        }
+
+        [Fact]
+        public static void TestDeserializeChainedObjectsWithMemberSetsRoundTrips()
+        {
+            const int chainLength = 30;
+            var root = new PSObject();
+            var current = root;
+            for (int i = 0; i < chainLength; i++)
+            {
+                current.Properties.Add(new PSNoteProperty("Index", i));
+                var next = new PSObject();
+                current.Properties.Add(new PSNoteProperty("Next", next));
+                current = next;
+            }
+
+            current.Properties.Add(new PSNoteProperty("Index", chainLength));
+
+            var clixml = PSSerializer.Serialize(root, depth: chainLength + 2);
+            var deserialized = Assert.IsType<PSObject>(PSSerializer.Deserialize(clixml));
+
+            var node = deserialized;
+            for (int i = 0; i < chainLength; i++)
+            {
+                Assert.Equal(i, node.Properties["Index"].Value);
+                node = Assert.IsType<PSObject>(node.Properties["Next"].Value);
+            }
+
+            Assert.Equal(chainLength, node.Properties["Index"].Value);
+        }
+
+        [Fact]
+        public static void TestDeserializeCyclicCustomControlRehydrationDoesNotStackOverflow()
+        {
+            var clixml = "<Objs Version=\"1.1.0.1\" xmlns=\"http://schemas.microsoft.com/powershell/2004/04\">"
+                + "<Obj RefId=\"0\">"
+                + "<TN RefId=\"0\"><T>System.Management.Automation.CustomControl</T><T>System.Management.Automation.PSControl</T><T>System.Object</T></TN>"
+                + "<Props>"
+                + "<Obj N=\"GroupBy\" RefId=\"2\"><TN RefId=\"2\"><T>System.Management.Automation.PSControlGroupBy</T><T>System.Object</T></TN><Props><Ref N=\"CustomControl\" RefId=\"0\" /></Props></Obj>"
+                + "<Obj N=\"Entries\" RefId=\"1\"><TN RefId=\"1\"><T>System.Collections.Generic.List`1[[System.Management.Automation.CustomControlEntry, System.Management.Automation]]</T><T>System.Object</T></TN><LST /></Obj>"
+                + "</Props></Obj></Objs>";
+
+            using var runspace = System.Management.Automation.Runspaces.RunspaceFactory.CreateRunspace();
+            runspace.Open();
+            var previous = System.Management.Automation.Runspaces.Runspace.DefaultRunspace;
+            System.Management.Automation.Runspaces.Runspace.DefaultRunspace = runspace;
+            try
+            {
+                var result = Assert.IsType<PSObject>(PSSerializer.Deserialize(clixml));
+                var groupBy = Assert.IsType<PSObject>(result.Properties["GroupBy"].Value);
+                Assert.Same(result, groupBy.Properties["CustomControl"].Value);
+
+                // Verify thread-static active rehydration set was cleaned up by deserializing a valid CustomControl.
+                var validControl = "<Objs Version=\"1.1.0.1\" xmlns=\"http://schemas.microsoft.com/powershell/2004/04\">"
+                    + "<Obj RefId=\"0\">"
+                    + "<TN RefId=\"0\"><T>System.Management.Automation.CustomControl</T><T>System.Management.Automation.PSControl</T><T>System.Object</T></TN>"
+                    + "<Props>"
+                    + "<Obj N=\"Entries\" RefId=\"1\"><TN RefId=\"1\"><T>System.Collections.Generic.List`1[[System.Management.Automation.CustomControlEntry, System.Management.Automation]]</T><T>System.Object</T></TN><LST /></Obj>"
+                    + "</Props></Obj></Objs>";
+                Assert.NotNull(PSSerializer.Deserialize(validControl));
+            }
+            finally
+            {
+                System.Management.Automation.Runspaces.Runspace.DefaultRunspace = previous;
+            }
+        }
+
+        [Fact]
+        public static void TestDeserializeCyclicCustomItemFrameDoesNotStackOverflow()
+        {
+            var clixml = "<Objs Version=\"1.1.0.1\" xmlns=\"http://schemas.microsoft.com/powershell/2004/04\">"
+                + "<Obj RefId=\"0\">"
+                + "<TN RefId=\"0\"><T>System.Management.Automation.CustomItemFrame</T><T>System.Management.Automation.CustomItemBase</T><T>System.Object</T></TN>"
+                + "<Props>"
+                + "<Obj N=\"CustomItems\" RefId=\"1\"><TN RefId=\"1\"><T>System.Collections.Generic.List`1[[System.Management.Automation.CustomItemBase, System.Management.Automation]]</T><T>System.Object</T></TN>"
+                + "<LST><Ref RefId=\"0\" /></LST></Obj>"
+                + "</Props></Obj></Objs>";
+
+            using var runspace = System.Management.Automation.Runspaces.RunspaceFactory.CreateRunspace();
+            runspace.Open();
+            var previous = System.Management.Automation.Runspaces.Runspace.DefaultRunspace;
+            System.Management.Automation.Runspaces.Runspace.DefaultRunspace = runspace;
+            try
+            {
+                var result = Assert.IsType<PSObject>(PSSerializer.Deserialize(clixml));
+                var items = Assert.IsType<PSObject>(result.Properties["CustomItems"].Value);
+                Assert.Same(result, Assert.Single(((ArrayList)items.BaseObject).Cast<object>()));
+            }
+            finally
+            {
+                System.Management.Automation.Runspaces.Runspace.DefaultRunspace = previous;
+            }
+        }
     }
 }
