@@ -7,6 +7,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Management.Automation.Language;
+using System.Management.Automation.Runspaces;
 using System.Net.NetworkInformation;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -445,6 +446,7 @@ namespace System.Management.Automation
             XmlReader reader = XmlReader.Create(new StringReader(decoded), InternalDeserializer.XmlReaderSettingsForCliXml);
             object dso;
             Deserializer deserializer = new Deserializer(reader);
+            deserializer.TypeTable = LocalPipeline.GetExecutionContextFromTLS()?.TypeTable ?? TypeTable.LoadDefaultTypeFiles();
             dso = deserializer.Deserialize();
             if (!deserializer.Done())
             {
