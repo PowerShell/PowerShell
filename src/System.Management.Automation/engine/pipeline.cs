@@ -8,7 +8,6 @@ using System.Management.Automation.Tracing;
 using System.Reflection;
 using System.Runtime.ExceptionServices;
 using System.Threading;
-using Microsoft.PowerShell.Telemetry;
 
 using Dbg = System.Management.Automation.Diagnostics;
 
@@ -46,8 +45,6 @@ namespace System.Management.Automation.Internal
         private bool _linkedErrorOutput = false;
 
         private NativeCommandProcessor _lastNativeCommand;
-
-        private bool _haveReportedNativePipeUsage;
 
 #if !CORECLR // Impersonation Not Supported On CSS
         // This is the security context when the pipeline was allocated
@@ -273,13 +270,6 @@ namespace System.Management.Automation.Internal
             {
                 if (_lastNativeCommand is not null)
                 {
-                    // Only report experimental feature usage once per pipeline.
-                    if (!_haveReportedNativePipeUsage)
-                    {
-                        ApplicationInsightsTelemetry.SendExperimentalUseData("PSNativeCommandPreserveBytePipe", "p");
-                        _haveReportedNativePipeUsage = true;
-                    }
-
                     _lastNativeCommand.DownStreamNativeCommand = nativeCommand;
                     nativeCommand.UpstreamIsNativeCommand = true;
                 }

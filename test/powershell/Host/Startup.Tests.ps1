@@ -4,7 +4,6 @@
 Describe "Validate start of console host" -Tag CI {
     BeforeAll {
         $allowedAssemblies = @(
-            'Microsoft.ApplicationInsights.dll'
             'Microsoft.Management.Infrastructure.dll'
             'Microsoft.PowerShell.ConsoleHost.dll'
             'Microsoft.Win32.Primitives.dll'
@@ -38,6 +37,7 @@ Describe "Validate start of console host" -Tag CI {
             'System.Private.CoreLib.dll'
             'System.Private.Uri.dll'
             'System.Private.Xml.dll'
+            'System.Reflection.Emit.dll'
             'System.Reflection.Emit.ILGeneration.dll'
             'System.Reflection.Emit.Lightweight.dll'
             'System.Reflection.Primitives.dll'
@@ -48,6 +48,7 @@ Describe "Validate start of console host" -Tag CI {
             'System.Runtime.Serialization.Formatters.dll'
             'System.Runtime.Serialization.Primitives.dll'
             'System.Security.AccessControl.dll'
+            'System.Security.Claims.dll'
             'System.Security.Cryptography.dll'
             'System.Security.Principal.Windows.dll'
             'System.Text.Encoding.CodePages.dll'
@@ -65,7 +66,6 @@ Describe "Validate start of console host" -Tag CI {
                 'Microsoft.PowerShell.CoreCLR.Eventing.dll'
                 'System.DirectoryServices.dll'
                 'System.Management.dll'
-                'System.Security.Claims.dll'
                 'System.Threading.Overlapped.dll'
             )
         }

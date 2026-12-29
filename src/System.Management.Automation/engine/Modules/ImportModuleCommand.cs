@@ -20,7 +20,6 @@ using System.Threading;
 
 using Microsoft.Management.Infrastructure;
 using Microsoft.PowerShell.Cmdletization;
-using Microsoft.PowerShell.Telemetry;
 
 using Dbg = System.Management.Automation.Diagnostics;
 using Parser = System.Management.Automation.Language.Parser;
@@ -608,22 +607,20 @@ namespace Microsoft.PowerShell.Commands
             }
         }
 
-        private PSModuleInfo ImportModule_LocallyViaName_WithTelemetry(ImportModuleOptions importModuleOptions, string name)
+        private PSModuleInfo ImportModule_LocallyViaName_AndSetModuleBase(ImportModuleOptions importModuleOptions, string name)
         {
             PSModuleInfo foundModule = ImportModule_LocallyViaName(importModuleOptions, name);
             if (foundModule != null)
             {
                 SetModuleBaseForEngineModules(foundModule.Name, this.Context);
 
-                // report loading of the module in telemetry
+#if LEGACYTELEMETRY
                 // avoid double reporting for WinCompat modules that go through CommandDiscovery\AutoloadSpecifiedModule
                 if (!foundModule.IsWindowsPowerShellCompatModule)
                 {
-                    ApplicationInsightsTelemetry.SendModuleTelemetryMetric(TelemetryType.ModuleLoad, foundModule);
-#if LEGACYTELEMETRY
                     TelemetryAPI.ReportModuleLoad(foundModule);
-#endif
                 }
+#endif
             }
 
             return foundModule;
@@ -893,7 +890,6 @@ namespace Microsoft.PowerShell.Commands
 
             if (foundModule != null)
             {
-                ApplicationInsightsTelemetry.SendModuleTelemetryMetric(TelemetryType.ModuleLoad, foundModule);
                 SetModuleBaseForEngineModules(foundModule.Name, this.Context);
             }
 
@@ -910,8 +906,7 @@ namespace Microsoft.PowerShell.Commands
             ImportModuleOptions importModuleOptions,
             IEnumerable<string> moduleNames,
             IEnumerable<ModuleSpecification> fullyQualifiedNames,
-            PSSession psSession,
-            bool usingWinCompat = false)
+            PSSession psSession)
         {
             var remotelyImportedModules = new List<PSModuleInfo>();
             if (moduleNames != null)
@@ -930,12 +925,6 @@ namespace Microsoft.PowerShell.Commands
                     var tmp = ImportModule_RemotelyViaPsrpSession(importModuleOptions, null, fullyQualifiedName, psSession);
                     remotelyImportedModules.AddRange(tmp);
                 }
-            }
-
-            // Send telemetry on the imported modules
-            foreach (PSModuleInfo moduleInfo in remotelyImportedModules)
-            {
-                ApplicationInsightsTelemetry.SendModuleTelemetryMetric(usingWinCompat ? TelemetryType.WinCompatModuleLoad : TelemetryType.ModuleLoad, moduleInfo);
             }
 
             return remotelyImportedModules;
@@ -1366,8 +1355,6 @@ namespace Microsoft.PowerShell.Commands
             foreach (RemoteDiscoveryHelper.CimModule remoteCimModule in remotePsCimModules)
             {
                 ImportModule_RemotelyViaCimModuleData(importModuleOptions, remoteCimModule, cimSession);
-                // we don't know the version of the module
-                ApplicationInsightsTelemetry.SendModuleTelemetryMetric(TelemetryType.ModuleLoad, remoteCimModule.ModuleName);
             }
         }
 
@@ -1854,7 +1841,6 @@ namespace Microsoft.PowerShell.Commands
                 // of doing Get-Module -list
                 foreach (PSModuleInfo module in ModuleInfo)
                 {
-                    ApplicationInsightsTelemetry.SendModuleTelemetryMetric(TelemetryType.ModuleLoad, module);
                     RemoteDiscoveryHelper.DispatchModuleInfoProcessing(
                         module,
                         localAction: () =>
@@ -1882,8 +1868,6 @@ namespace Microsoft.PowerShell.Commands
                 // Now load all of the supplied assemblies...
                 foreach (Assembly suppliedAssembly in Assembly)
                 {
-                    // we don't know what the version of the module is.
-                    ApplicationInsightsTelemetry.SendModuleTelemetryMetric(TelemetryType.ModuleLoad, suppliedAssembly.GetName().Name);
                     ImportModule_ViaAssembly(importModuleOptions, suppliedAssembly);
                 }
             }
@@ -1891,7 +1875,7 @@ namespace Microsoft.PowerShell.Commands
             {
                 foreach (string name in Name)
                 {
-                    ImportModule_LocallyViaName_WithTelemetry(importModuleOptions, name);
+                    ImportModule_LocallyViaName_AndSetModuleBase(importModuleOptions, name);
                 }
             }
             else if (this.ParameterSetName.Equals(ParameterSet_ViaPsrpSession, StringComparison.OrdinalIgnoreCase))
@@ -1912,10 +1896,6 @@ namespace Microsoft.PowerShell.Commands
             else if (this.ParameterSetName.Equals(ParameterSet_FQName_ViaPsrpSession, StringComparison.OrdinalIgnoreCase))
             {
                 ImportModule_RemotelyViaPsrpSession(importModuleOptions, null, FullyQualifiedName, this.PSSession);
-                foreach (ModuleSpecification modulespec in FullyQualifiedName)
-                {
-                    ApplicationInsightsTelemetry.SendModuleTelemetryMetric(TelemetryType.ModuleLoad, modulespec.Name);
-                }
             }
             else if (this.ParameterSetName.Equals(ParameterSet_ViaWinCompat, StringComparison.OrdinalIgnoreCase)
                   || this.ParameterSetName.Equals(ParameterSet_FQName_ViaWinCompat, StringComparison.OrdinalIgnoreCase))
@@ -2026,7 +2006,7 @@ namespace Microsoft.PowerShell.Commands
                     importModuleOptions.SkipSystem32ModulesAndSuppressError = true;
 
                     PSModuleInfo moduleInfo = moduleSpec is null
-                        ? ImportModule_LocallyViaName_WithTelemetry(importModuleOptions, moduleToLoad)
+                        ? ImportModule_LocallyViaName_AndSetModuleBase(importModuleOptions, moduleToLoad)
                         : ImportModule_LocallyViaFQName(
                             importModuleOptions,
                             new ModuleSpecification()
@@ -2105,7 +2085,7 @@ namespace Microsoft.PowerShell.Commands
             }
 
             // perform the module import / proxy generation
-            moduleProxyList = ImportModule_RemotelyViaPsrpSession(importModuleOptions, filteredModuleNames, filteredModuleFullyQualifiedNames, WindowsPowerShellCompatRemotingSession, usingWinCompat: true);
+            moduleProxyList = ImportModule_RemotelyViaPsrpSession(importModuleOptions, filteredModuleNames, filteredModuleFullyQualifiedNames, WindowsPowerShellCompatRemotingSession);
 
             foreach (PSModuleInfo moduleProxy in moduleProxyList)
             {

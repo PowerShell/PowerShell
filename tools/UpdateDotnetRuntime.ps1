@@ -61,7 +61,6 @@ function Update-PackageVersion {
         "Markdig.Signed"
         "PowerShellHelpFiles"
         "Newtonsoft.Json"
-        "Microsoft.ApplicationInsights"
         "Microsoft.Management.Infrastructure"
         "Microsoft.PowerShell.Native"
         "Microsoft.NETCore.Windows.ApiSets"
