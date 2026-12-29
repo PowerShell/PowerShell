@@ -314,6 +314,16 @@ stages:
       instructions: |
         This is typically done by the community 1-2 days after the release.
 
+# AzureCLI is not permitted in NonAzure release jobs. Generate the notes in a
+# regular stage, then let the approval-gated Store release job consume them.
+- stage: GenerateStoreReleaseNotes
+  displayName: Generate Store Release Notes
+  dependsOn: setReleaseTagAndChangelog
+  jobs:
+  - template: /.pipelines/templates/release-store-release-notes-jobs.yml@self
+    parameters:
+      StoreReleaseNotesOnly: false
+
 - template: /.pipelines/templates/stages/PowerShell-Release-MSIX-Stage.yml@self
   parameters:
     releaseEnvironment: ${{ parameters.releaseEnvironment }}

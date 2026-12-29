@@ -28,13 +28,18 @@ stages:
     dependsOn:
     - setReleaseTagAndChangelog
     - PushGitTagAndMakeDraftPublic
+    - GenerateStoreReleaseNotes
   variables:
     ob_release_environment: ${{ parameters.releaseEnvironment }}
   jobs:
-  - template: /.pipelines/templates/release-store-release-notes-jobs.yml@self
-    parameters:
-      StoreReleaseNotesOnly: ${{ parameters.StoreReleaseNotesOnly }}
-      skipMSIXPublish: ${{ parameters.skipMSIXPublish }}
-      ReleaseTag: ${{ parameters.ReleaseTag }}
-      ChangelogCommit: ${{ parameters.ChangelogCommit }}
-      ChangelogPath: ${{ parameters.ChangelogPath }}
+  - ${{ if parameters.StoreReleaseNotesOnly }}:
+    - template: /.pipelines/templates/release-store-release-notes-jobs.yml@self
+      parameters:
+        StoreReleaseNotesOnly: true
+        ReleaseTag: ${{ parameters.ReleaseTag }}
+        ChangelogCommit: ${{ parameters.ChangelogCommit }}
+        ChangelogPath: ${{ parameters.ChangelogPath }}
+  - ${{ else }}:
+    - template: /.pipelines/templates/release-MSIX-Publish.yml@self
+      parameters:
+        skipMSIXPublish: ${{ parameters.skipMSIXPublish }}

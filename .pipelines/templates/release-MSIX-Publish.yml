@@ -5,7 +5,6 @@ parameters:
 jobs:
 - job: Store_Publish_MSIX
   displayName: Publish MSIX to the Microsoft Store
-  dependsOn: GenerateStoreNotes
   pool:
     type: release
     os: windows
@@ -15,7 +14,7 @@ jobs:
         pipeline: PSPackagesOfficial
         artifactName: drop_store_package_CreateStorePackage
       - input: pipelineArtifact
-        artifactName: drop_PublishMsix_GenerateStoreNotes
+        artifactName: drop_GenerateStoreReleaseNotes_GenerateStoreNotes
   variables:
     - group: 'Store Publish Variables'
     - name: LTS
