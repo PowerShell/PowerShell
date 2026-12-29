@@ -3901,42 +3901,42 @@ namespace System.Management.Automation
         {
             Dbg.Assert(collection != null, "caller should validate the value");
 
-            try
+            if (ReadStartElementAndHandleEmpty(SerializationStrings.MemberSet))
             {
-                _depthBelowTopLevel++;
-                if (_depthBelowTopLevel >= MaxDepthBelowTopLevel)
+                while (_reader.NodeType == XmlNodeType.Element)
                 {
-                    throw NewXmlException(Serialization.DeserializationTooDeep, null);
-                }
-
-                if (ReadStartElementAndHandleEmpty(SerializationStrings.MemberSet))
-                {
-                    while (_reader.NodeType == XmlNodeType.Element)
+                    if (IsNextElement(SerializationStrings.MemberSet))
                     {
-                        if (IsNextElement(SerializationStrings.MemberSet))
+                        string name = ReadNameAttribute();
+                        PSMemberSet set = new PSMemberSet(name);
+                        collection.Add(set);
+                        try
                         {
-                            string name = ReadNameAttribute();
-                            PSMemberSet set = new PSMemberSet(name);
-                            collection.Add(set);
+                            _depthBelowTopLevel++;
+                            if (_depthBelowTopLevel >= MaxDepthBelowTopLevel)
+                            {
+                                throw NewXmlException(Serialization.DeserializationTooDeep, null);
+                            }
+
                             ReadMemberSet(set.Members);
-
-                            PSGetMemberBinder.SetHasInstanceMember(name);
                         }
-                        else
+                        finally
                         {
-                            PSNoteProperty note = ReadNoteProperty();
-                            collection.Add(note);
-
-                            PSGetMemberBinder.SetHasInstanceMember(note.Name);
+                            _depthBelowTopLevel--;
                         }
-                    }
 
-                    ReadEndElement();
+                        PSGetMemberBinder.SetHasInstanceMember(name);
+                    }
+                    else
+                    {
+                        PSNoteProperty note = ReadNoteProperty();
+                        collection.Add(note);
+
+                        PSGetMemberBinder.SetHasInstanceMember(note.Name);
+                    }
                 }
-            }
-            finally
-            {
-                _depthBelowTopLevel--;
+
+                ReadEndElement();
             }
         }
 
@@ -7517,7 +7517,7 @@ namespace Microsoft.PowerShell
 
         private static void EnterRehydration(PSObject instance)
         {
-            s_activeRehydrations ??= new HashSet<PSObject>(ReferenceEqualityComparer.Instance);
+            s_activeRehydrations ??= new HashSet<PSObject>(System.Collections.Generic.ReferenceEqualityComparer.Instance);
             if (s_activeRehydrations.Count >= MaxRehydrationDepth || !s_activeRehydrations.Add(instance))
             {
                 throw PSTraceSource.NewArgumentException(nameof(instance), Serialization.DeserializationTooDeep);
