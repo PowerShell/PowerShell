@@ -9,15 +9,17 @@ This document describes the format and guidelines for creating custom instructio
 
 ## File Naming Convention
 
-All instruction files must use the `.instructions.md` suffix:
+Path-specific instruction files under `.github/instructions/` must use the `.instructions.md` suffix:
 - ✅ Correct: `build-checkout-prerequisites.instructions.md`
 - ✅ Correct: `start-psbuild-basics.instructions.md`
 - ❌ Incorrect: `build-guide.md`
 - ❌ Incorrect: `instructions.md`
 
+GitHub's repository-wide `.github/copilot-instructions.md` file is a separate supported format and does not use this suffix.
+
 ## Required Frontmatter
 
-Every instruction file must start with YAML frontmatter containing an `applyTo` section:
+Every path-specific instruction file under `.github/instructions/` must start with YAML frontmatter containing an `applyTo` section:
 
 ```yaml
 ---
