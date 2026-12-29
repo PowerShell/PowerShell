@@ -38,7 +38,7 @@ namespace Microsoft.PowerShell.Commands
         public SwitchParameter AsHashtable { get; set; }
 
         /// <summary>
-        /// Returned data structure for JSON arrays is a List[object] instead of an object array.
+        /// Gets or sets a value indicating whether the returned data structure for JSON arrays is a List[object] instead of an object array.
         /// </summary>
         [Parameter(AsListFeatureName, ExperimentAction.Show)]
         public SwitchParameter AsList { get; set; }
