@@ -3566,6 +3566,12 @@ namespace System.Management.Automation.Runspaces
             ConcurrentDictionary<string, object> typeConverters,
             bool isOverride)
         {
+            if (!typeof(TypeConverter).IsAssignableFrom(converterType) && !typeof(PSTypeConverter).IsAssignableFrom(converterType))
+            {
+                AddError(errors, typeName, TypesXmlStrings.TypeIsNotTypeConverter, converterType.FullName);
+                return;
+            }
+
             if (CreateInstance(errors, typeName, converterType, TypesXmlStrings.UnableToInstantiateTypeConverter, out object instance))
             {
                 if ((instance is TypeConverter) || (instance is PSTypeConverter))
@@ -3575,6 +3581,7 @@ namespace System.Management.Automation.Runspaces
                 else
                 {
                     AddError(errors, typeName, TypesXmlStrings.TypeIsNotTypeConverter, converterType.FullName);
+                    return;
                 }
             }
 
