@@ -1,6 +1,21 @@
+# StoreReleaseNotesOnly selects the PublishMsix stage with AI generation/review
+# and local JSON preparation jobs, plus required OneBranch checks. Set ReleaseTagVar
+# to the release in the pinned changelog. No binaries or publishing tasks are included.
 trigger: none
 
 parameters: # parameters are shown up in ADO UI in a build queue time
+  - name: StoreReleaseNotesOnly
+    displayName: Test AI notes, translations and Store listings only (no publishing; set Release Tag)
+    type: boolean
+    default: false
+  - name: StoreNotesChangelogCommit
+    displayName: Dry-run changelog commit SHA (default is PR 28180)
+    type: string
+    default: 7064b798571de39f25818aee60dfa19d2ba0a17c
+  - name: StoreNotesChangelogPath
+    displayName: Dry-run changelog repository path
+    type: string
+    default: CHANGELOG/preview.md
   - name: UseEarlyAccessModules
     displayName: Use early-access modules
     type: boolean
@@ -123,13 +138,24 @@ extends:
       tsaOptionsFile: .config\tsaoptions.json
 
     stages:
-    - template: /.pipelines/templates/stages/PowerShell-Release-Stages.yml@self
-      parameters:
-        releaseEnvironment: Test
-        SkipPublish: ${{ parameters.SkipPublish }}
-        SkipPSInfraInstallers: ${{ parameters.SkipPSInfraInstallers }}
-        skipMSIXPublish: ${{ parameters.skipMSIXPublish }}
-        IsEarlyAccess: ${{ parameters.IsEarlyAccess }}
-        DOTNET_RUNTIME_VERSION: ${{ parameters.DOTNET_RUNTIME_VERSION }}
-        DOTNET_SDK_VERSION: ${{ parameters.DOTNET_SDK_VERSION }}
-        EarlyAccessFeed: ${{ parameters.EarlyAccessFeed }}
+    - ${{ if parameters.StoreReleaseNotesOnly }}:
+      - stage: PublishMsix
+        displayName: Publish MSIX to store
+        dependsOn: []
+        jobs:
+        - template: /.pipelines/templates/release-store-release-notes-jobs.yml@self
+          parameters:
+            ReleaseTag: ${{ parameters.ReleaseTagVar }}
+            ChangelogCommit: ${{ parameters.StoreNotesChangelogCommit }}
+            ChangelogPath: ${{ parameters.StoreNotesChangelogPath }}
+    - ${{ else }}:
+      - template: /.pipelines/templates/stages/PowerShell-Release-Stages.yml@self
+        parameters:
+          releaseEnvironment: Test
+          SkipPublish: ${{ parameters.SkipPublish }}
+          SkipPSInfraInstallers: ${{ parameters.SkipPSInfraInstallers }}
+          skipMSIXPublish: ${{ parameters.skipMSIXPublish }}
+          IsEarlyAccess: ${{ parameters.IsEarlyAccess }}
+          DOTNET_RUNTIME_VERSION: ${{ parameters.DOTNET_RUNTIME_VERSION }}
+          DOTNET_SDK_VERSION: ${{ parameters.DOTNET_SDK_VERSION }}
+          EarlyAccessFeed: ${{ parameters.EarlyAccessFeed }}

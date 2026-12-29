@@ -1,0 +1,92 @@
+# Copyright (c) Microsoft Corporation.
+# Licensed under the MIT License.
+
+# Queue manually after creating an ARM workload-identity service connection.
+# Grant its identity Cognitive Services OpenAI User on the target AI resource,
+# then authorize only this pipeline to use the connection.
+# Tests a pinned changelog, translations and a fresh model content review; no Store publishing.
+trigger: none
+pr: none
+
+name: ai-smoke-test-$(Build.BuildId)
+
+parameters:
+  - name: ChangelogCommit
+    displayName: PowerShell changelog commit SHA (default is PR 28180)
+    type: string
+    default: 7064b798571de39f25818aee60dfa19d2ba0a17c
+  - name: ChangelogPath
+    displayName: Repository changelog path
+    type: string
+    default: CHANGELOG/preview.md
+  - name: ReleaseTag
+    displayName: Release to curate and translate
+    type: string
+    default: v7.7.0-rc.1
+  - name: AzureServiceConnection
+    displayName: ARM workload-identity service connection
+    type: string
+    default: powershell-release-ai
+  - name: Endpoint
+    displayName: Azure OpenAI v1 base URL
+    type: string
+    default: https://powershell-release-ai.openai.azure.com/openai/v1
+  - name: DeploymentName
+    displayName: Model deployment name
+    type: string
+    default: gpt-5.4-mini
+  - name: AgentPool
+    displayName: Existing agent pool (network access must be configured separately)
+    type: string
+    default: PowerShell1ES
+  - name: AgentImage
+    displayName: Windows image alias
+    type: string
+    default: MMS2022
+
+resources:
+  repositories:
+    - repository: 1ESPipelineTemplates
+      type: git
+      name: 1ESPipelineTemplates/1ESPipelineTemplates
+      ref: refs/tags/release
+
+extends:
+  template: v1/1ES.Unofficial.PipelineTemplate.yml@1ESPipelineTemplates
+  parameters:
+    pool:
+      name: ${{ parameters.AgentPool }}
+      image: ${{ parameters.AgentImage }}
+      os: windows
+    stages:
+      - stage: TestAI
+        displayName: Test full changelog rewrites and PDP language translations
+        jobs:
+          - job: RewriteSample
+            timeoutInMinutes: 30
+            templateContext:
+              outputs:
+                - output: pipelineArtifact
+                  targetPath: $(Build.ArtifactStagingDirectory)\ai-smoke-test
+                  artifactName: ai-smoke-test
+                  condition: and(succeededOrFailed(), eq(variables['StoreNotesGenerated'], 'true'))
+                - output: pipelineArtifact
+                  targetPath: $(Build.ArtifactStagingDirectory)\ai-smoke-diagnostics
+                  artifactName: ai-smoke-diagnostics
+                  condition: succeededOrFailed()
+            steps:
+              - checkout: self
+                clean: true
+                persistCredentials: false
+                fetchDepth: 1
+              - template: /.pipelines/templates/store-release-notes-ai.yml@self
+                parameters:
+                  AzureServiceConnection: ${{ parameters.AzureServiceConnection }}
+                  Endpoint: ${{ parameters.Endpoint }}
+                  DeploymentName: ${{ parameters.DeploymentName }}
+                  ChangelogCommit: ${{ parameters.ChangelogCommit }}
+                  ChangelogPath: ${{ parameters.ChangelogPath }}
+                  ReleaseTag: ${{ parameters.ReleaseTag }}
+                  RepositoryRoot: $(Build.SourcesDirectory)
+                  OutputDirectory: $(Build.ArtifactStagingDirectory)\ai-smoke-test
+                  DiagnosticDirectory: $(Build.ArtifactStagingDirectory)\ai-smoke-diagnostics

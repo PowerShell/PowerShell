@@ -1,0 +1,22 @@
+# Copyright (c) Microsoft Corporation.
+# Licensed under the MIT License.
+
+parameters:
+- name: releaseEnvironment
+  type: string
+- name: skipMSIXPublish
+  type: boolean
+
+stages:
+- stage: PublishMsix
+  displayName: Publish MSIX to store
+  dependsOn:
+  - setReleaseTagAndChangelog
+  - PushGitTagAndMakeDraftPublic
+  - GenerateStoreReleaseNotes
+  variables:
+    ob_release_environment: ${{ parameters.releaseEnvironment }}
+  jobs:
+  - template: /.pipelines/templates/release-MSIX-Publish.yml@self
+    parameters:
+      skipMSIXPublish: ${{ parameters.skipMSIXPublish }}

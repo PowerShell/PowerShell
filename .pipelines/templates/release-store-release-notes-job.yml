@@ -1,0 +1,58 @@
+# Copyright (c) Microsoft Corporation.
+# Licensed under the MIT License.
+
+parameters:
+- name: ReleaseTag
+  type: string
+  default: $(ReleaseTag)
+- name: ChangelogDirectory
+  type: string
+  default: $(Pipeline.Workspace)\release-changelog\CHANGELOG
+- name: ChangelogCommit
+  type: string
+  default: ''
+- name: ChangelogPath
+  type: string
+  default: ''
+
+jobs:
+- job: GenerateStoreNotes
+  displayName: Generate, translate and review Store release notes
+  timeoutInMinutes: 30
+  pool:
+    type: windows
+  variables:
+  - ${{ if ne(parameters.ChangelogDirectory, '') }}:
+    - name: ReleaseTag
+      value: $[ stageDependencies.setReleaseTagAndChangelog.setTagAndChangelog.outputs['OutputReleaseTag.releaseTag'] ]
+  - name: ob_outputDirectory
+    value: $(Build.ArtifactStagingDirectory)\store-release-notes
+  - name: ob_signing_setup_enabled
+    value: false
+  - name: ob_sdl_codeSignValidation_enabled
+    value: false
+  - name: ob_sdl_credscan_suppressionsFile
+    value: $(Build.SourcesDirectory)\PowerShell\.config\suppress.json
+  - name: ob_sdl_tsa_configFile
+    value: $(Build.SourcesDirectory)\PowerShell\.config\tsaoptions.json
+  steps:
+  - checkout: self
+    clean: true
+    persistCredentials: false
+    fetchDepth: 1
+  - ${{ if ne(parameters.ChangelogDirectory, '') }}:
+    - task: DownloadPipelineArtifact@2
+      displayName: Download current release changelog
+      inputs:
+        buildType: current
+        artifactName: drop_setReleaseTagAndChangelog_setTagAndChangelog
+        targetPath: $(Pipeline.Workspace)\release-changelog
+  - template: /.pipelines/templates/store-release-notes-ai.yml@self
+    parameters:
+      ReleaseTag: ${{ parameters.ReleaseTag }}
+      ChangelogDirectory: ${{ parameters.ChangelogDirectory }}
+      ChangelogCommit: ${{ parameters.ChangelogCommit }}
+      ChangelogPath: ${{ parameters.ChangelogPath }}
+      RepositoryRoot: $(Build.SourcesDirectory)\PowerShell
+      OutputDirectory: $(ob_outputDirectory)\notes
+      DiagnosticDirectory: $(ob_outputDirectory)\diagnostics
