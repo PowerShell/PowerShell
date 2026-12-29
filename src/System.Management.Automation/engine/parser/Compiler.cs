@@ -2869,7 +2869,7 @@ namespace System.Management.Automation.Language
             var commandInfo = new CmdletInfo("Import-Module", typeof(ImportModuleCommand));
             var ps = PowerShell.Create(RunspaceMode.CurrentRunspace)
                 .AddCommand(commandInfo)
-                .AddParameter("Name", modulePath)
+                .AddParameter("Name", WildcardPattern.Escape(modulePath))
                 .AddParameter("PassThru");
             var moduleInfo = ps.Invoke<PSModuleInfo>();
 

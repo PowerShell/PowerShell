@@ -711,7 +711,7 @@ namespace Microsoft.PowerShell.Commands
             string extension = Path.GetExtension(moduleSpecification.Name);
 
             // First check for fully-qualified paths - either absolute or relative
-            string rootedPath = ResolveRootedFilePath(moduleSpecification.Name, this.Context);
+            string rootedPath = ResolveRootedFilePathWithLiteralFirst(moduleSpecification.Name, this.Context);
             if (string.IsNullOrEmpty(rootedPath))
             {
                 // Use the name of the parent module if it's specified, otherwise, use the current module name.
@@ -2048,7 +2048,6 @@ namespace Microsoft.PowerShell.Commands
             {
                 foreach (ModuleSpecification s in tmpNestedModules)
                 {
-                    s.Name = GetAbsolutePath(moduleBase, s.Name);
                     if (WildcardPattern.ContainsWildcardCharacters(s.Name))
                     {
                         PSInvalidOperationException invalidOperation = PSTraceSource.NewInvalidOperationException(
@@ -2058,6 +2057,7 @@ namespace Microsoft.PowerShell.Commands
                         throw invalidOperation;
                     }
 
+                    s.Name = GetAbsolutePath(moduleBase, s.Name);
                     nestedModules.Add(s);
                 }
 
@@ -4673,8 +4673,8 @@ namespace Microsoft.PowerShell.Commands
             // but it's safer to keep the original behavior to avoid unexpected breaking changes.
             string combinedPath = Path.Combine(moduleBase, fileName);
             string resolvedPath = IsRooted(fileName)
-                ? ResolveRootedFilePath(fileName, Context) ?? ResolveRootedFilePath(combinedPath, Context)
-                : ResolveRootedFilePath(combinedPath, Context);
+                ? ResolveRootedFilePathWithLiteralFirst(fileName, Context) ?? ResolveRootedFilePathWithLiteralFirst(combinedPath, Context)
+                : ResolveRootedFilePathWithLiteralFirst(combinedPath, Context);
 
             // Return the path if successfully resolved.
             if (resolvedPath is not null)
@@ -4815,6 +4815,12 @@ namespace Microsoft.PowerShell.Commands
             }
 
             return filePaths[0];
+        }
+
+        private static string ResolveRootedFilePathWithLiteralFirst(string filePath, ExecutionContext context)
+        {
+            return ResolveRootedFilePath(WildcardPattern.Escape(filePath), context)
+                ?? ResolveRootedFilePath(filePath, context);
         }
 
         internal static string GetResolvedPath(string filePath, ExecutionContext context)
