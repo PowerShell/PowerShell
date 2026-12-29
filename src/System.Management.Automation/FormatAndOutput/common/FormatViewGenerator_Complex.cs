@@ -166,7 +166,7 @@ namespace Microsoft.PowerShell.Commands.Internal.Format
                     match = new TypeMatch(_expressionFactory, _db, typesWithoutPrefix);
                     foreach (ComplexControlEntryDefinition x in complexBody.optionalEntryList)
                     {
-                        if (match.PerfectMatch(new TypeMatchItem(x, x.appliesTo)))
+                        if (match.PerfectMatch(new TypeMatchItem(x, x.appliesTo, so)))
                         {
                             return x;
                         }

@@ -164,7 +164,7 @@ namespace Microsoft.PowerShell.Commands.Internal.Format
                     match = new TypeMatch(expressionFactory, this.dataBaseInfo.db, typesWithoutPrefix);
                     foreach (ListControlEntryDefinition x in listBody.optionalEntryList)
                     {
-                        if (match.PerfectMatch(new TypeMatchItem(x, x.appliesTo)))
+                        if (match.PerfectMatch(new TypeMatchItem(x, x.appliesTo, so)))
                         {
                             return x;
                         }
