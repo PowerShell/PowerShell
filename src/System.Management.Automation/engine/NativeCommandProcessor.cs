@@ -800,14 +800,24 @@ namespace System.Management.Automation
                         _nativeProcess = new Process() { StartInfo = startInfo };
                         _nativeProcess.Start();
                     }
+#if UNIX
                     catch (Win32Exception)
                     {
-#if UNIX
                         // On Unix platforms, nothing can be further done, so just throw.
                         throw;
+                    }
 #else
+                    catch (Win32Exception e)
+                    {
                         // On headless Windows SKUs, there is no shell to fall back to, so just throw
                         if (!Platform.IsWindowsDesktop)
+                        {
+                            throw;
+                        }
+
+                        // 'CreateProcess' rejects the working directory, for example a current location of 259 characters or more.
+                        // Don't retry: ShellExecute would start the program in another directory and not wait for it.
+                        if (e.NativeErrorCode == Interop.Windows.ERROR_DIRECTORY)
                         {
                             throw;
                         }
@@ -871,6 +881,11 @@ namespace System.Management.Automation
                                 startInfo.RedirectStandardInput = false;
                                 startInfo.RedirectStandardOutput = false;
                                 startInfo.RedirectStandardError = false;
+
+                                // The encodings are only allowed when the matching stream is redirected, so clear them too.
+                                // Otherwise 'Process.Start' throws an 'InvalidOperationException' before ShellExecute is tried.
+                                startInfo.StandardOutputEncoding = null;
+                                startInfo.StandardErrorEncoding = null;
                                 _nativeProcess.Start();
                             }
                             else
@@ -878,8 +893,8 @@ namespace System.Management.Automation
                                 throw;
                             }
                         }
-#endif
                     }
+#endif
 
                     if (UpstreamIsNativeCommand)
                     {
