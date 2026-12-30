@@ -45,19 +45,6 @@ namespace Microsoft.PowerShell.Commands
         }
 
         private int? _width = null;
-
-        /// <summary>
-        /// False to add a newline to the end of the output string, true if not.
-        /// </summary>
-        [Parameter(ParameterSetName = "NoNewLineFormatting")]
-        public SwitchParameter NoNewline
-        {
-            get { return _noNewLine; }
-
-            set { _noNewLine = value; }
-        }
-
-        private bool _noNewLine = false;
         private bool _noLastNewLine = false;
         private int _lineCount = 0;
 
@@ -72,6 +59,19 @@ namespace Microsoft.PowerShell.Commands
 
             set { _noLastNewLine = value; }
         }
+
+        /// <summary>
+        /// False to add a newline to the end of the output string, true if not.
+        /// </summary>
+        [Parameter(ParameterSetName = "NoNewLineFormatting")]
+        public SwitchParameter NoNewline
+        {
+            get { return _noNewLine; }
+
+            set { _noNewLine = value; }
+        }
+
+        private bool _noNewLine = false;
 
         #endregion
 
