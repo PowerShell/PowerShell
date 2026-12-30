@@ -1521,7 +1521,12 @@ namespace System.Management.Automation
                     // Should glob paths and files that match tem*, but then
                     // recurse into all subdirectories and do the same for
                     // those directories.
-                    if (!string.IsNullOrEmpty(path) && !IsItemContainer(path))
+                    // If -File or -Directory is specified and childName contains wildcards,
+                    // we should still convert the wildcard leaf into an Include filter
+                    // even if a matching container exists at the current level.
+                    bool hasWildcardInChild = !string.Equals(childName, "*", StringComparison.OrdinalIgnoreCase) &&
+                         WildcardPattern.ContainsWildcardCharacters(childName);
+                    if (!string.IsNullOrEmpty(path) && (!IsItemContainer(path) || (isFileOrDirectoryPresent && hasWildcardInChild)))
                     {
                         if (!string.Equals(childName, "*", StringComparison.OrdinalIgnoreCase))
                         {
