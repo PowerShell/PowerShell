@@ -47,3 +47,12 @@ Place a module in a discovered module path, then:
 Import-Module DotShell.Nix
 Find-DotPackage hello
 ```
+
+## Edit a file
+
+```powershell
+edit ./flake.nix
+Find-DotFile -Extension nix | Format-DotFile
+```
+
+See [the bundled editor](../editor/overview.md).
