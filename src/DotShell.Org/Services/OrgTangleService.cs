@@ -28,42 +28,42 @@ public sealed class OrgTangleService
         {
             foreach (OrgSourceBlock block in document.SourceBlocks.Concat(document.Flatten().SelectMany(node => node.SourceBlocks)))
             {
-                    string? tangle = block.TanglePath;
-                    if (string.IsNullOrWhiteSpace(tangle) ||
-                        string.Equals(tangle, "yes", StringComparison.OrdinalIgnoreCase))
+                string? tangle = block.TanglePath;
+                if (string.IsNullOrWhiteSpace(tangle) ||
+                    string.Equals(tangle, "yes", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (string.Equals(tangle, "yes", StringComparison.OrdinalIgnoreCase))
                     {
-                        if (string.Equals(tangle, "yes", StringComparison.OrdinalIgnoreCase))
-                        {
-                            tangle = Path.ChangeExtension(document.Path, block.Language);
-                        }
-                        else
-                        {
-                            continue;
-                        }
+                        tangle = Path.ChangeExtension(document.Path, block.Language);
                     }
+                    else
+                    {
+                        continue;
+                    }
+                }
 
-                    string target = ResolveTarget(document.Path, tangle);
-                    if (!buckets.TryGetValue(target, out StringBuilder? builder))
-                    {
-                        builder = new StringBuilder();
-                        buckets[target] = builder;
-                    }
-                    else if (builder.Length > 0 && builder[^1] != '\n')
-                    {
-                        builder.Append('\n');
-                    }
+                string target = ResolveTarget(document.Path, tangle);
+                if (!buckets.TryGetValue(target, out StringBuilder? builder))
+                {
+                    builder = new StringBuilder();
+                    buckets[target] = builder;
+                }
+                else if (builder.Length > 0 && builder[^1] != '\n')
+                {
+                    builder.Append('\n');
+                }
 
-                    builder.Append(block.Code);
-                    if (!block.Code.EndsWith('\n'))
-                    {
-                        builder.Append('\n');
-                    }
+                builder.Append(block.Code);
+                if (!block.Code.EndsWith('\n'))
+                {
+                    builder.Append('\n');
+                }
 
-                    bool mkdirp = block.Arguments.TryGetValue("mkdirp", out string? mkdir) &&
-                                  (string.Equals(mkdir, "yes", StringComparison.OrdinalIgnoreCase) ||
-                                   string.Equals(mkdir, "t", StringComparison.OrdinalIgnoreCase));
-                    block.Arguments.TryGetValue("tangle-mode", out string? mode);
-                    meta[target] = (document.Path, block.Name, mode, mkdirp);
+                bool mkdirp = block.Arguments.TryGetValue("mkdirp", out string? mkdir) &&
+                              (string.Equals(mkdir, "yes", StringComparison.OrdinalIgnoreCase) ||
+                               string.Equals(mkdir, "t", StringComparison.OrdinalIgnoreCase));
+                block.Arguments.TryGetValue("tangle-mode", out string? mode);
+                meta[target] = (document.Path, block.Name, mode, mkdirp);
             }
         }
 
