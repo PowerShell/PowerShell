@@ -1,4 +1,4 @@
-# Copyright (c) Microsoft Corporation.
+﻿# Copyright (c) Microsoft Corporation.
 # Licensed under the MIT License.
 
 # This is a Pester test suite which validate the Web cmdlets.
@@ -4812,5 +4812,152 @@ Describe "Invoke-RestMethod should run in the default synchronization context (t
 
         # Simply making it this far is good enough to ensure we didn't hit a deadlock
         $irmResult | Should -Not -BeNullOrEmpty
+    }
+}
+
+Describe "Web cmdlets HTTPS-to-HTTP manual redirect protection" -Tags "CI" {
+    BeforeAll {
+        $oldProgress = $ProgressPreference
+        $ProgressPreference = 'SilentlyContinue'
+        $WebListener = Start-WebListener
+
+        $cmdlets = @('Invoke-WebRequest', 'Invoke-RestMethod')
+        $downgradeRedirectTypes = @('Moved', 'Found', 'TemporaryRedirect', 'PermanentRedirect')
+
+        $downgradeTestCases = @(
+            foreach ($cmdletName in $cmdlets) {
+                foreach ($redirectType in $downgradeRedirectTypes) {
+                    @{
+                        CmdletName   = $cmdletName
+                        RedirectType = $redirectType
+                    }
+                }
+            }
+        )
+
+        $cmdletTestCases = @(
+            foreach ($cmdletName in $cmdlets) {
+                @{ CmdletName = $cmdletName }
+            }
+        )
+
+        function Assert-InsecureRedirectBlocked {
+            param (
+                [string]
+                $CmdletName,
+
+                [hashtable]
+                $Parameters,
+
+                [string]
+                $RedirectType = 'Found'
+            )
+
+            $httpSink = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+            $httpSink.Start()
+            try {
+                $httpDest = "http://127.0.0.1:$($httpSink.LocalEndpoint.Port)/dest"
+                $uri = Get-WebListenerUrl -Test 'Redirect' -Https -Query @{ destination = $httpDest; type = $RedirectType }
+                $expectedCommand = if ($CmdletName -eq 'Invoke-WebRequest') { 'InvokeWebRequestCommand' } else { 'InvokeRestMethodCommand' }
+
+                $callParams = $Parameters.Clone()
+                $callParams['Uri'] = $uri
+                $callParams['SkipCertificateCheck'] = $true
+                $callParams['ErrorAction'] = 'Stop'
+                if (-not $callParams.ContainsKey('ConnectionTimeoutSeconds')) {
+                    $callParams['ConnectionTimeoutSeconds'] = 5
+                }
+                if (-not $callParams.ContainsKey('OperationTimeoutSeconds')) {
+                    $callParams['OperationTimeoutSeconds'] = 5
+                }
+
+                { & $CmdletName @callParams } | Should -Throw -ErrorId "InsecureRedirection,Microsoft.PowerShell.Commands.$expectedCommand"
+                $httpSink.Pending() | Should -BeFalse
+            } finally {
+                $httpSink.Stop()
+            }
+        }
+    }
+
+    AfterAll {
+        $ProgressPreference = $oldProgress
+    }
+
+    It "Blocks HTTPS-to-HTTP redirect with -PreserveAuthorizationOnRedirect header for <CmdletName> (<RedirectType>)" -TestCases $downgradeTestCases {
+        param($CmdletName, $RedirectType)
+        $params = @{
+            Headers                       = @{ Authorization = 'test' }
+            PreserveAuthorizationOnRedirect = $true
+        }
+        Assert-InsecureRedirectBlocked -CmdletName $CmdletName -Parameters $params -RedirectType $RedirectType
+    }
+
+    It "Blocks HTTPS-to-HTTP redirect with -Authentication Bearer and -PreserveAuthorizationOnRedirect for <CmdletName> (<RedirectType>)" -TestCases $downgradeTestCases {
+        param($CmdletName, $RedirectType)
+        $testToken = [System.Security.SecureString]::new()
+        foreach ($ch in 'test'.ToCharArray()) {
+            $testToken.AppendChar($ch)
+        }
+        $testToken.MakeReadOnly()
+        $params = @{
+            Authentication                = 'Bearer'
+            Token                         = $testToken
+            PreserveAuthorizationOnRedirect = $true
+        }
+        Assert-InsecureRedirectBlocked -CmdletName $CmdletName -Parameters $params -RedirectType $RedirectType
+    }
+
+    It "Blocks HTTPS-to-HTTP redirect with -PreserveHttpMethodOnRedirect for <CmdletName> (<RedirectType>)" -TestCases $downgradeTestCases {
+        param($CmdletName, $RedirectType)
+        $params = @{
+            Method                     = 'POST'
+            Body                       = 'test-body'
+            PreserveHttpMethodOnRedirect = $true
+        }
+        Assert-InsecureRedirectBlocked -CmdletName $CmdletName -Parameters $params -RedirectType $RedirectType
+    }
+
+    It "Blocks HTTPS-to-HTTP redirect with -PreserveAuthorizationOnRedirect and -AllowUnencryptedAuthentication when -AllowInsecureRedirect is absent for <CmdletName>" -TestCases $cmdletTestCases {
+        param($CmdletName)
+        $params = @{
+            Headers                        = @{ Authorization = 'test' }
+            PreserveAuthorizationOnRedirect  = $true
+            AllowUnencryptedAuthentication = $true
+        }
+        Assert-InsecureRedirectBlocked -CmdletName $CmdletName -Parameters $params
+    }
+
+    It "Blocks HTTPS-to-HTTP redirect with -PreserveAuthorizationOnRedirect and -MaximumRetryCount without retrying HTTP destination for <CmdletName>" -TestCases $cmdletTestCases {
+        param($CmdletName)
+        $params = @{
+            Headers                       = @{ Authorization = 'test' }
+            PreserveAuthorizationOnRedirect = $true
+            MaximumRetryCount             = 1
+        }
+        Assert-InsecureRedirectBlocked -CmdletName $CmdletName -Parameters $params
+    }
+
+    It "Allows HTTPS-to-HTTP redirect with -PreserveAuthorizationOnRedirect and -PreserveHttpMethodOnRedirect when -AllowInsecureRedirect is specified for <CmdletName>" -TestCases $cmdletTestCases {
+        param($CmdletName)
+        $httpUri = Get-WebListenerUrl -Test 'Get'
+        $uri = Get-WebListenerUrl -Test 'Redirect' -Https -Query @{ destination = $httpUri; type = 'Found' }
+
+        $result = & $CmdletName -Uri $uri -SkipCertificateCheck -Headers @{ Authorization = 'test' } -Method POST -PreserveAuthorizationOnRedirect -PreserveHttpMethodOnRedirect -AllowInsecureRedirect -ConnectionTimeoutSeconds 5 -OperationTimeoutSeconds 5
+        $content = if ($CmdletName -eq 'Invoke-WebRequest') { $result.Content | ConvertFrom-Json } else { $result }
+
+        $content.headers.Authorization | Should -BeExactly 'test'
+        $content.method | Should -BeExactly 'POST'
+    }
+
+    It "Allows HTTPS-to-HTTPS redirect with -PreserveAuthorizationOnRedirect and -PreserveHttpMethodOnRedirect without -AllowInsecureRedirect for <CmdletName>" -TestCases $cmdletTestCases {
+        param($CmdletName)
+        $httpsUri = Get-WebListenerUrl -Test 'Get' -Https
+        $uri = Get-WebListenerUrl -Test 'Redirect' -Https -Query @{ destination = $httpsUri; type = 'Found' }
+
+        $result = & $CmdletName -Uri $uri -SkipCertificateCheck -Headers @{ Authorization = 'test' } -Method POST -PreserveAuthorizationOnRedirect -PreserveHttpMethodOnRedirect -ConnectionTimeoutSeconds 5 -OperationTimeoutSeconds 5
+        $content = if ($CmdletName -eq 'Invoke-WebRequest') { $result.Content | ConvertFrom-Json } else { $result }
+
+        $content.headers.Authorization | Should -BeExactly 'test'
+        $content.method | Should -BeExactly 'POST'
     }
 }
