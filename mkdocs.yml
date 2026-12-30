@@ -62,6 +62,10 @@ nav:
       - Fleet deployments: deploy/fleet-deployments.md
       - Magic rollback: deploy/magic-rollback.md
       - Provisioning: deploy/provisioning.md
+  - Documentation viewer:
+      - Overview: docs-viewer/overview.md
+      - Cmdlets: docs-viewer/cmdlets.md
+      - NixOS docsets: docs-viewer/nixos-docsets.md
   - Editor:
       - Overview: editor/overview.md
       - Keymaps: editor/keymaps.md

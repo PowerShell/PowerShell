@@ -48,6 +48,8 @@ Import-Module DotShell.Nix
 Find-DotPackage hello
 Import-Module DotShell.Deploy
 Get-DotFleetNode -Flake .
+Import-Module DotShell.Docs
+doc mkDerivation
 ```
 
 ## Edit a file

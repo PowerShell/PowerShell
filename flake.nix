@@ -12,6 +12,7 @@
     {
       lib = {
         mkDotScriptModule = import ./nix/mkDotScriptModule.nix { inherit (nixpkgs) lib; };
+        mkDotDocset = import ./nix/docs.nix { inherit (nixpkgs) lib; };
         inherit (deployLib) dotDeploy fromColmena activate defaultMeta;
       };
 
