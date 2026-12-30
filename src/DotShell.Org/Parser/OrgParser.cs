@@ -95,6 +95,7 @@ public sealed class OrgParser
 
         ApplyInheritance(document);
         ComputeCookies(document);
+        ExtractPreambleStructures(document);
         return document;
     }
 
@@ -274,6 +275,18 @@ public sealed class OrgParser
         }
     }
 
+    private static void ExtractPreambleStructures(OrgDocument document)
+    {
+        var preamble = new OrgNode
+        {
+            Path = document.Path,
+            BodyLines = document.PreambleLines.ToList(),
+        };
+        ExtractBodyStructures(preamble);
+        document.SourceBlocks.AddRange(preamble.SourceBlocks);
+        document.Tables.AddRange(preamble.Tables);
+    }
+
     private static void ExtractBodyStructures(OrgNode node)
     {
         string? pendingName = null;
@@ -317,7 +330,7 @@ public sealed class OrgParser
                     while (look < node.BodyLines.Count &&
                            (node.BodyLines[look].StartsWith(':') ||
                             node.BodyLines[look].TrimStart().StartsWith("#+BEGIN_", StringComparison.OrdinalIgnoreCase) ||
-                            node.BodyLines[look].StartsWith("|") ||
+                            node.BodyLines[look].StartsWith('|') ||
                             string.IsNullOrWhiteSpace(node.BodyLines[look])))
                     {
                         if (string.IsNullOrWhiteSpace(node.BodyLines[look]) && resultText.Length > 0)

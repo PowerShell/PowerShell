@@ -17,6 +17,10 @@ public sealed class OrgDocument
 
     public List<OrgNode> Headlines { get; } = new();
 
+    public List<OrgSourceBlock> SourceBlocks { get; } = new();
+
+    public List<OrgTable> Tables { get; } = new();
+
     public string? Title => Keyword("TITLE");
 
     public string? Author => Keyword("AUTHOR");

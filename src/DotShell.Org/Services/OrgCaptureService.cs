@@ -72,7 +72,7 @@ public sealed class OrgCaptureService
         };
     }
 
-    private string ResolvePath(string template, string? file)
+    private static string ResolvePath(string template, string? file)
     {
         if (!string.IsNullOrWhiteSpace(file))
         {

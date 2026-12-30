@@ -36,7 +36,7 @@ public sealed class OrgSerializer
 
     public void WriteNode(StringBuilder builder, OrgNode node)
     {
-        builder.Append(new string('*', Math.Max(1, node.Level)));
+        builder.Append('*', Math.Max(1, node.Level));
         builder.Append(' ');
         if (!string.IsNullOrEmpty(node.Todo))
         {

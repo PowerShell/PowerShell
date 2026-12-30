@@ -26,10 +26,8 @@ public sealed class OrgTangleService
 
         foreach (OrgDocument document in _workspace.LoadMany(path))
         {
-            foreach (OrgNode node in document.Flatten())
+            foreach (OrgSourceBlock block in document.SourceBlocks.Concat(document.Flatten().SelectMany(node => node.SourceBlocks)))
             {
-                foreach (OrgSourceBlock block in node.SourceBlocks)
-                {
                     string? tangle = block.TanglePath;
                     if (string.IsNullOrWhiteSpace(tangle) ||
                         string.Equals(tangle, "yes", StringComparison.OrdinalIgnoreCase))
@@ -66,7 +64,6 @@ public sealed class OrgTangleService
                                    string.Equals(mkdir, "t", StringComparison.OrdinalIgnoreCase));
                     block.Arguments.TryGetValue("tangle-mode", out string? mode);
                     meta[target] = (document.Path, block.Name, mode, mkdirp);
-                }
             }
         }
 
@@ -104,14 +101,18 @@ public sealed class OrgTangleService
 
     private static string ResolveTarget(string sourcePath, string tangle)
     {
-        string expanded = OrgPaths.Expand(tangle);
-        if (Path.IsPathRooted(expanded))
+        if (tangle.StartsWith("~/", StringComparison.Ordinal) || tangle == "~")
         {
-            return expanded;
+            return OrgPaths.Expand(tangle);
+        }
+
+        if (Path.IsPathRooted(tangle))
+        {
+            return tangle;
         }
 
         string? directory = Path.GetDirectoryName(sourcePath);
-        return Path.GetFullPath(Path.Combine(directory ?? OrgPaths.Directory, expanded));
+        return Path.GetFullPath(Path.Combine(directory ?? OrgPaths.Directory, tangle));
     }
 
     private static void TrySetMode(string path, string? mode)

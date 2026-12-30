@@ -65,7 +65,7 @@ public sealed class OrgExportService
 
             foreach (OrgNode node in document.Flatten())
             {
-                builder.Append(new string('#', Math.Min(6, node.Level + 1)));
+                builder.Append('#', Math.Min(6, node.Level + 1));
                 builder.Append(' ');
                 if (!string.IsNullOrEmpty(node.Todo))
                 {
@@ -135,7 +135,8 @@ public sealed class OrgExportService
         var builder = new StringBuilder();
         builder.Append("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\" />\n");
         builder.Append("<title>");
-        builder.Append(WebUtility.HtmlEncode(documents.FirstOrDefault()?.Title ?? "Org export"));
+        string title = documents.Count > 0 ? documents[0].Title ?? "Org export" : "Org export";
+        builder.Append(WebUtility.HtmlEncode(title));
         builder.Append("</title>\n<style>\n");
         builder.Append("body{font-family:Georgia,serif;max-width:52rem;margin:2rem auto;padding:0 1rem;line-height:1.5;color:#1b1b1b;background:#fafafa;}");
         builder.Append("h1,h2,h3{font-family:system-ui,sans-serif;} .todo{color:#9a3412;font-weight:700;} .done{color:#166534;}");

@@ -30,7 +30,14 @@ public sealed class OrgBabelService
         {
             OrgDocument document = _workspace.Load(file);
             bool changed = false;
-            foreach (OrgNode node in document.Flatten())
+            var preamble = new OrgNode
+            {
+                Path = file,
+                BodyLines = document.PreambleLines.ToList(),
+                SourceBlocks = document.SourceBlocks,
+            };
+
+            foreach (OrgNode node in new[] { preamble }.Concat(document.Flatten()))
             {
                 foreach (OrgSourceBlock block in node.SourceBlocks)
                 {
@@ -53,7 +60,7 @@ public sealed class OrgBabelService
                             Language = block.Language,
                             Code = ApplyVariables(block),
                             Variables = block.Arguments
-                                .Where(pair => pair.Key.Equals("var", StringComparison.OrdinalIgnoreCase) == false)
+                                .Where(pair => !pair.Key.Equals("var", StringComparison.OrdinalIgnoreCase))
                                 .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.OrdinalIgnoreCase),
                             WorkingDirectory = Path.GetDirectoryName(file),
                         });
@@ -78,6 +85,12 @@ public sealed class OrgBabelService
                         UpdatedResults = updateResults && !whatIf,
                     });
                 }
+            }
+
+            if (changed)
+            {
+                document.PreambleLines.Clear();
+                document.PreambleLines.AddRange(preamble.BodyLines);
             }
 
             if (changed)
@@ -112,7 +125,7 @@ public sealed class OrgBabelService
                    (node.BodyLines[removeUntil].StartsWith(':') ||
                     node.BodyLines[removeUntil].TrimStart().StartsWith("#+", StringComparison.OrdinalIgnoreCase) ||
                     string.IsNullOrWhiteSpace(node.BodyLines[removeUntil]) ||
-                    node.BodyLines[removeUntil].StartsWith("|")))
+                    node.BodyLines[removeUntil].StartsWith('|')))
             {
                 if (string.IsNullOrWhiteSpace(node.BodyLines[removeUntil]) && removeUntil > insertAt + 1)
                 {

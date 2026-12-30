@@ -94,7 +94,11 @@ public sealed class OrgAgendaService
         DateTime date = node.Deadline.Date;
         if (date < today)
         {
-            entries.Add(Create(node, OrgAgendaKind.OverdueDeadline, date, "DEADLINE"));
+            if (!query.Today)
+            {
+                entries.Add(Create(node, OrgAgendaKind.OverdueDeadline, date, "DEADLINE"));
+            }
+
             return;
         }
 
@@ -128,7 +132,11 @@ public sealed class OrgAgendaService
         DateTime date = node.Scheduled.Date;
         if (date < today)
         {
-            entries.Add(Create(node, OrgAgendaKind.OverdueDeadline, date, "SCHEDULED"));
+            if (!query.Today)
+            {
+                entries.Add(Create(node, OrgAgendaKind.OverdueDeadline, date, "SCHEDULED"));
+            }
+
             return;
         }
 

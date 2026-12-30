@@ -66,7 +66,7 @@ public sealed class OrgTableService
             if (seen.TryGetValue(name, out int count))
             {
                 seen[name] = count + 1;
-                name = name + (count + 1);
+                name += count + 1;
             }
             else
             {
