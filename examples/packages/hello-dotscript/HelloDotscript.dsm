@@ -1,0 +1,10 @@
+function Get-HelloDotscript {
+    [CmdletBinding()]
+    param(
+        [string] $Name = 'Dot Shell'
+    )
+
+    "Hello, $Name, from a nixpkgs Dot Shell package."
+}
+
+Export-ModuleMember -Function Get-HelloDotscript

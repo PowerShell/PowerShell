@@ -1,0 +1,20 @@
+@{
+    RootModule = 'MyDotPackage.dsm'
+    ModuleVersion = '0.1.0'
+    GUID = 'c4e8a1b0-2f77-4d93-8a16-5b9c0e3d7f21'
+    Author = 'Dot Shell'
+    CompanyName = 'Dot Shell'
+    Description = 'Scaffolded Dot Shell package'
+    CompatibleDotShellVersion = '1.0'
+    PowerShellVersion = '7.0'
+    CompatiblePSEditions = @('Core')
+    FunctionsToExport = @('Get-MyDotPackage')
+    CmdletsToExport = @()
+    AliasesToExport = @()
+    PrivateData = @{
+        DotShell = @{
+            RuntimeDeps = @()
+            RequiredDotShellModules = @()
+        }
+    }
+}

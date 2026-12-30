@@ -1,0 +1,10 @@
+function Get-MyDotPackage {
+    [CmdletBinding()]
+    param(
+        [string] $Name = 'Dot Shell'
+    )
+
+    "Hello, $Name, from MyDotPackage."
+}
+
+Export-ModuleMember -Function Get-MyDotPackage

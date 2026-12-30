@@ -6,6 +6,7 @@ The flake builds Dot Shell for NixOS Linux systems only: `x86_64-linux` and `aar
 
 - `nix/libpsl-native.nix` builds `src/libpsl-native` with CMake and Ninja when those sources are present
 - `nix/dotshell.nix` publishes `src/powershell-unix/powershell-unix.csproj` with `buildDotnetModule`
+- `nix/packaging.nix` defines `buildDotShellPackage`, `dotshellPackages`, and the module setup hook
 - The SDK and runtime are `dotnetCorePackages.sdk_11_0` and `runtime_11_0`, matching `global.json`
 - NuGet inputs are pinned in `nix/deps.json`
 

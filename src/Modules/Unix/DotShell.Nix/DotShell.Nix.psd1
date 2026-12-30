@@ -21,7 +21,10 @@
         'Invoke-NixOSRebuild',
         'Get-NixOSOption',
         'Clear-NixOSGeneration',
-        'Optimize-NixStore'
+        'Optimize-NixStore',
+        'New-DotPackage',
+        'Test-DotPackage',
+        'Get-DotPackage'
     )
     AliasesToExport = @('Search-NixPackage', 'Use-NixShell')
     FunctionsToExport = @()

@@ -1,0 +1,20 @@
+@{
+    RootModule = 'HelloCsharp.dll'
+    ModuleVersion = '1.0.0'
+    GUID = '8b1d4e20-7c39-4a55-b0f1-9d6e2a7c5b13'
+    Author = 'Dot Shell'
+    CompanyName = 'Dot Shell'
+    Description = 'Example C# binary cmdlet package for Dot Shell'
+    CompatibleDotShellVersion = '1.0'
+    PowerShellVersion = '7.0'
+    CompatiblePSEditions = @('Core')
+    FunctionsToExport = @()
+    CmdletsToExport = @('Get-HelloCsharp')
+    AliasesToExport = @()
+    PrivateData = @{
+        DotShell = @{
+            RuntimeDeps = @()
+            RequiredDotShellModules = @()
+        }
+    }
+}

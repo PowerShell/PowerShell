@@ -4,7 +4,7 @@ Dot Shell uses two tiers on NixOS.
 
 ## Tier 1: declarative modules
 
-Package a DotScript module with `lib.mkDotScriptModule`:
+Package a DotScript module with `buildDotShellPackage` or the compatible `lib.mkDotScriptModule` wrapper. The full packaging contract lives in [Dot Shell packaging](../packaging/index.md).
 
 ```nix
 dotshell.lib.mkDotScriptModule {
@@ -35,6 +35,9 @@ Lock files stay explicit. Read and install commands pass `--no-update-lock-file`
 | `Get-NixOSOption` | `nixos-option` or flake `nixosConfigurations` eval |
 | `Clear-NixOSGeneration` | `nix-collect-garbage` with `-WhatIf` |
 | `Optimize-NixStore` | `nix store optimise` with `-WhatIf` |
+| `New-DotPackage` | Scaffold a nixpkgs-compliant Dot Shell package |
+| `Test-DotPackage` | Validate a package tree or Nix store output |
+| `Get-DotPackage` | List installed Dot Shell packages from module paths |
 
 ```powershell
 Find-DotPackage hello
