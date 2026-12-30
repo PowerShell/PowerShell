@@ -2,6 +2,10 @@
 
 let
   cfg = config.programs.dotshell;
+  resolved = import ./resolve-module-packages.nix { inherit lib pkgs; } {
+    packages = cfg.packages;
+    modules = cfg.modules;
+  };
   editorEnabled = cfg.enable && cfg.editor.enable;
   extraEditorLua = pkgs.writeText "dotshell-editor-extra.lua" cfg.editor.extraLuaConfig;
   editorPackage =
@@ -46,7 +50,7 @@ in
 
     package = lib.mkOption {
       type = lib.types.package;
-      default = pkgs.dotshell or pkgs.callPackage ./dotshell.nix {
+      default = if pkgs ? dotshell then pkgs.dotshell else pkgs.callPackage ./dotshell.nix {
         libpsl-native = pkgs.callPackage ./libpsl-native.nix { };
         mkDotScriptModule = (import ./mkDotScriptModule.nix { inherit lib; } pkgs).mkDotScriptModule;
       };
@@ -55,6 +59,15 @@ in
     modules = lib.mkOption {
       type = lib.types.listOf lib.types.package;
       default = [ ];
+    };
+
+    packages = lib.mkOption {
+      type = lib.types.either
+        (lib.types.functionTo (lib.types.listOf lib.types.package))
+        (lib.types.listOf lib.types.package);
+      default = [ ];
+      description = "Dot Shell packages as a derivation list or a ps: [ ps.name ] selector.";
+      example = lib.literalExpression "ps: [ ps.hello-dotscript ]";
     };
 
     profile = lib.mkOption {
@@ -100,7 +113,7 @@ in
 
       package = lib.mkOption {
         type = lib.types.package;
-        default = pkgs.dotshell-editor or pkgs.callPackage ./editor.nix { };
+        default = if pkgs ? dotshell-editor then pkgs.dotshell-editor else pkgs.callPackage ./editor.nix { };
         description = "Editor package providing dotshell-editor.";
       };
 
@@ -170,6 +183,9 @@ in
     home.packages = [ archivePackage ]
       ++ cfg.modules
       ++ archiveTools
+      ++ resolved.packages
+      ++ resolved.extraPackages
+      ++ resolved.runtimeDeps
       ++ cfg.docs.docsets
       ++ lib.optional cfg.docs.enable pkgs.sqlite
       ++ lib.optional editorEnabled editorPackage
@@ -179,7 +195,7 @@ in
     home.sessionVariables = {
       DOTSHELL_MODULE_PATH = lib.concatStringsSep ":" (
         [ "/run/current-system/sw/share/dotshell/Modules" ]
-        ++ lib.optional (cfg.modules != [ ]) "${pkgs.symlinkJoin { name = "dotshell-user-modules"; paths = cfg.modules; }}/share/dotshell/Modules"
+        ++ lib.optional (cfg.modules != [ ] || resolved.packages != [ ]) "${pkgs.symlinkJoin { name = "dotshell-user-modules"; paths = cfg.modules ++ resolved.packages; }}/share/dotshell/Modules"
       );
       DOTSHELL_ALLOW_IMPERATIVE_INSTALL = lib.mkIf (!cfg.allowImperativeInstall) "0";
       DOTSHELL_DOCSET_PATH = lib.mkIf cfg.docs.enable (lib.concatStringsSep ":" (

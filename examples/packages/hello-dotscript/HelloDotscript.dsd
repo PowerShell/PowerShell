@@ -1,0 +1,20 @@
+@{
+    RootModule = 'HelloDotscript.dsm'
+    ModuleVersion = '1.0.0'
+    GUID = '3f0c2a91-6d54-4b18-9e27-1c8a0b5d4e72'
+    Author = 'Dot Shell'
+    CompanyName = 'Dot Shell'
+    Description = 'Example DotScript package that greets the caller'
+    CompatibleDotShellVersion = '1.0'
+    PowerShellVersion = '7.0'
+    CompatiblePSEditions = @('Core')
+    FunctionsToExport = @('Get-HelloDotscript')
+    CmdletsToExport = @()
+    AliasesToExport = @()
+    PrivateData = @{
+        DotShell = @{
+            RuntimeDeps = @()
+            RequiredDotShellModules = @()
+        }
+    }
+}

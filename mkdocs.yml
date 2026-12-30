@@ -56,6 +56,12 @@ nav:
       - Package management: nix/package-management.md
       - NixOS integration: nix/nixos-integration.md
       - Building with Nix: nix/building-with-nix.md
+  - Packaging:
+      - Overview: packaging/index.md
+      - Package format: packaging/package-format-spec.md
+      - Builder reference: packaging/builder-reference.md
+      - Deploying to nixpkgs: packaging/deploying-to-nixpkgs.md
+      - Migrating from NuGet: packaging/migrating-from-nuget.md
   - Deploy:
       - Overview: deploy/overview.md
       - Flake schema: deploy/flake-schema.md

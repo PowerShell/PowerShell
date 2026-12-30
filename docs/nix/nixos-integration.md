@@ -9,7 +9,7 @@
 | `enable` | `false` | Install Dot Shell |
 | `package` | flake `dotshell` | Package that provides `dotsh` |
 | `modules` | `[ ]` | DotScript modules joined onto `DOTSHELL_MODULE_PATH` |
-| `packages` | `[ ]` | Extra system packages |
+| `packages` | `[ ]` | Dot Shell packages as a list or `ps: [ ps.name ]` selector; other derivations still install onto `PATH` |
 | `defaultShell` | `false` | Add `dotsh` to `environment.shells` |
 | `systemProfile` | `""` | Contents of `/etc/dotshell/profile.ds` |
 | `dotfiles` | `{ }` | Extra files under `/etc/dotshell` |

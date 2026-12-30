@@ -14,7 +14,7 @@ Dot Shell keeps the PowerShell engine and rebrands the user-facing surface for N
 - **DotShell.Edit**: editor, formatter, and search cmdlets over a mockable `IEditorProcessRunner`
 - **Editor**: Nix-wrapped Neovim (`dotshell-editor`) with Treesitter, LSP, Telescope, conform, and Neo-tree
 - **DotShell.Archive**: WARC, media, livestream, and disc cmdlets over mockable HTTP and tool ports
-- **Packaging**: Nix flake, `programs.dotshell`, Home Manager on NixOS
+- **Packaging**: Nix flake, `buildDotShellPackage`, `dotshell.withPackages`, `programs.dotshell`, Home Manager on NixOS
 
 ## Removed Microsoft runtime pieces
 

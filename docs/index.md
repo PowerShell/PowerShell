@@ -28,5 +28,6 @@ Dot Shell treats NixOS as the primary operating system:
 - [Install Dot Shell on NixOS](getting-started/installation.md)
 - [Start a first session](getting-started/quickstart.md)
 - [Configure `programs.dotshell`](nix/nixos-integration.md)
+- [Package modules for nixpkgs](packaging/index.md)
 - [Read offline docsets](docs-viewer/overview.md)
 - [Use the bundled editor](editor/overview.md)

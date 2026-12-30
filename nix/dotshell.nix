@@ -38,7 +38,7 @@ buildDotnetModule rec {
         ${lib.optionalString (archiveTools != [ ]) ''--prefix PATH : "${lib.makeBinPath archiveTools}"''}
     fi
 
-    mkdir -p $out/share/dotshell/Modules
+    mkdir -p $out/share/dotshell/Modules $out/lib/dotshell-sdk
     if [ -d $out/lib/dotnet/dotshell/Modules ]; then
       cp -R $out/lib/dotnet/dotshell/Modules/. $out/share/dotshell/Modules/
     fi
@@ -52,6 +52,12 @@ buildDotnetModule rec {
       cp $out/lib/dotnet/dotshell/DotShell.Deploy.dll $out/share/dotshell/Modules/DotShell.Deploy/
     elif [ -f $out/lib/dotnet/dotshell/Modules/DotShell.Deploy/DotShell.Deploy.dll ]; then
       cp $out/lib/dotnet/dotshell/Modules/DotShell.Deploy/DotShell.Deploy.dll $out/share/dotshell/Modules/DotShell.Deploy/
+    fi
+
+    sma=$(find "$out" -name 'System.Management.Automation.dll' | head -n 1 || true)
+    if [ -n "$sma" ]; then
+      sdkDir=$(dirname "$sma")
+      ln -sfn "$sdkDir/"*.dll $out/lib/dotshell-sdk/ || true
     fi
   '';
 
