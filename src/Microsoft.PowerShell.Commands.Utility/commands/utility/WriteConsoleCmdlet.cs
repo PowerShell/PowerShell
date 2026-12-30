@@ -3,8 +3,11 @@
 
 using System.Collections;
 using System.Management.Automation;
+using System.Management.Automation.Internal;
 using System.Text;
 using System.Xml;
+
+using Microsoft.PowerShell.Commands.Internal.Format;
 
 namespace Microsoft.PowerShell.Commands
 {
@@ -120,9 +123,77 @@ namespace Microsoft.PowerShell.Commands
                 // colours.
             }
 
-            this.WriteInformation(informationMessage, new string[] { "PSHOST" });
+            if (_noLastNewline)
+            {
+                FlushPendingInformation(noNewLine: false);
+                informationMessage.NoNewLine = true;
+                _pendingInformationMessage = informationMessage;
+                return;
+            }
+
+            this.WriteInformation(informationMessage, s_pshostTags);
         }
 
         private bool _notAppendNewline = false;
+
+        /// <summary>
+        /// True to write a newline between objects but not after the last one.
+        /// </summary>
+        [Parameter]
+        public SwitchParameter NoLastNewline
+        {
+            get
+            {
+                return _noLastNewline;
+            }
+
+            set
+            {
+                _noLastNewline = value;
+            }
+        }
+
+        private bool _noLastNewline = false;
+
+        private HostInformationMessage _pendingInformationMessage;
+
+        private static readonly string[] s_pshostTags = ["PSHOST"];
+
+        /// <summary>
+        /// Validates parameter combinations.
+        /// </summary>
+        protected override void BeginProcessing()
+        {
+            if (NoNewline.IsPresent && NoLastNewline.IsPresent)
+            {
+                ErrorRecord errorRecord = new(
+                    new ParameterBindingException(
+                        StringUtil.Format(FormatAndOut_out_xxx.MutuallyExclusiveNewlineParameters)),
+                    "MutuallyExclusiveNewlineParameters",
+                    ErrorCategory.InvalidArgument,
+                    this);
+                ThrowTerminatingError(errorRecord);
+            }
+
+            base.BeginProcessing();
+        }
+
+        /// <summary>
+        /// Writes any held-back message when the pipeline finishes.
+        /// </summary>
+        protected override void EndProcessing()
+        {
+            FlushPendingInformation(noNewLine: true);
+        }
+
+        private void FlushPendingInformation(bool noNewLine)
+        {
+            if (_pendingInformationMessage is not null)
+            {
+                _pendingInformationMessage.NoNewLine = noNewLine;
+                WriteInformation(_pendingInformationMessage, s_pshostTags);
+                _pendingInformationMessage = null;
+            }
+        }
     }
 }

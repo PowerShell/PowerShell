@@ -62,4 +62,28 @@ Describe "Out-String" -Tags "CI" {
         $testArray = "a", "b"
         { $testArray | Out-String -NoNewLine -Stream } | Should -Throw -ErrorId  "AmbiguousParameterSet,Microsoft.PowerShell.Commands.OutStringCommand"
     }
+
+    It "Should not print a newline after the last line when the NoLastNewline switch is used" {
+        $testArray = "a", "b"
+        $testArray | Out-String -NoLastNewline | Should -BeExactly "a${nl}b"
+    }
+
+    It "Should not print a trailing newline for a single object when the NoLastNewline switch is used" {
+        "a" | Out-String -NoLastNewline | Should -BeExactly "a"
+    }
+
+    It "Should preserve embedded newlines when the NoLastNewline switch is used" {
+        $testArray = "a${nl}b", "c"
+        $testArray | Out-String -NoLastNewline | Should -BeExactly "a${nl}b${nl}c"
+    }
+
+    It "Should throw error when NoNewLine and NoLastNewline are used together" {
+        $testArray = "a", "b"
+        { $testArray | Out-String -NoNewLine -NoLastNewline } | Should -Throw -ErrorId "AmbiguousParameterSet,Microsoft.PowerShell.Commands.OutStringCommand"
+    }
+
+    It "Should throw error when NoLastNewline and Stream are used together" {
+        $testArray = "a", "b"
+        { $testArray | Out-String -NoLastNewline -Stream } | Should -Throw -ErrorId "AmbiguousParameterSet,Microsoft.PowerShell.Commands.OutStringCommand"
+    }
 }

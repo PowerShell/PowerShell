@@ -77,6 +77,14 @@ namespace Microsoft.PowerShell.Commands
         // False to add a newline to the end of the output string, true if not.
         private readonly bool _suppressNewline = false;
 
+        // True to write a newline between records but omit the one after the last record.
+        private readonly bool _suppressLastNewline = false;
+
+        // Pending record held back when -NoLastNewline is used, so we know
+        // whether a newline follows it once the next record arrives.
+        private string _pendingLine;
+        private bool _hasPendingLine;
+
         /// <summary>
         /// Constructor for the content stream.
         /// </summary>
@@ -236,13 +244,17 @@ namespace Microsoft.PowerShell.Commands
         /// <param name="suppressNewline">
         /// False to add a newline to the end of the output string, true if not.
         /// </param>
+        /// <param name="suppressLastNewline">
+        /// True to separate records with a newline without adding a trailing newline.
+        /// </param>
         public FileSystemContentReaderWriter(
             string path, string streamName, FileMode mode, FileAccess access, FileShare share,
             Encoding encoding, bool usingByteEncoding, bool waitForChanges, CmdletProvider provider,
-            bool isRawStream, bool suppressNewline)
+            bool isRawStream, bool suppressNewline, bool suppressLastNewline = false)
                 : this(path, streamName, mode, access, share, encoding, usingByteEncoding, waitForChanges, provider, isRawStream)
         {
             _suppressNewline = suppressNewline;
+            _suppressLastNewline = suppressLastNewline;
         }
 
         /// <summary>
@@ -1022,6 +1034,7 @@ namespace Microsoft.PowerShell.Commands
             {
                 try
                 {
+                    WritePendingLine();
                     _writer.Flush();
                     _writer.Dispose();
                 }
@@ -1106,6 +1119,16 @@ namespace Microsoft.PowerShell.Commands
                     throw PSTraceSource.NewArgumentException(nameof(content), FileSystemProviderStrings.ByteEncodingError);
                 }
             }
+            else if (_suppressLastNewline)
+            {
+                if (_hasPendingLine)
+                {
+                    _writer.WriteLine(_pendingLine);
+                }
+
+                _pendingLine = content.ToString();
+                _hasPendingLine = true;
+            }
             else
             {
                 if (_suppressNewline)
@@ -1116,6 +1139,16 @@ namespace Microsoft.PowerShell.Commands
                 {
                     _writer.WriteLine(content.ToString());
                 }
+            }
+        }
+
+        private void WritePendingLine()
+        {
+            if (_hasPendingLine && _writer is not null)
+            {
+                _writer.Write(_pendingLine);
+                _pendingLine = null;
+                _hasPendingLine = false;
             }
         }
 
@@ -1132,6 +1165,7 @@ namespace Microsoft.PowerShell.Commands
         {
             if (isDisposing)
             {
+                WritePendingLine();
                 _stream?.Dispose();
                 _reader?.Dispose();
                 _backReader?.Dispose();

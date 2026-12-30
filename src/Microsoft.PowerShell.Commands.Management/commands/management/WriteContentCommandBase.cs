@@ -6,7 +6,10 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Management.Automation;
+using System.Management.Automation.Internal;
 using System.Management.Automation.Provider;
+
+using Microsoft.PowerShell.Commands.Internal.Format;
 
 namespace Microsoft.PowerShell.Commands
 {
@@ -76,6 +79,22 @@ namespace Microsoft.PowerShell.Commands
         /// </summary>
         protected override void BeginProcessing()
         {
+            bool noNewlineSpecified = MyInvocation.BoundParameters.TryGetValue("NoNewline", out object noNewlineValue) &&
+                LanguagePrimitives.IsTrue(noNewlineValue);
+            bool noLastNewlineSpecified = MyInvocation.BoundParameters.TryGetValue("NoLastNewline", out object noLastNewlineValue) &&
+                LanguagePrimitives.IsTrue(noLastNewlineValue);
+
+            if (noNewlineSpecified && noLastNewlineSpecified)
+            {
+                ErrorRecord errorRecord = new(
+                    new ParameterBindingException(
+                        StringUtil.Format(FormatAndOut_out_xxx.MutuallyExclusiveNewlineParameters)),
+                    "MutuallyExclusiveNewlineParameters",
+                    ErrorCategory.InvalidArgument,
+                    null);
+                ThrowTerminatingError(errorRecord);
+            }
+
             if (Path != null && Path.Length > 0)
             {
                 _pipingPaths = false;

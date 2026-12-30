@@ -29,6 +29,7 @@ Describe "Out-File" -Tags "CI" {
         $expectedContent = "some test text"
         $inObject = New-Object psobject -Property @{text=$expectedContent}
         $testfile = Join-Path -Path $TestDrive -ChildPath outfileTest.txt
+        $nl = [Environment]::NewLine
     }
 
     AfterAll {
@@ -141,6 +142,29 @@ Describe "Out-File" -Tags "CI" {
 
     It "Should be able to use the 'Path' alias for the 'FilePath' parameter" {
         { Out-File -Path $testfile } | Should -Not -Throw
+    }
+
+    It "Should separate lines with a newline and omit the trailing newline when NoLastNewline is used" {
+        "a", "b" | Out-File -FilePath $testfile -NoLastNewline -Encoding utf8NoBOM
+
+        [System.IO.File]::ReadAllText($testfile) | Should -BeExactly "a${nl}b"
+    }
+
+    It "Should omit the trailing newline for a single object when NoLastNewline is used" {
+        "a" | Out-File -FilePath $testfile -NoLastNewline -Encoding utf8NoBOM
+
+        [System.IO.File]::ReadAllText($testfile) | Should -BeExactly "a"
+    }
+
+    It "Should preserve embedded newlines when NoLastNewline is used" {
+        "a${nl}b", "c" | Out-File -FilePath $testfile -NoLastNewline -Encoding utf8NoBOM
+
+        [System.IO.File]::ReadAllText($testfile) | Should -BeExactly "a${nl}b${nl}c"
+    }
+
+    It "Should throw when NoNewline and NoLastNewline are used together" {
+        { "a" | Out-File -FilePath $testfile -NoNewline -NoLastNewline -ErrorAction Stop } |
+            Should -Throw -ErrorId "MutuallyExclusiveNewlineParameters,Microsoft.PowerShell.Commands.OutFileCommand"
     }
 }
 
