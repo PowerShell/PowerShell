@@ -47,6 +47,7 @@
     <ProjectReference Include="..\Microsoft.PowerShell.SDK\Microsoft.PowerShell.SDK.csproj" />
     <ProjectReference Include="..\DotShell.Nix\DotShell.Nix.csproj" />
     <ProjectReference Include="..\DotShell.Deploy\DotShell.Deploy.csproj" />
+    <ProjectReference Include="..\DotShell.Edit\DotShell.Edit.csproj" />
   </ItemGroup>
 
   <Target Name="CopyDotShellNixModule" AfterTargets="Publish">
@@ -71,6 +72,18 @@
     </ItemGroup>
     <Copy SourceFiles="@(_DotShellDeployManifest)" DestinationFolder="$(_DotShellDeployOut)" SkipUnchangedFiles="true" />
     <Copy SourceFiles="..\DotShell.Deploy\bin\$(Configuration)\$(TargetFramework)\DotShell.Deploy.dll" DestinationFolder="$(_DotShellDeployOut)" SkipUnchangedFiles="true" Condition="Exists('..\DotShell.Deploy\bin\$(Configuration)\$(TargetFramework)\DotShell.Deploy.dll')" />
+  </Target>
+
+  <Target Name="CopyDotShellEditModule" AfterTargets="Publish">
+    <PropertyGroup>
+      <_DotShellEditOut>$([System.IO.Path]::Combine('$(PublishDir)', 'Modules', 'DotShell.Edit'))</_DotShellEditOut>
+    </PropertyGroup>
+    <MakeDir Directories="$(_DotShellEditOut)" />
+    <ItemGroup>
+      <_DotShellEditManifest Include="..\Modules\Unix\DotShell.Edit\*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_DotShellEditManifest)" DestinationFolder="$(_DotShellEditOut)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="..\DotShell.Edit\bin\$(Configuration)\$(TargetFramework)\DotShell.Edit.dll" DestinationFolder="$(_DotShellEditOut)" SkipUnchangedFiles="true" Condition="Exists('..\DotShell.Edit\bin\$(Configuration)\$(TargetFramework)\DotShell.Edit.dll')" />
   </Target>
 
  </Project>

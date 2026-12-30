@@ -17,6 +17,7 @@
 
       overlays.default = final: prev: {
         dotshell = self.packages.${final.system}.dotshell;
+        dotshell-editor = self.packages.${final.system}.dotshell-editor;
       };
 
       nixosModules.default = import ./nix/nixos-module.nix;
@@ -26,13 +27,15 @@
         let
           pkgs = import nixpkgs { inherit system; };
           libpsl-native = pkgs.callPackage ./nix/libpsl-native.nix { };
+          dotshellEditor = pkgs.callPackage ./nix/editor.nix { };
           dotshell = pkgs.callPackage ./nix/dotshell.nix {
-            inherit libpsl-native;
+            inherit libpsl-native dotshellEditor;
             mkDotScriptModule = (self.lib.mkDotScriptModule pkgs).mkDotScriptModule;
           };
         in
         {
           inherit dotshell libpsl-native;
+          dotshell-editor = dotshellEditor;
           default = dotshell;
         });
 

@@ -4,6 +4,7 @@
 , makeWrapper
 , libpsl-native
 , mkDotScriptModule
+, dotshellEditor ? null
 }:
 
 buildDotnetModule rec {
@@ -31,7 +32,8 @@ buildDotnetModule rec {
       wrapProgram $out/bin/dotsh \
         --set DOTNET_ROOT "${dotnetCorePackages.runtime_11_0}" \
         --prefix DOTSHELL_MODULE_PATH : "$out/share/dotshell/Modules" \
-        --set DOTNET_CLI_TELEMETRY_OPTOUT 1
+        --set DOTNET_CLI_TELEMETRY_OPTOUT 1 \
+        ${lib.optionalString (dotshellEditor != null) ''--prefix PATH : "${dotshellEditor}/bin" --set-default DOTSHELL_EDITOR "${dotshellEditor}/bin/dotshell-editor"''}
     fi
 
     mkdir -p $out/share/dotshell/Modules

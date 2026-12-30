@@ -16,6 +16,9 @@
 | `nixIntegration.enable` | `true` | Keep `DotShell.Nix` available |
 | `nixIntegration.defaultFlake` | `null` | Default flake for cmdlets |
 | `nixIntegration.allowImperativeInstall` | `true` | When false, set `DOTSHELL_ALLOW_IMPERATIVE_INSTALL=0` |
+| `editor.enable` | `true` | Install the bundled `dotshell-editor` |
+| `editor.setDefaultEditor` | `true` | Set `EDITOR` and `VISUAL` to `dotshell-editor` |
+| `editor.formatOnSave` | `true` | Enable format-on-save in the bundled editor |
 
 The module also sets:
 

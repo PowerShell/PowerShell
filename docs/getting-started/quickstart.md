@@ -49,3 +49,12 @@ Find-DotPackage hello
 Import-Module DotShell.Deploy
 Get-DotFleetNode -Flake .
 ```
+
+## Edit a file
+
+```powershell
+edit ./flake.nix
+Find-DotFile -Extension nix | Format-DotFile
+```
+
+See [the bundled editor](../editor/overview.md).
