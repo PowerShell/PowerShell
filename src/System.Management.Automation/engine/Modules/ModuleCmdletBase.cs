@@ -2514,11 +2514,13 @@ namespace Microsoft.PowerShell.Commands
                 {
                     try
                     {
+                        iss.AppendFormatsOnImport = !BaseForce;
                         iss.Bind(Context, updateOnly: true, module: null, noClobber: false, local: false, setLocation: false);
                     }
                     catch (Exception e)
                     {
-                        this.RemoveTypesAndFormatting(exportedFormatFiles, exportedTypeFiles);
+                        bool formatsRolledBack = iss.TryRollbackFailedFormatAppend(Context);
+                        this.RemoveTypesAndFormatting(formatsRolledBack ? null : exportedFormatFiles, exportedTypeFiles);
                         ErrorRecord er = new ErrorRecord(e, "FormatXmlUpdateException", ErrorCategory.InvalidOperation,
                             null);
                         if (bailOnFirstError)
