@@ -237,6 +237,12 @@ namespace System.Management.Automation
         public string Path { get; internal set; } = string.Empty;
 
         /// <summary>
+        /// The resolved path to the originating module manifest (.psd1), when loaded from a manifest.
+        /// Preserved even when RootModule replaces <see cref="Path"/>.
+        /// </summary>
+        internal string ManifestPath { get; set; }
+
+        /// <summary>
         /// If the module is a binary module or a script module that defines
         /// classes, this property if a reference to the assembly, otherwise
         /// it is null.

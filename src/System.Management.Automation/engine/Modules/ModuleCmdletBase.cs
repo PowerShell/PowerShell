@@ -2538,6 +2538,7 @@ namespace Microsoft.PowerShell.Commands
             // If we're loading the manifest, allocate a session state object for it...
             var ss = importingModule ? new SessionState(Context, true, true) : null;
             var manifestInfo = new PSModuleInfo(moduleManifestPath, Context, ss);
+            manifestInfo.ManifestPath = manifestInfo.Path;
 
             // Default to a Manifest module type...
             manifestInfo.SetModuleType(ModuleType.Manifest);
@@ -3163,6 +3164,7 @@ namespace Microsoft.PowerShell.Commands
 
                 // Change the module name to match the manifest name, not the original name.
                 newManifestInfo.SetName(manifestInfo.Name);
+                newManifestInfo.ManifestPath = manifestInfo.ManifestPath;
 
                 // Copy in any nested modules...
                 foreach (PSModuleInfo nm in manifestInfo.NestedModules)
