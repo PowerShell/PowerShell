@@ -6,6 +6,10 @@ let
     name = "dotshell-modules";
     paths = cfg.modules;
   };
+  docsetEnv = pkgs.symlinkJoin {
+    name = "dotshell-docsets";
+    paths = cfg.docs.docsets;
+  };
 in
 {
   options.programs.dotshell = {
@@ -69,11 +73,33 @@ in
         description = "When false, set DOTSHELL_ALLOW_IMPERATIVE_INSTALL=0 for hardened or impermanent hosts.";
       };
     };
+
+    docs = {
+      enable = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "Enable the built-in DotShell.Docs docset viewer.";
+      };
+
+      docsets = lib.mkOption {
+        type = lib.types.listOf lib.types.package;
+        default = [ ];
+        description = "Dash/Zeal docset packages composed onto DOTSHELL_DOCSET_PATH.";
+      };
+
+      extraFeedUrls = lib.mkOption {
+        type = lib.types.listOf lib.types.str;
+        default = [ ];
+        description = "Extra Dash/Zeal catalog feed URLs for Find-DotDocset.";
+      };
+    };
   };
 
   config = lib.mkIf cfg.enable {
-    environment.systemPackages = [ cfg.package ] ++ cfg.packages;
-    environment.pathsToLink = [ "/share/dotshell/Modules" ];
+    environment.systemPackages = [ cfg.package ] ++ cfg.packages
+      ++ lib.optional cfg.docs.enable pkgs.sqlite;
+    environment.pathsToLink = [ "/share/dotshell/Modules" ]
+      ++ lib.optional cfg.docs.enable "/share/dotshell/docsets";
     environment.shells = lib.mkIf cfg.defaultShell [ "${cfg.package}/bin/dotsh" ];
 
     environment.sessionVariables = {
@@ -83,6 +109,13 @@ in
       );
       DOTSHELL_ALLOW_IMPERATIVE_INSTALL = lib.mkIf (!cfg.nixIntegration.allowImperativeInstall) "0";
       DOTSHELL_DEFAULT_FLAKE = lib.mkIf (cfg.nixIntegration.defaultFlake != null) cfg.nixIntegration.defaultFlake;
+      DOTSHELL_DOCSET_PATH = lib.mkIf cfg.docs.enable (lib.concatStringsSep ":" (
+        [ "/run/current-system/sw/share/dotshell/docsets" ]
+        ++ lib.optional (cfg.docs.docsets != [ ]) "${docsetEnv}/share/dotshell/docsets"
+      ));
+      DOTSHELL_DOCSET_FEED_URLS = lib.mkIf (cfg.docs.enable && cfg.docs.extraFeedUrls != [ ]) (
+        lib.concatStringsSep ":" cfg.docs.extraFeedUrls
+      );
     };
 
     environment.etc = {
