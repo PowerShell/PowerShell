@@ -73,6 +73,8 @@ namespace Microsoft.PowerShell
             // to allow overriding logging options.
             PSEtwLog.LogConsoleStartup();
 
+            ConsoleHost.StartIPCNamedPipeServerInBackground();
+
             int exitCode = 0;
             try
             {
@@ -106,6 +108,10 @@ namespace Microsoft.PowerShell
             catch (Exception e)
             {
                 System.Environment.FailFast(e.Message, e);
+            }
+            finally
+            {
+                ConsoleHost.WaitForIPCNamedPipeServerStart();
             }
 
             return exitCode;
