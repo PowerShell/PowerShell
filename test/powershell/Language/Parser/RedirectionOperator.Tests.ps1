@@ -239,3 +239,59 @@ Describe "Redirection and Set-Variable -append tests" -tags CI {
         }
     }
 }
+
+Describe '''> $null'' redirection when the FileSystem provider is private' -Tags CI {
+    BeforeAll {
+        # RestrictedRemoteServer makes every provider private, which is what JEA-style endpoints use.
+        $iss = [System.Management.Automation.Runspaces.InitialSessionState]::CreateRestricted([System.Management.Automation.SessionCapabilities]::RemoteServer)
+        $functionDefinition = {
+            [CmdletBinding()]
+            param()
+
+            Set-Location -Path ([System.IO.Path]::GetTempPath())
+
+            $result = foreach ($case in 'output', 'error', 'all', 'append') {
+                try {
+                    switch ($case) {
+                        'output' { Get-Date > $null }
+                        'error' { Write-Error 'error' 2> $null }
+                        'all' { Get-Date *> $null }
+                        'append' { Get-Date >> $null }
+                    }
+                    "$($case): ok"
+                }
+                catch {
+                    "$($case): $($_.FullyQualifiedErrorId)"
+                }
+            }
+
+            $result -join '; '
+        }
+
+        $iss.Commands.Add([System.Management.Automation.Runspaces.SessionStateFunctionEntry]::new('Test-NullRedirection', $functionDefinition))
+        $restrictedRunspace = [runspacefactory]::CreateRunspace($iss)
+        $restrictedRunspace.Open()
+    }
+
+    AfterAll {
+        if ($restrictedRunspace) {
+            $restrictedRunspace.Close()
+            $restrictedRunspace.Dispose()
+        }
+    }
+
+    It '''> $null'' in an advanced function should not fail when the FileSystem provider is private' {
+        $ps = [powershell]::Create()
+        try {
+            $ps.Runspace = $restrictedRunspace
+            $null = $ps.AddCommand('Test-NullRedirection')
+            $output = $ps.Invoke()
+
+            $ps.Streams.Error | ForEach-Object { $_.FullyQualifiedErrorId } | Should -BeNullOrEmpty
+            ($output -join '; ') | Should -BeExactly 'output: ok; error: ok; all: ok; append: ok'
+        }
+        finally {
+            $ps.Dispose()
+        }
+    }
+}
