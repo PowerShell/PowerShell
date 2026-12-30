@@ -46,6 +46,8 @@ Place a module in a discovered module path, then:
 ```powershell
 Import-Module DotShell.Nix
 Find-DotPackage hello
+Import-Module DotShell.Docs
+doc mkDerivation
 ```
 
 ## Edit a file

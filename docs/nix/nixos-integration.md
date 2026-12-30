@@ -16,14 +16,18 @@
 | `nixIntegration.enable` | `true` | Keep `DotShell.Nix` available |
 | `nixIntegration.defaultFlake` | `null` | Default flake for cmdlets |
 | `nixIntegration.allowImperativeInstall` | `true` | When false, set `DOTSHELL_ALLOW_IMPERATIVE_INSTALL=0` |
+| `docs.enable` | `true` | Enable `DotShell.Docs` and system docset discovery |
+| `docs.docsets` | `[ ]` | Docset packages joined onto `DOTSHELL_DOCSET_PATH` |
+| `docs.extraFeedUrls` | `[ ]` | Extra `Find-DotDocset` catalog feeds |
 | `editor.enable` | `true` | Install the bundled `dotshell-editor` |
 | `editor.setDefaultEditor` | `true` | Set `EDITOR` and `VISUAL` to `dotshell-editor` |
 | `editor.formatOnSave` | `true` | Enable format-on-save in the bundled editor |
 
 The module also sets:
 
-- `environment.pathsToLink = [ "/share/dotshell/Modules" ]`
+- `environment.pathsToLink` including `/share/dotshell/Modules` and `/share/dotshell/docsets`
 - `DOTSHELL_MODULE_PATH` including `/run/current-system/sw/share/dotshell/Modules`
+- `DOTSHELL_DOCSET_PATH` including `/run/current-system/sw/share/dotshell/docsets`
 
 ## Home Manager on NixOS
 

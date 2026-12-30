@@ -10,6 +10,7 @@
     in
     {
       lib.mkDotScriptModule = import ./nix/mkDotScriptModule.nix { inherit (nixpkgs) lib; };
+      lib.mkDotDocset = import ./nix/docs.nix { inherit (nixpkgs) lib; };
 
       overlays.default = final: prev: {
         dotshell = self.packages.${final.system}.dotshell;
