@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="..\..\PowerShell.Common.props" />
+  <PropertyGroup>
+    <Description>Web, media, livestream, and optical disc archiving cmdlets for Dot Shell</Description>
+    <AssemblyName>DotShell.Archive</AssemblyName>
+    <RootNamespace>DotShell.Archive</RootNamespace>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <NoWarn>$(NoWarn);CS1591;SA1101;SA1201;SA1202;SA1309;SA1402;SA1513;SA1516;SA1600;SA1601;SA1602;SA1611;SA1615;SA1633</NoWarn>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\System.Management.Automation\System.Management.Automation.csproj" />
+  </ItemGroup>
+</Project>

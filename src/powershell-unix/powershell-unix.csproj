@@ -49,6 +49,7 @@
     <ProjectReference Include="..\DotShell.Deploy\DotShell.Deploy.csproj" />
     <ProjectReference Include="..\DotShell.Docs\DotShell.Docs.csproj" />
     <ProjectReference Include="..\DotShell.Edit\DotShell.Edit.csproj" />
+    <ProjectReference Include="..\DotShell.Archive\DotShell.Archive.csproj" />
   </ItemGroup>
 
   <Target Name="CopyDotShellNixModule" AfterTargets="Publish">
@@ -97,6 +98,18 @@
     </ItemGroup>
     <Copy SourceFiles="@(_DotShellEditManifest)" DestinationFolder="$(_DotShellEditOut)" SkipUnchangedFiles="true" />
     <Copy SourceFiles="..\DotShell.Edit\bin\$(Configuration)\$(TargetFramework)\DotShell.Edit.dll" DestinationFolder="$(_DotShellEditOut)" SkipUnchangedFiles="true" Condition="Exists('..\DotShell.Edit\bin\$(Configuration)\$(TargetFramework)\DotShell.Edit.dll')" />
+  </Target>
+
+  <Target Name="CopyDotShellArchiveModule" AfterTargets="Publish">
+    <PropertyGroup>
+      <_DotShellArchiveOut>$([System.IO.Path]::Combine('$(PublishDir)', 'Modules', 'DotShell.Archive'))</_DotShellArchiveOut>
+    </PropertyGroup>
+    <MakeDir Directories="$(_DotShellArchiveOut)" />
+    <ItemGroup>
+      <_DotShellArchiveManifest Include="..\Modules\Unix\DotShell.Archive\*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_DotShellArchiveManifest)" DestinationFolder="$(_DotShellArchiveOut)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="..\DotShell.Archive\bin\$(Configuration)\$(TargetFramework)\DotShell.Archive.dll" DestinationFolder="$(_DotShellArchiveOut)" SkipUnchangedFiles="true" Condition="Exists('..\DotShell.Archive\bin\$(Configuration)\$(TargetFramework)\DotShell.Archive.dll')" />
   </Target>
 
  </Project>

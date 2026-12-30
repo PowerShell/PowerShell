@@ -29,9 +29,11 @@
           pkgs = import nixpkgs { inherit system; };
           libpsl-native = pkgs.callPackage ./nix/libpsl-native.nix { };
           dotshellEditor = pkgs.callPackage ./nix/editor.nix { };
+          archiver = pkgs.callPackage ./nix/archiver.nix { };
           dotshell = pkgs.callPackage ./nix/dotshell.nix {
             inherit libpsl-native dotshellEditor;
             mkDotScriptModule = (self.lib.mkDotScriptModule pkgs).mkDotScriptModule;
+            archiveTools = archiver.mkArchiveTools { };
           };
         in
         {

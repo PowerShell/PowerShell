@@ -21,6 +21,7 @@
     <ProjectReference Include="../../src/DotShell.Deploy/DotShell.Deploy.csproj" />
     <ProjectReference Include="../../src/DotShell.Docs/DotShell.Docs.csproj" />
     <ProjectReference Include="../../src/DotShell.Edit/DotShell.Edit.csproj" />
+    <ProjectReference Include="../../src/DotShell.Archive/DotShell.Archive.csproj" />
     <ProjectReference Include="../../src/Microsoft.PowerShell.Commands.Diagnostics/Microsoft.PowerShell.Commands.Diagnostics.csproj" />
     <ProjectReference Include="../../src/Microsoft.WSMan.Management/Microsoft.WSMan.Management.csproj" />
     <ProjectReference Include="../../src/Microsoft.Management.Infrastructure.CimCmdlets/Microsoft.Management.Infrastructure.CimCmdlets.csproj" />

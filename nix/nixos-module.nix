@@ -30,6 +30,34 @@ let
           done
         '';
       };
+
+  archiveLib = import ./archiver.nix {
+    inherit lib;
+    inherit (pkgs) yt-dlp ffmpeg-headless gallery-dl streamlink cdparanoia flac lsdvd dvdbackup;
+  };
+
+  archiveTools = lib.optionals cfg.archive.enable (
+    archiveLib.mkArchiveTools {
+      inherit (cfg.archive) enableMediaTools enableDiscTools;
+      extraTools = lib.optionals cfg.archive.enableMakeMkv [ pkgs.makemkv ];
+    }
+  );
+
+  archivePackage =
+    if cfg.package ? override then
+      cfg.package.override { inherit archiveTools; }
+    else
+      cfg.package;
+
+  jobCommand = job:
+    let
+      outputArg = lib.optionalString (job.outputPath != null) " -OutputPath '${job.outputPath}'";
+      extra = lib.concatStringsSep " " job.extraArgs;
+    in
+    if job.type == "web" then
+      "${archivePackage}/bin/dotsh -NoProfile -Command \"Save-DotWebArchive -Url '${job.url}'${outputArg} ${extra}\""
+    else
+      "${archivePackage}/bin/dotsh -NoProfile -Command \"Save-DotMediaArchive -Url '${job.url}' -Kind ${job.kind}${outputArg} ${extra}\"";
 in
 {
   options.programs.dotshell = {
@@ -157,18 +185,90 @@ in
         description = "Extra Lua sourced after the bundled editor configuration.";
       };
     };
+
+    archive = {
+      enable = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "Enable the built-in DotShell.Archive suite.";
+      };
+
+      enableMediaTools = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "Bundle yt-dlp, ffmpeg, gallery-dl, and streamlink on the Dot Shell PATH.";
+      };
+
+      enableDiscTools = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "Bundle cdparanoia, flac, lsdvd, and dvdbackup on the Dot Shell PATH.";
+      };
+
+      enableMakeMkv = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = "Opt-in unfree MakeMKV (pkgs.makemkv). Also loads the sg kernel module for optical drives.";
+      };
+
+      storagePath = lib.mkOption {
+        type = lib.types.str;
+        default = "";
+        description = "Sets DOTSHELL_ARCHIVE_DIR. Empty keeps the default $XDG_DATA_HOME/dotshell/archives.";
+      };
+
+      jobs = lib.mkOption {
+        type = lib.types.attrsOf (lib.types.submodule {
+          options = {
+            type = lib.mkOption {
+              type = lib.types.enum [ "web" "media" ];
+              description = "Archive job kind.";
+            };
+            url = lib.mkOption {
+              type = lib.types.str;
+              description = "Source URL to archive.";
+            };
+            kind = lib.mkOption {
+              type = lib.types.str;
+              default = "Auto";
+              description = "Media kind passed to Save-DotMediaArchive.";
+            };
+            schedule = lib.mkOption {
+              type = lib.types.str;
+              default = "daily";
+              description = "systemd OnCalendar schedule.";
+            };
+            extraArgs = lib.mkOption {
+              type = lib.types.listOf lib.types.str;
+              default = [ ];
+              description = "Extra cmdlet arguments.";
+            };
+            outputPath = lib.mkOption {
+              type = lib.types.nullOr lib.types.str;
+              default = null;
+              description = "Optional output directory for the job.";
+            };
+          };
+        });
+        default = { };
+        description = "Declarative recurring archive jobs backed by systemd timers.";
+      };
+    };
   };
 
   config = lib.mkIf cfg.enable {
-    environment.systemPackages = [ cfg.package ]
+    environment.systemPackages = [ archivePackage ]
       ++ cfg.packages
+      ++ archiveTools
       ++ lib.optional cfg.docs.enable pkgs.sqlite
       ++ lib.optional editorEnabled editorPackage
       ++ cfg.editor.extraLspServers
       ++ cfg.editor.extraFormatters;
     environment.pathsToLink = [ "/share/dotshell/Modules" ]
       ++ lib.optional cfg.docs.enable "/share/dotshell/docsets";
-    environment.shells = lib.mkIf cfg.defaultShell [ "${cfg.package}/bin/dotsh" ];
+    environment.shells = lib.mkIf cfg.defaultShell [ "${archivePackage}/bin/dotsh" ];
+
+    boot.kernelModules = lib.optionals (cfg.archive.enable && cfg.archive.enableMakeMkv) [ "sg" ];
 
     environment.sessionVariables = {
       DOTSHELL_MODULE_PATH = lib.concatStringsSep ":" (
@@ -189,7 +289,24 @@ in
       DOTSHELL_EDITOR_EXTRA_LUA = lib.mkIf (editorEnabled && cfg.editor.extraLuaConfig != "") "${extraEditorLua}";
       EDITOR = lib.mkIf (editorEnabled && cfg.editor.setDefaultEditor) "${editorPackage}/bin/dotshell-editor";
       VISUAL = lib.mkIf (editorEnabled && cfg.editor.setDefaultEditor) "${editorPackage}/bin/dotshell-editor";
+      DOTSHELL_ARCHIVE_DIR = lib.mkIf (cfg.archive.enable && cfg.archive.storagePath != "") cfg.archive.storagePath;
     };
+
+    systemd.services = lib.mapAttrs' (name: job: lib.nameValuePair "dotshell-archive-${name}" {
+      description = "Dot Shell archive job ${name}";
+      serviceConfig = {
+        Type = "oneshot";
+        ExecStart = jobCommand job;
+      };
+    }) (lib.optionalAttrs cfg.archive.enable cfg.archive.jobs);
+
+    systemd.timers = lib.mapAttrs' (name: job: lib.nameValuePair "dotshell-archive-${name}" {
+      wantedBy = [ "timers.target" ];
+      timerConfig = {
+        OnCalendar = job.schedule;
+        Persistent = true;
+      };
+    }) (lib.optionalAttrs cfg.archive.enable cfg.archive.jobs);
 
     environment.etc = {
       "dotshell/profile.ds".text = cfg.systemProfile;

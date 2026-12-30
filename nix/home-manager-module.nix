@@ -21,6 +21,24 @@ let
           done
         '';
       };
+
+  archiveLib = import ./archiver.nix {
+    inherit lib;
+    inherit (pkgs) yt-dlp ffmpeg-headless gallery-dl streamlink cdparanoia flac lsdvd dvdbackup;
+  };
+
+  archiveTools = lib.optionals cfg.archive.enable (
+    archiveLib.mkArchiveTools {
+      inherit (cfg.archive) enableMediaTools enableDiscTools;
+      extraTools = lib.optionals cfg.archive.enableMakeMkv [ pkgs.makemkv ];
+    }
+  );
+
+  archivePackage =
+    if cfg.package ? override then
+      cfg.package.override { inherit archiveTools; }
+    else
+      cfg.package;
 in
 {
   options.programs.dotshell = {
@@ -116,11 +134,42 @@ in
         description = "Extra Lua sourced after the bundled editor configuration.";
       };
     };
+
+    archive = {
+      enable = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "Enable the built-in DotShell.Archive suite.";
+      };
+
+      enableMediaTools = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+      };
+
+      enableDiscTools = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+      };
+
+      enableMakeMkv = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = "Opt-in unfree MakeMKV. Optical drive kernel modules remain a NixOS-level setting.";
+      };
+
+      storagePath = lib.mkOption {
+        type = lib.types.str;
+        default = "";
+        description = "Sets DOTSHELL_ARCHIVE_DIR. Empty keeps the default $XDG_DATA_HOME/dotshell/archives.";
+      };
+    };
   };
 
   config = lib.mkIf cfg.enable {
-    home.packages = [ cfg.package ]
+    home.packages = [ archivePackage ]
       ++ cfg.modules
+      ++ archiveTools
       ++ cfg.docs.docsets
       ++ lib.optional cfg.docs.enable pkgs.sqlite
       ++ lib.optional editorEnabled editorPackage
@@ -145,6 +194,7 @@ in
       DOTSHELL_EDITOR_EXTRA_LUA = lib.mkIf (editorEnabled && cfg.editor.extraLuaConfig != "") "${extraEditorLua}";
       EDITOR = lib.mkIf (editorEnabled && cfg.editor.setDefaultEditor) "${editorPackage}/bin/dotshell-editor";
       VISUAL = lib.mkIf (editorEnabled && cfg.editor.setDefaultEditor) "${editorPackage}/bin/dotshell-editor";
+      DOTSHELL_ARCHIVE_DIR = lib.mkIf (cfg.archive.enable && cfg.archive.storagePath != "") cfg.archive.storagePath;
     };
 
     xdg.configFile = {
