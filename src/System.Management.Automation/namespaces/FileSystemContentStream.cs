@@ -1121,12 +1121,14 @@ namespace Microsoft.PowerShell.Commands
             }
             else if (_suppressLastNewline)
             {
+                string line = content.ToString();
+
                 if (_hasPendingLine)
                 {
                     _writer.WriteLine(_pendingLine);
                 }
 
-                _pendingLine = content.ToString();
+                _pendingLine = line;
                 _hasPendingLine = true;
             }
             else

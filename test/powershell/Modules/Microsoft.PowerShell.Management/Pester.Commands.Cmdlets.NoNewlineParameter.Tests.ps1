@@ -82,4 +82,12 @@ Describe "Tests for -NoNewline parameter of Out-File, Add-Content and Set-Conten
         Set-Content -Path $temp -Value 'a', 'b' -Encoding utf8NoBOM -NoNewline:$false -NoLastNewline
         [System.IO.File]::ReadAllText($temp) | Should -BeExactly "a${nl}b"
     }
+
+    It "NoLastNewline does not duplicate the previous record when conversion throws" {
+        $temp = "${TESTDRIVE}/test-nolastnewline-conversion.txt"
+        Add-Type -TypeDefinition 'public class NoLastNewlineThrowingString { public override string ToString() { throw new System.InvalidOperationException("boom"); } }'
+        $bad = [NoLastNewlineThrowingString]::new()
+        'a', $bad | Set-Content -Path $temp -Encoding utf8NoBOM -NoLastNewline -ErrorAction SilentlyContinue
+        [System.IO.File]::ReadAllText($temp) | Should -BeExactly 'a'
+    }
 }

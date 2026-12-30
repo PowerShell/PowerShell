@@ -1,6 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
+using System;
 using System.Collections;
 using System.Management.Automation;
 using System.Management.Automation.Internal;
@@ -125,10 +126,13 @@ namespace Microsoft.PowerShell.Commands
 
             if (_noLastNewline)
             {
-                FlushPendingInformation(noNewLine: false);
+                if (_hasWrittenMessage)
+                {
+                    informationMessage.Message = Environment.NewLine + informationMessage.Message;
+                }
+
                 informationMessage.NoNewLine = true;
-                _pendingInformationMessage = informationMessage;
-                return;
+                _hasWrittenMessage = true;
             }
 
             this.WriteInformation(informationMessage, s_pshostTags);
@@ -155,7 +159,7 @@ namespace Microsoft.PowerShell.Commands
 
         private bool _noLastNewline = false;
 
-        private HostInformationMessage _pendingInformationMessage;
+        private bool _hasWrittenMessage = false;
 
         private static readonly string[] s_pshostTags = ["PSHOST"];
 
@@ -176,24 +180,6 @@ namespace Microsoft.PowerShell.Commands
             }
 
             base.BeginProcessing();
-        }
-
-        /// <summary>
-        /// Writes any held-back message when the pipeline finishes.
-        /// </summary>
-        protected override void EndProcessing()
-        {
-            FlushPendingInformation(noNewLine: true);
-        }
-
-        private void FlushPendingInformation(bool noNewLine)
-        {
-            if (_pendingInformationMessage is not null)
-            {
-                _pendingInformationMessage.NoNewLine = noNewLine;
-                WriteInformation(_pendingInformationMessage, s_pshostTags);
-                _pendingInformationMessage = null;
-            }
         }
     }
 }
