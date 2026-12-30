@@ -61,6 +61,14 @@ namespace System.Management.Automation
         private readonly List<string> _links = new List<string>();
         internal bool isExternalHelpSet = false;
 
+        /// <summary>
+        /// When true, directives that are not recognized as standard help keywords are collected
+        /// instead of causing the comment block to be rejected as help text.
+        /// </summary>
+        private bool _includeUnknownSections;
+
+        private readonly List<KeyValuePair<string, string>> _unknownSections = new List<KeyValuePair<string, string>>();
+
         private readonly ScriptBlock _scriptBlock;
         private readonly CommandMetadata _commandMetadata;
         private readonly string _commandName;
@@ -635,6 +643,39 @@ namespace System.Management.Automation
             return sb.ToString();
         }
 
+        /// <summary>
+        /// Collect a section whose keyword is not recognized. The heading is kept exactly as it was
+        /// written in the comment (for example '.RISK CLASSIFICATION'), and the text of the section
+        /// is collected the same way as for the standard sections, so internal blank lines are preserved.
+        /// </summary>
+        /// <param name="commentLines">The comment block, as a list of lines.</param>
+        /// <param name="i">The index of the heading line, left on the last line collected.</param>
+        private void AddUnknownSection(List<string> commentLines, ref int i)
+        {
+            string heading = commentLines[i].Trim();
+            string text = GetSection(commentLines, ref i).TrimEnd();
+            _unknownSections.Add(new KeyValuePair<string, string>(heading, text));
+        }
+
+        /// <summary>
+        /// Add the unknown sections, in the order they appear in the comment block, to the help object
+        /// as an 'UnknownSections' property, so that Get-Help -IncludeUnknown can display them.
+        /// </summary>
+        /// <param name="helpInfo">The help object to add the property to.</param>
+        private void AddUnknownSectionsProperty(MamlCommandHelpInfo helpInfo)
+        {
+            var sections = new PSObject[_unknownSections.Count];
+            for (int index = 0; index < sections.Length; index++)
+            {
+                var section = new PSObject();
+                section.Properties.Add(new PSNoteProperty("Heading", _unknownSections[index].Key));
+                section.Properties.Add(new PSNoteProperty("Text", _unknownSections[index].Value));
+                sections[index] = section;
+            }
+
+            helpInfo.FullHelp.Properties.Add(new PSNoteProperty("UnknownSections", sections));
+        }
+
         internal string GetHelpFile(CommandInfo commandInfo)
         {
             if (_sections.MamlHelpFile == null)
@@ -748,7 +789,13 @@ namespace System.Management.Automation
                                 isExternalHelpSet = true;
                                 break;
                             default:
-                                return false;
+                                if (!_includeUnknownSections)
+                                {
+                                    return false;
+                                }
+
+                                AddUnknownSection(commentLines, ref i);
+                                break;
                         }
                     }
                     else
@@ -786,7 +833,13 @@ namespace System.Management.Automation
                                 _sections.Functionality = GetSection(commentLines, ref i).Trim();
                                 break;
                             default:
-                                return false;
+                                if (!_includeUnknownSections)
+                                {
+                                    return false;
+                                }
+
+                                AddUnknownSection(commentLines, ref i);
+                                break;
                         }
                     }
                 }
@@ -834,9 +887,13 @@ namespace System.Management.Automation
                                                     List<Language.Token> comments,
                                                     List<string> parameterDescriptions,
                                                     bool dontSearchOnRemoteComputer,
+                                                    bool includeUnknownSections,
                                                     out string helpFile, out string helpUriFromDotLink)
         {
-            HelpCommentsParser helpCommentsParser = new HelpCommentsParser(commandInfo, parameterDescriptions);
+            HelpCommentsParser helpCommentsParser = new HelpCommentsParser(commandInfo, parameterDescriptions)
+            {
+                _includeUnknownSections = includeUnknownSections
+            };
             helpCommentsParser.AnalyzeCommentBlock(comments);
 
             if (helpCommentsParser._sections.Links != null && helpCommentsParser._sections.Links.Count != 0)
@@ -886,6 +943,11 @@ namespace System.Management.Automation
             {
                 helpCommentsParser.SetAdditionalData(localHelpInfo);
 
+                if (helpCommentsParser._includeUnknownSections)
+                {
+                    helpCommentsParser.AddUnknownSectionsProperty(localHelpInfo);
+                }
+
                 if (!string.IsNullOrEmpty(helpCommentsParser._sections.ForwardHelpTargetName)
                     || !string.IsNullOrEmpty(helpCommentsParser._sections.ForwardHelpCategory))
                 {
@@ -934,13 +996,19 @@ namespace System.Management.Automation
         /// Analyze a block of comments to determine if it is a special help block.
         /// </summary>
         /// <param name="commentBlock">The block of comments to analyze.</param>
+        /// <param name="includeUnknownSections">
+        /// True if keywords that are not recognized should not stop the block from being treated as help text.
+        /// </param>
         /// <returns>True if the block is our special comment block for help, false otherwise.</returns>
-        internal static bool IsCommentHelpText(List<Token> commentBlock)
+        internal static bool IsCommentHelpText(List<Token> commentBlock, bool includeUnknownSections = false)
         {
             if ((commentBlock == null) || (commentBlock.Count == 0))
                 return false;
 
-            HelpCommentsParser generator = new HelpCommentsParser();
+            HelpCommentsParser generator = new HelpCommentsParser()
+            {
+                _includeUnknownSections = includeUnknownSections
+            };
             return generator.AnalyzeCommentBlock(commentBlock);
         }
 
@@ -1091,7 +1159,7 @@ namespace System.Management.Automation
         }
 
         internal static Tuple<List<Language.Token>, List<string>> GetHelpCommentTokens(IParameterMetadataProvider ipmp,
-            Dictionary<Ast, Token[]> scriptBlockTokenCache)
+            Dictionary<Ast, Token[]> scriptBlockTokenCache, bool includeUnknownSections = false)
         {
             Diagnostics.Assert(scriptBlockTokenCache != null, "scriptBlockTokenCache cannot be null");
             var ast = (Ast)ipmp;
@@ -1133,7 +1201,7 @@ namespace System.Management.Automation
 
                 commentBlock = GetPrecedingCommentBlock(tokens, funcOrConfigTokenIndex, CommentBlockProximity);
 
-                if (HelpCommentsParser.IsCommentHelpText(commentBlock))
+                if (HelpCommentsParser.IsCommentHelpText(commentBlock, includeUnknownSections))
                 {
                     return Tuple.Create(commentBlock, GetParameterComments(tokens, ipmp, savedStartIndex));
                 }
@@ -1183,7 +1251,7 @@ namespace System.Management.Automation
                 if (commentBlock.Count == 0)
                     break;
 
-                if (!HelpCommentsParser.IsCommentHelpText(commentBlock))
+                if (!HelpCommentsParser.IsCommentHelpText(commentBlock, includeUnknownSections))
                     continue;
 
                 if (ast == rootAst)
@@ -1213,7 +1281,7 @@ namespace System.Management.Automation
             }
 
             commentBlock = GetPrecedingCommentBlock(tokens, lastTokenIndex, tokens[lastTokenIndex].Extent.StartLineNumber);
-            if (HelpCommentsParser.IsCommentHelpText(commentBlock))
+            if (HelpCommentsParser.IsCommentHelpText(commentBlock, includeUnknownSections))
             {
                 return Tuple.Create(commentBlock, GetParameterComments(tokens, ipmp, savedStartIndex));
             }

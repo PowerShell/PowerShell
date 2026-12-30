@@ -34,7 +34,8 @@ namespace Microsoft.PowerShell.Commands
             Default = 0x00, // Default View
             DetailedView = 0x01,
             FullView = 0x02,
-            ExamplesView = 0x03
+            ExamplesView = 0x03,
+            UnknownSectionsView = 0x04
         }
 
         /// <summary>
@@ -158,6 +159,15 @@ namespace Microsoft.PowerShell.Commands
         /// </remarks>
         [Parameter(ParameterSetName = "Parameters", Mandatory = true)]
         public string[] Parameter { get; set; }
+
+        /// <summary>
+        /// Gets or sets a value indicating whether sections of the first comment-based help block
+        /// whose keywords are not recognized as standard help keywords are displayed.
+        /// Used alone, only the unknown sections are shown. Used with -Full, the unknown
+        /// sections are shown after the standard sections.
+        /// </summary>
+        [Parameter(ParameterSetName = "AllUsersView")]
+        public SwitchParameter IncludeUnknown { get; set; }
 
         /// <summary>
         /// Gets and sets list of Component's to search on.
@@ -286,6 +296,8 @@ namespace Microsoft.PowerShell.Commands
                 // Validate input parameters
                 ValidateAndThrowIfError(helpCategory);
 
+                helpSystem.IncludeUnknownSections = IncludeUnknown.IsPresent;
+
                 HelpRequest helpRequest = new HelpRequest(this.Name, helpCategory);
 
                 helpRequest.Provider = _provider;
@@ -370,9 +382,23 @@ namespace Microsoft.PowerShell.Commands
                 helpSystem.OnProgress -= HelpSystem_OnProgress;
                 HelpSystem_OnComplete();
 
+                helpSystem.IncludeUnknownSections = false;
+
                 // finally clear the ScriptBlockAst -> Token[] cache
                 helpSystem.ClearScriptBlockTokenCache();
             }
+        }
+
+        /// <summary>
+        /// Determine whether the help object carries any sections that were collected
+        /// because their keywords are not recognized (see -IncludeUnknown).
+        /// </summary>
+        /// <param name="fullHelp">The full help object.</param>
+        /// <returns>True if there is at least one unknown section.</returns>
+        private static bool HasUnknownSections(PSObject fullHelp)
+        {
+            return fullHelp?.Properties["UnknownSections"]?.Value is System.Collections.ICollection sections
+                && sections.Count > 0;
         }
 
         private HelpCategory ToHelpCategory(string[] category, ref bool failed)
@@ -420,13 +446,20 @@ namespace Microsoft.PowerShell.Commands
             Diagnostics.Assert(originalHelpObject != null,
                 "HelpObject should not be null");
 
-            if (_viewTokenToAdd == HelpView.Default)
+            HelpView viewToAdd = _viewTokenToAdd;
+            if (IncludeUnknown && viewToAdd == HelpView.Default)
+            {
+                // -IncludeUnknown without -Full shows only the unknown sections.
+                viewToAdd = HelpView.UnknownSectionsView;
+            }
+
+            if (viewToAdd == HelpView.Default)
             {
                 s_tracer.WriteLine("Detailed, Full, Examples are not selected. Constructing default view.");
                 return originalHelpObject;
             }
 
-            string tokenToAdd = _viewTokenToAdd.ToString();
+            string tokenToAdd = viewToAdd.ToString();
             // We are changing the types without modifying the original object.
             // The contract between help command and helpsystem does not
             // allow us to modify returned help objects.
@@ -608,6 +641,13 @@ namespace Microsoft.PowerShell.Commands
                         }
                         else
                         {
+                            // Used alone, -IncludeUnknown shows only the unknown sections,
+                            // so there is nothing to write when the help has none.
+                            if (IncludeUnknown && _viewTokenToAdd == HelpView.Default && !HasUnknownSections(helpInfo.FullHelp))
+                            {
+                                return;
+                            }
+
                             PSObject objectToReturn = TransformView(helpInfo.FullHelp);
                             objectToReturn.IsHelpObject = true;
                             WriteObject(objectToReturn);

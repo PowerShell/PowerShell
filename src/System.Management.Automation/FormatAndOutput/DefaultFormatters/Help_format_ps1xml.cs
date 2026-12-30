@@ -439,6 +439,10 @@ if (($_.relatedLinks -ne $()) -and ($_.relatedLinks.navigationLink -ne $()) -and
                 ViewsOf_MamlCommandHelpInfo_FullView(sharedControls));
 
             yield return new ExtendedTypeDefinition(
+                "MamlCommandHelpInfo#UnknownSectionsView",
+                ViewsOf_MamlCommandHelpInfo_UnknownSectionsView());
+
+            yield return new ExtendedTypeDefinition(
                 "ProviderHelpInfo",
                 ViewsOf_ProviderHelpInfo(sharedControls));
 
@@ -767,8 +771,42 @@ if (($_.relatedLinks -ne $()) -and ($_.relatedLinks.navigationLink -ne $()) -and
                         .StartFrame(leftIndent: 4)
                             .AddPropertyExpressionBinding(@"relatedLinks", customControl: sharedControls[19])
                         .EndFrame()
+                        .AddPropertyExpressionBinding(@"UnknownSections", enumerateCollection: true, selectedByScript: @"($null -ne $_.UnknownSections) -and ($_.UnknownSections.Count -gt 0)", customControl: CreateUnknownSectionsControl())
                     .EndEntry()
                 .EndControl());
+        }
+
+        /// <summary>
+        /// The view used by Get-Help -IncludeUnknown (without -Full), which shows only the sections
+        /// whose keywords are not recognized as standard help keywords.
+        /// </summary>
+        private static IEnumerable<FormatViewDefinition> ViewsOf_MamlCommandHelpInfo_UnknownSectionsView()
+        {
+            yield return new FormatViewDefinition("UnknownSectionsCommandHelp",
+                CustomControl.Create()
+                    .StartEntry()
+                        .AddPropertyExpressionBinding(@"UnknownSections", enumerateCollection: true, customControl: CreateUnknownSectionsControl())
+                    .EndEntry()
+                .EndControl());
+        }
+
+        /// <summary>
+        /// Display each unknown section as its heading, exactly as written in the comment-based help,
+        /// followed by its text indented beneath it.
+        /// </summary>
+        private static CustomControl CreateUnknownSectionsControl()
+        {
+            return CustomControl.Create()
+                    .StartEntry()
+                        .AddPropertyExpressionBinding(@"Heading")
+                        .AddNewline()
+                        .StartFrame(leftIndent: 4)
+                            .AddPropertyExpressionBinding(@"Text")
+                            .AddNewline()
+                        .EndFrame()
+                        .AddNewline()
+                    .EndEntry()
+                .EndControl();
         }
 
         private static IEnumerable<FormatViewDefinition> ViewsOf_ProviderHelpInfo(CustomControl[] sharedControls)
