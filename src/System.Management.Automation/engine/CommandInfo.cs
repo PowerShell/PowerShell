@@ -189,7 +189,7 @@ namespace System.Management.Automation
                     {
                         if (Module.Version.Equals(new Version(0, 0)))
                         {
-                            if (Module.Path.EndsWith(StringLiterals.PowerShellDataFileExtension, StringComparison.OrdinalIgnoreCase))
+                            if (DotScriptFileExtensions.IsManifestPath(Module.Path))
                             {
                                 // Manifest module (.psd1)
                                 Module.SetVersion(ModuleIntrinsics.GetManifestModuleVersion(Module.Path));

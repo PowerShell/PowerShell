@@ -627,7 +627,7 @@ namespace System.Management.Automation
                     break;
                 }
 
-                if (string.Equals(extension, StringLiterals.PowerShellScriptFileExtension, StringComparison.OrdinalIgnoreCase))
+                if (DotScriptFileExtensions.IsScriptExtension(extension))
                 {
                     if ((_commandTypes & CommandTypes.ExternalScript) != 0)
                     {
@@ -1335,11 +1335,14 @@ namespace System.Management.Automation
             // Add the extensions for script, module and data files in that order...
             if (_commandTypes.HasFlag(CommandTypes.ExternalScript))
             {
+                result.Add(name + StringLiterals.DotScriptFileExtension);
                 result.Add(name + StringLiterals.PowerShellScriptFileExtension);
                 if (!commandDiscovery)
                 {
-                    // psd1 and psm1 are not executable, so don't add them
+                    // manifests and script modules are not executable, so don't add them during command discovery
+                    result.Add(name + StringLiterals.DotScriptModuleFileExtension);
                     result.Add(name + StringLiterals.PowerShellModuleFileExtension);
+                    result.Add(name + StringLiterals.DotScriptDataFileExtension);
                     result.Add(name + StringLiterals.PowerShellDataFileExtension);
                 }
             }

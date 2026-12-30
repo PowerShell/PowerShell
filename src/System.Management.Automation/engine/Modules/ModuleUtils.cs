@@ -220,9 +220,8 @@ namespace System.Management.Automation.Internal
                 // If the parent directory is NOT a root folder, then it could be the module folder.
                 if (!string.IsNullOrEmpty(parentDirName))
                 {
-                    string manifestPath = Path.Combine(directory, parentDirName);
-                    manifestPath += StringLiterals.PowerShellDataFileExtension;
-                    if (File.Exists(manifestPath) && ver.Equals(ModuleIntrinsics.GetManifestModuleVersion(manifestPath)))
+                    string manifestPath = DotScriptFileExtensions.FindExistingManifest(Path.Combine(directory, parentDirName));
+                    if (manifestPath != null && ver.Equals(ModuleIntrinsics.GetManifestModuleVersion(manifestPath)))
                     {
                         result.Add(manifestPath);
                         return result;
@@ -233,9 +232,8 @@ namespace System.Management.Automation.Internal
             // If we reach here, then use the given directory as the module folder.
             foreach (Version version in GetModuleVersionSubfolders(directory))
             {
-                string manifestPath = Path.Combine(directory, version.ToString(), fileName);
-                manifestPath += StringLiterals.PowerShellDataFileExtension;
-                if (File.Exists(manifestPath) && version.Equals(ModuleIntrinsics.GetManifestModuleVersion(manifestPath)))
+                string manifestPath = DotScriptFileExtensions.FindExistingManifest(Path.Combine(directory, version.ToString(), fileName));
+                if (manifestPath != null && version.Equals(ModuleIntrinsics.GetManifestModuleVersion(manifestPath)))
                 {
                     result.Add(manifestPath);
                 }
@@ -289,9 +287,8 @@ namespace System.Management.Automation.Internal
                 string proposedModuleName = Path.GetFileName(directoryToCheck);
                 foreach (Version version in versionDirectories)
                 {
-                    string manifestPath = Path.Combine(directoryToCheck, version.ToString(), proposedModuleName);
-                    manifestPath += StringLiterals.PowerShellDataFileExtension;
-                    if (File.Exists(manifestPath))
+                    string manifestPath = DotScriptFileExtensions.FindExistingManifest(Path.Combine(directoryToCheck, version.ToString(), proposedModuleName));
+                    if (manifestPath != null)
                     {
                         if (HasSkippedFileAttribute(manifestPath))
                         {
@@ -543,7 +540,7 @@ namespace System.Management.Automation.Internal
                     }
 
                     // moduleVersionRequired is bypassed by FullyQualifiedModule from calling method. This is the only place where guid will be involved.
-                    if (moduleVersionRequired && modulePath.EndsWith(StringLiterals.PowerShellDataFileExtension, StringComparison.OrdinalIgnoreCase))
+                    if (moduleVersionRequired && DotScriptFileExtensions.IsManifestPath(modulePath))
                     {
                         tempModuleInfo.SetVersion(ModuleIntrinsics.GetManifestModuleVersion(modulePath));
                         tempModuleInfo.SetGuid(ModuleIntrinsics.GetManifestGuid(modulePath));

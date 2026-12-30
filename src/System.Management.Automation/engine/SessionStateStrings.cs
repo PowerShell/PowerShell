@@ -81,9 +81,19 @@ namespace System.Management.Automation
         internal const string SessionState = "SessionState";
 
         /// <summary>
+        /// The file extension (including the dot) of a DotScript script file.
+        /// </summary>
+        internal const string DotScriptFileExtension = ".ds";
+
+        /// <summary>
         /// The file extension (including the dot) of an PowerShell script file.
         /// </summary>
         internal const string PowerShellScriptFileExtension = ".ps1";
+
+        /// <summary>
+        /// The file extension (including the dot) of a DotScript module file.
+        /// </summary>
+        internal const string DotScriptModuleFileExtension = ".dsm";
 
         /// <summary>
         /// The file extension (including the dot) of an PowerShell module file.
@@ -109,6 +119,11 @@ namespace System.Management.Automation
         /// The file extension (including the dot) of a PowerShell role capability file.
         /// </summary>
         internal const string PowerShellRoleCapabilityFileExtension = ".psrc";
+
+        /// <summary>
+        /// The file extension (including the dot) of a DotScript module manifest / data file.
+        /// </summary>
+        internal const string DotScriptDataFileExtension = ".dsd";
 
         /// <summary>
         /// The file extension (including the dot) of an PowerShell data file.

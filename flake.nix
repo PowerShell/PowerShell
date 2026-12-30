@@ -1,0 +1,63 @@
+{
+  description = "Dot Shell — NixOS-native DotScript shell";
+
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+
+  outputs = { self, nixpkgs }:
+    let
+      systems = [ "x86_64-linux" "aarch64-linux" ];
+      forAllSystems = nixpkgs.lib.genAttrs systems;
+    in
+    {
+      lib.mkDotScriptModule = import ./nix/mkDotScriptModule.nix { inherit (nixpkgs) lib; };
+
+      overlays.default = final: prev: {
+        dotshell = self.packages.${final.system}.dotshell;
+      };
+
+      nixosModules.default = import ./nix/nixos-module.nix;
+      homeManagerModules.default = import ./nix/home-manager-module.nix;
+
+      packages = forAllSystems (system:
+        let
+          pkgs = import nixpkgs { inherit system; };
+          libpsl-native = pkgs.callPackage ./nix/libpsl-native.nix { };
+          dotshell = pkgs.callPackage ./nix/dotshell.nix {
+            inherit libpsl-native;
+            mkDotScriptModule = (self.lib.mkDotScriptModule pkgs).mkDotScriptModule;
+          };
+        in
+        {
+          inherit dotshell libpsl-native;
+          default = dotshell;
+        });
+
+      devShells = forAllSystems (system:
+        let
+          pkgs = import nixpkgs { inherit system; };
+        in
+        {
+          default = pkgs.mkShell {
+            packages = [
+              pkgs.dotnetCorePackages.sdk_11_0
+              pkgs.cmake
+              pkgs.ninja
+              pkgs.mkdocs
+              pkgs.python3Packages.mkdocs-material
+            ];
+            DOTNET_CLI_TELEMETRY_OPTOUT = "1";
+          };
+        });
+
+      checks = forAllSystems (system:
+        let
+          pkgs = import nixpkgs { inherit system; };
+        in
+        {
+          dotshell = self.packages.${system}.dotshell;
+          docs = pkgs.runCommand "dotshell-docs" { nativeBuildInputs = [ pkgs.mkdocs pkgs.python3Packages.mkdocs-material ]; } ''
+            mkdocs build --strict -f ${./mkdocs.yml} -d $out
+          '';
+        });
+    };
+}

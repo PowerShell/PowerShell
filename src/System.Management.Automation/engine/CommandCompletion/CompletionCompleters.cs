@@ -3238,7 +3238,7 @@ namespace System.Management.Automation
                 {
                     // ps1 files and directories. We only complete the files with .ps1 extension for Get-Command, because the -Syntax
                     // may only works on files with .ps1 extension
-                    var ps1Extension = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { StringLiterals.PowerShellScriptFileExtension };
+                    var ps1Extension = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { StringLiterals.DotScriptFileExtension, StringLiterals.PowerShellScriptFileExtension };
                     var moduleFilesResults = new List<CompletionResult>(CompleteFilename(context, /* containerOnly: */ false, ps1Extension));
                     if (moduleFilesResults.Count > 0)
                         result.AddRange(moduleFilesResults);
@@ -3301,7 +3301,7 @@ namespace System.Management.Automation
                     result.AddRange(commandResults);
 
                 // ps1 files and directories
-                var ps1Extension = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { StringLiterals.PowerShellScriptFileExtension };
+                var ps1Extension = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { StringLiterals.DotScriptFileExtension, StringLiterals.PowerShellScriptFileExtension };
                 var fileResults = new List<CompletionResult>(CompleteFilename(context, /* containerOnly: */ false, ps1Extension));
                 if (fileResults.Count > 0)
                     result.AddRange(fileResults);
@@ -3522,8 +3522,11 @@ namespace System.Management.Automation
                 if (isImportModule)
                 {
                     var moduleExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-                            {   StringLiterals.PowerShellScriptFileExtension,
+                            {   StringLiterals.DotScriptFileExtension,
+                                StringLiterals.PowerShellScriptFileExtension,
+                                StringLiterals.DotScriptModuleFileExtension,
                                 StringLiterals.PowerShellModuleFileExtension,
+                                StringLiterals.DotScriptDataFileExtension,
                                 StringLiterals.PowerShellDataFileExtension,
                                 StringLiterals.PowerShellNgenAssemblyExtension,
                                 StringLiterals.PowerShellILAssemblyExtension,

@@ -106,13 +106,14 @@ namespace System.Management.Automation
             string[] profilePaths = new string[] { allUsersAllHosts, allUsersCurrentHost, currentUserAllHosts, currentUserCurrentHost };
             foreach (string profilePath in profilePaths)
             {
-                if (!System.IO.File.Exists(profilePath))
+                string resolvedProfile = DotScriptFileExtensions.ResolveExistingProfile(profilePath);
+                if (!System.IO.File.Exists(resolvedProfile))
                 {
                     continue;
                 }
 
                 command = new PSCommand();
-                command.AddCommand(profilePath, false);
+                command.AddCommand(resolvedProfile, false);
                 commands.Add(command);
             }
 
@@ -147,7 +148,12 @@ namespace System.Management.Automation
             }
             else
             {
+#if UNIX
+                // NixOS system profile lives under /etc/dotshell.
+                basePath = "/etc/dotshell";
+#else
                 basePath = GetAllUsersFolderPath(shellId);
+#endif
             }
 
             if (string.IsNullOrEmpty(basePath))
@@ -155,7 +161,7 @@ namespace System.Management.Automation
                 return string.Empty;
             }
 
-            string profileName = useTestProfile ? "profile_test.ps1" : "profile.ps1";
+            string profileName = useTestProfile ? "profile_test.ds" : "profile.ds";
 
             if (!string.IsNullOrEmpty(shellId))
             {

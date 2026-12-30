@@ -1,0 +1,96 @@
+{ config, lib, pkgs, ... }:
+
+let
+  cfg = config.programs.dotshell;
+  moduleEnv = pkgs.symlinkJoin {
+    name = "dotshell-modules";
+    paths = cfg.modules;
+  };
+in
+{
+  options.programs.dotshell = {
+    enable = lib.mkEnableOption "Dot Shell on NixOS";
+
+    package = lib.mkOption {
+      type = lib.types.package;
+      default = pkgs.dotshell or pkgs.callPackage ./dotshell.nix {
+        libpsl-native = pkgs.callPackage ./libpsl-native.nix { };
+        mkDotScriptModule = (import ./mkDotScriptModule.nix { inherit lib; } pkgs).mkDotScriptModule;
+      };
+      description = "Dot Shell package providing /bin/dotsh.";
+    };
+
+    modules = lib.mkOption {
+      type = lib.types.listOf lib.types.package;
+      default = [ ];
+      description = "DotScript modules composed onto DOTSHELL_MODULE_PATH.";
+    };
+
+    packages = lib.mkOption {
+      type = lib.types.listOf lib.types.package;
+      default = [ ];
+      description = "Extra packages installed with Dot Shell.";
+    };
+
+    defaultShell = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = "Register Dot Shell as a login shell.";
+    };
+
+    systemProfile = lib.mkOption {
+      type = lib.types.lines;
+      default = "";
+      description = "Contents of /etc/dotshell/profile.ds.";
+    };
+
+    dotfiles = lib.mkOption {
+      type = lib.types.attrsOf lib.types.str;
+      default = { };
+      description = "System-wide Dot Shell files installed under /etc/dotshell.";
+    };
+
+    nixIntegration = {
+      enable = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "Enable the built-in DotShell.Nix module.";
+      };
+
+      defaultFlake = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        description = "Default flake used by DotShell.Nix cmdlets.";
+      };
+
+      allowImperativeInstall = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "When false, set DOTSHELL_ALLOW_IMPERATIVE_INSTALL=0 for hardened or impermanent hosts.";
+      };
+    };
+  };
+
+  config = lib.mkIf cfg.enable {
+    environment.systemPackages = [ cfg.package ] ++ cfg.packages;
+    environment.pathsToLink = [ "/share/dotshell/Modules" ];
+    environment.shells = lib.mkIf cfg.defaultShell [ "${cfg.package}/bin/dotsh" ];
+
+    environment.sessionVariables = {
+      DOTSHELL_MODULE_PATH = lib.concatStringsSep ":" (
+        [ "/run/current-system/sw/share/dotshell/Modules" ]
+        ++ lib.optional (cfg.modules != [ ]) "${moduleEnv}/share/dotshell/Modules"
+      );
+      DOTSHELL_ALLOW_IMPERATIVE_INSTALL = lib.mkIf (!cfg.nixIntegration.allowImperativeInstall) "0";
+      DOTSHELL_DEFAULT_FLAKE = lib.mkIf (cfg.nixIntegration.defaultFlake != null) cfg.nixIntegration.defaultFlake;
+    };
+
+    environment.etc = {
+      "dotshell/profile.ds".text = cfg.systemProfile;
+    } // lib.mapAttrs' (name: value: lib.nameValuePair "dotshell/${name}" { text = value; }) cfg.dotfiles;
+
+    systemd.tmpfiles.rules = [
+      "d /etc/dotshell 0755 root root -"
+    ];
+  };
+}

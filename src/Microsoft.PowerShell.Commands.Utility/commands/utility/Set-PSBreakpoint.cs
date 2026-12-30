@@ -149,7 +149,10 @@ namespace Microsoft.PowerShell.Commands
 
                         string extension = Path.GetExtension(providerPath);
 
-                        if (!extension.Equals(".ps1", StringComparison.OrdinalIgnoreCase) && !extension.Equals(".psm1", StringComparison.OrdinalIgnoreCase))
+                        if (!extension.Equals(".ds", StringComparison.OrdinalIgnoreCase) &&
+                            !extension.Equals(".ps1", StringComparison.OrdinalIgnoreCase) &&
+                            !extension.Equals(".dsm", StringComparison.OrdinalIgnoreCase) &&
+                            !extension.Equals(".psm1", StringComparison.OrdinalIgnoreCase))
                         {
                             WriteError(
                                 new ErrorRecord(

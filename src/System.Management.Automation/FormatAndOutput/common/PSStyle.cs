@@ -628,7 +628,10 @@ namespace System.Management.Automation
                 Extension.AddWithoutValidation(".cab", "\x1b[31;1m");
                 Extension.AddWithoutValidation(".7z", "\x1b[31;1m");
 
-                // powershell
+                // DotScript and PowerShell-compatible extensions
+                Extension.AddWithoutValidation(".ds", "\x1b[33;1m");
+                Extension.AddWithoutValidation(".dsd", "\x1b[33;1m");
+                Extension.AddWithoutValidation(".dsm", "\x1b[33;1m");
                 Extension.AddWithoutValidation(".ps1", "\x1b[33;1m");
                 Extension.AddWithoutValidation(".psd1", "\x1b[33;1m");
                 Extension.AddWithoutValidation(".psm1", "\x1b[33;1m");

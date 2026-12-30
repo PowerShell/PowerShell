@@ -1083,7 +1083,12 @@ namespace System.Management.Automation
                 if (Version.TryParse(versionString, out version))
                 {
                     moduleCommandName = moduleCommandName.Substring(secondBackslash + 1, moduleCommandName.Length - secondBackslash - 1);
-                    moduleName = commandName.Substring(0, colonOrBackslash) + "\\" + versionString + "\\" + commandName.Substring(0, colonOrBackslash) + ".psd1";
+                    string versionedBase = commandName.Substring(0, colonOrBackslash) + "\\" + versionString + "\\" + commandName.Substring(0, colonOrBackslash);
+                    moduleName = versionedBase + ".dsd";
+                    if (!System.IO.File.Exists(moduleName) && System.IO.File.Exists(versionedBase + ".psd1"))
+                    {
+                        moduleName = versionedBase + ".psd1";
+                    }
                 }
                 else
                 {
@@ -1310,9 +1315,10 @@ namespace System.Management.Automation
                 s_cachedPathExtCollection = pathExt != null
                     ? pathExt.ToLower().Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
                     : Array.Empty<string>();
-                s_cachedPathExtCollectionWithPs1 = new string[s_cachedPathExtCollection.Length + 1];
-                s_cachedPathExtCollectionWithPs1[0] = StringLiterals.PowerShellScriptFileExtension;
-                Array.Copy(s_cachedPathExtCollection, 0, s_cachedPathExtCollectionWithPs1, 1, s_cachedPathExtCollection.Length);
+                s_cachedPathExtCollectionWithPs1 = new string[s_cachedPathExtCollection.Length + 2];
+                s_cachedPathExtCollectionWithPs1[0] = StringLiterals.DotScriptFileExtension;
+                s_cachedPathExtCollectionWithPs1[1] = StringLiterals.PowerShellScriptFileExtension;
+                Array.Copy(s_cachedPathExtCollection, 0, s_cachedPathExtCollectionWithPs1, 2, s_cachedPathExtCollection.Length);
 
                 s_pathExtCacheKey = pathExt;
             }

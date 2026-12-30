@@ -1559,11 +1559,11 @@ namespace System.Management.Automation.Remoting
                 {
                     string ext = System.IO.Path.GetExtension(path);
 
-                    if (!ext.Equals(StringLiterals.PowerShellScriptFileExtension, StringComparison.OrdinalIgnoreCase) &&
-                        !ext.Equals(StringLiterals.PowerShellModuleFileExtension, StringComparison.OrdinalIgnoreCase))
+                    if (!DotScriptFileExtensions.IsScriptExtension(ext) &&
+                        !DotScriptFileExtensions.IsScriptModuleExtension(ext))
                     {
                         throw new InvalidOperationException(StringUtil.Format(RemotingErrorIdStrings.DISCInvalidExtension, key, ext,
-                            string.Join(", ", StringLiterals.PowerShellScriptFileExtension, StringLiterals.PowerShellModuleFileExtension)));
+                            string.Join(", ", StringLiterals.DotScriptFileExtension, StringLiterals.PowerShellScriptFileExtension, StringLiterals.DotScriptModuleFileExtension, StringLiterals.PowerShellModuleFileExtension)));
                     }
                 }
                 catch (ArgumentException argumentException)

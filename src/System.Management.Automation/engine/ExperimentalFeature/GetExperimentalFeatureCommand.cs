@@ -96,7 +96,7 @@ namespace Microsoft.PowerShell.Commands
                 foreach (string moduleFile in ModuleUtils.GetDefaultAvailableModuleFiles(uniquePath))
                 {
                     // We only care about module manifest files because that's where experimental features are declared.
-                    if (!moduleFile.EndsWith(StringLiterals.PowerShellDataFileExtension, StringComparison.OrdinalIgnoreCase))
+                    if (!DotScriptFileExtensions.IsManifestPath(moduleFile))
                     {
                         continue;
                     }

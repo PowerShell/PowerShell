@@ -307,17 +307,19 @@ namespace System.Management.Automation
         /// </summary>
         public enum XDG_Type
         {
-            /// <summary> XDG_CONFIG_HOME/powershell </summary>
+            /// <summary> XDG_CONFIG_HOME/dotshell </summary>
             CONFIG,
-            /// <summary> XDG_CACHE_HOME/powershell </summary>
+            /// <summary> XDG_CACHE_HOME/dotshell </summary>
             CACHE,
-            /// <summary> XDG_DATA_HOME/powershell </summary>
+            /// <summary> XDG_DATA_HOME/dotshell </summary>
             DATA,
-            /// <summary> XDG_DATA_HOME/powershell/Modules </summary>
+            /// <summary> XDG_DATA_HOME/dotshell/Modules </summary>
             USER_MODULES,
-            /// <summary> /usr/local/share/powershell/Modules </summary>
+            /// <summary> NixOS system modules, then /usr/local/share/dotshell/Modules </summary>
             SHARED_MODULES,
-            /// <summary> XDG_CONFIG_HOME/powershell </summary>
+            /// <summary> XDG_STATE_HOME/dotshell </summary>
+            STATE,
+            /// <summary> XDG_CONFIG_HOME/dotshell </summary>
             DEFAULT
         }
 
@@ -333,10 +335,11 @@ namespace System.Management.Automation
             string xdgcachehome = Environment.GetEnvironmentVariable("XDG_CACHE_HOME");
             string envHome = GetHomeOrCreateTempHome();
 
-            string xdgConfigHomeDefault = Path.Combine(envHome, ".config", "powershell");
-            string xdgDataHomeDefault = Path.Combine(envHome, ".local", "share", "powershell");
+            string xdgConfigHomeDefault = Path.Combine(envHome, ".config", "dotshell");
+            string xdgDataHomeDefault = Path.Combine(envHome, ".local", "share", "dotshell");
             string xdgModuleDefault = Path.Combine(xdgDataHomeDefault, "Modules");
-            string xdgCacheDefault = Path.Combine(envHome, ".cache", "powershell");
+            string xdgCacheDefault = Path.Combine(envHome, ".cache", "dotshell");
+            string xdgStateDefault = Path.Combine(envHome, ".local", "state", "dotshell");
 
             try
             {
@@ -346,7 +349,7 @@ namespace System.Management.Automation
                         // Use 'XDG_CONFIG_HOME' if it's set, otherwise use the default path.
                         return string.IsNullOrEmpty(xdgconfighome)
                             ? xdgConfigHomeDefault
-                            : Path.Combine(xdgconfighome, "powershell");
+                            : Path.Combine(xdgconfighome, "dotshell");
 
                     case XDG_Type.DATA:
                         // Use 'XDG_DATA_HOME' if it's set, otherwise use the default path.
@@ -356,7 +359,7 @@ namespace System.Management.Automation
                             Directory.CreateDirectory(xdgDataHomeDefault);
                             return xdgDataHomeDefault;
                         }
-                        return Path.Combine(xdgdatahome, "powershell");
+                        return Path.Combine(xdgdatahome, "dotshell");
 
                     case XDG_Type.USER_MODULES:
                         // Use 'XDG_DATA_HOME' if it's set, otherwise use the default path.
@@ -365,10 +368,23 @@ namespace System.Management.Automation
                             Directory.CreateDirectory(xdgModuleDefault);
                             return xdgModuleDefault;
                         }
-                        return Path.Combine(xdgdatahome, "powershell", "Modules");
+                        return Path.Combine(xdgdatahome, "dotshell", "Modules");
 
                     case XDG_Type.SHARED_MODULES:
-                        return "/usr/local/share/powershell/Modules";
+                        if (Directory.Exists(DotShellPaths.NixOsSystemModules))
+                        {
+                            return DotShellPaths.NixOsSystemModules;
+                        }
+
+                        return "/usr/local/share/dotshell/Modules";
+
+                    case XDG_Type.STATE:
+                        string xdgstatehome = Environment.GetEnvironmentVariable("XDG_STATE_HOME");
+                        string statePath = string.IsNullOrEmpty(xdgstatehome)
+                            ? xdgStateDefault
+                            : Path.Combine(xdgstatehome, "dotshell");
+                        Directory.CreateDirectory(statePath);
+                        return statePath;
 
                     case XDG_Type.CACHE:
                         // Use 'XDG_CACHE_HOME' if it's set, otherwise use the default path.
@@ -378,7 +394,7 @@ namespace System.Management.Automation
                             return xdgCacheDefault;
                         }
 
-                        string cachePath = Path.Combine(xdgcachehome, "powershell");
+                        string cachePath = Path.Combine(xdgcachehome, "dotshell");
                         Directory.CreateDirectory(cachePath);
                         return cachePath;
 

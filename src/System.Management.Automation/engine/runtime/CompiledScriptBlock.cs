@@ -206,7 +206,7 @@ namespace System.Management.Automation
             var scriptFile = scriptExtent.File;
 
             if (scriptFile != null
-                && scriptFile.EndsWith(StringLiterals.PowerShellDataFileExtension, StringComparison.OrdinalIgnoreCase)
+                && DotScriptFileExtensions.IsManifestPath(scriptFile)
                 && IsScriptBlockInFactASafeHashtable())
             {
                 // Skip the scan for .psd1 files if their content is in fact a safe HashtableAst.

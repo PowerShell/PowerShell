@@ -110,7 +110,7 @@ namespace Microsoft.PowerShell.Commands
             string filePath = filePaths[0];
             ExternalScriptInfo scriptInfo = null;
             string ext = System.IO.Path.GetExtension(filePath);
-            if (ext.Equals(StringLiterals.PowerShellDataFileExtension, StringComparison.OrdinalIgnoreCase))
+            if (DotScriptFileExtensions.IsManifestExtension(ext))
             {
                 // Create a script info for loading the file...
                 string scriptName;
@@ -168,6 +168,7 @@ namespace Microsoft.PowerShell.Commands
                                     && !IsValidFilePath(nestedModule.Name + StringLiterals.PowerShellILAssemblyExtension, module, true)
                                     && !IsValidFilePath(nestedModule.Name + StringLiterals.PowerShellNgenAssemblyExtension, module, true)
                                     && !IsValidFilePath(nestedModule.Name + StringLiterals.PowerShellILExecutableExtension, module, true)
+                                    && !IsValidFilePath(nestedModule.Name + StringLiterals.DotScriptModuleFileExtension, module, true)
                                     && !IsValidFilePath(nestedModule.Name + StringLiterals.PowerShellModuleFileExtension, module, true)
                                     && !IsValidGacAssembly(nestedModule.Name))
                                 {
@@ -294,7 +295,7 @@ namespace Microsoft.PowerShell.Commands
 
         // All module extensions except ".psd1" are valid RootModule extensions
         private static readonly IReadOnlyList<string> s_validRootModuleExtensions = ModuleIntrinsics.PSModuleExtensions
-            .Where(static ext => !string.Equals(ext, StringLiterals.PowerShellDataFileExtension, StringComparison.OrdinalIgnoreCase))
+            .Where(static ext => !DotScriptFileExtensions.IsManifestExtension(ext))
             .ToArray();
 
         /// <summary>

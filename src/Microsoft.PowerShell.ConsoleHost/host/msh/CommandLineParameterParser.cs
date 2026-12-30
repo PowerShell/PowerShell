@@ -1480,7 +1480,7 @@ namespace Microsoft.PowerShell
                 }
 #if !UNIX
                 // Only do the .ps1 extension check on Windows since shebang is not supported
-                if (!_file.EndsWith(".ps1", StringComparison.OrdinalIgnoreCase))
+                if (!DotScriptFileExtensions.IsScriptPath(_file))
                 {
                     SetCommandLineError(string.Format(CultureInfo.CurrentCulture, CommandLineParameterParserStrings.InvalidFileArgumentExtension, args[i]));
                     return false;

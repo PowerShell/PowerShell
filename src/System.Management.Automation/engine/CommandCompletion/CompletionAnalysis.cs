@@ -2364,7 +2364,9 @@ namespace System.Management.Automation
                             case UsingStatementKind.Module:
                                 var moduleExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
                                 {
+                                    StringLiterals.DotScriptModuleFileExtension,
                                     StringLiterals.PowerShellModuleFileExtension,
+                                    StringLiterals.DotScriptDataFileExtension,
                                     StringLiterals.PowerShellDataFileExtension,
                                     StringLiterals.PowerShellNgenAssemblyExtension,
                                     StringLiterals.PowerShellILAssemblyExtension,

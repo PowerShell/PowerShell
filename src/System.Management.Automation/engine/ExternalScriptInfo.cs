@@ -221,7 +221,7 @@ namespace System.Management.Automation
                     // Skip ShouldRun check for .psd1 files.
                     // Use ValidateScriptInfo() for explicitly validating the checkpolicy for psd1 file.
                     //
-                    if (!_path.EndsWith(".psd1", StringComparison.OrdinalIgnoreCase))
+                    if (!DotScriptFileExtensions.IsManifestPath(_path))
                     {
                         ValidateScriptInfo(null);
                     }

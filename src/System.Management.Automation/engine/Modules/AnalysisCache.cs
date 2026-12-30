@@ -59,11 +59,11 @@ namespace System.Management.Automation
             if (!testOnly)
             {
                 var extension = Path.GetExtension(modulePath);
-                if (extension.Equals(StringLiterals.PowerShellDataFileExtension, StringComparison.OrdinalIgnoreCase))
+                if (DotScriptFileExtensions.IsManifestExtension(extension))
                 {
                     result = AnalyzeManifestModule(modulePath, context, lastWriteTime, etwEnabled);
                 }
-                else if (extension.Equals(StringLiterals.PowerShellModuleFileExtension, StringComparison.OrdinalIgnoreCase))
+                else if (DotScriptFileExtensions.IsScriptModuleExtension(extension))
                 {
                     result = AnalyzeScriptModule(modulePath, context, lastWriteTime);
                 }
@@ -197,7 +197,7 @@ namespace System.Management.Automation
             if (modulePathObj is not string modulePath)
                 return true;
 
-            if (modulePath.EndsWith(StringLiterals.PowerShellModuleFileExtension, StringComparison.OrdinalIgnoreCase))
+            if (DotScriptFileExtensions.IsScriptModulePath(modulePath))
             {
                 // A script module can't exactly define cmdlets, but it can import a binary module (as nested), so
                 // it can indirectly define cmdlets.  And obviously a script module can define functions and aliases.
@@ -371,11 +371,14 @@ namespace System.Management.Automation
 
                 try
                 {
-                    foreach (string item in Directory.EnumerateFiles(baseDirectory, "*.ps1"))
+                    foreach (string pattern in new[] { "*.ds", "*.ps1" })
                     {
-                        var command = Path.GetFileNameWithoutExtension(item);
-                        result.AddOrUpdate(command, CommandTypes.ExternalScript,
-                            static (_, existingCommandType) => existingCommandType | CommandTypes.ExternalScript);
+                        foreach (string item in Directory.EnumerateFiles(baseDirectory, pattern))
+                        {
+                            var command = Path.GetFileNameWithoutExtension(item);
+                            result.AddOrUpdate(command, CommandTypes.ExternalScript,
+                                static (_, existingCommandType) => existingCommandType | CommandTypes.ExternalScript);
+                        }
                     }
                 }
                 catch (UnauthorizedAccessException)

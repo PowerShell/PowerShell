@@ -2456,9 +2456,8 @@ namespace System.Management.Automation.Runspaces
                     // throw the exception instead of writing it out...
                     if ((!string.IsNullOrEmpty(context.ModuleBeingProcessed) &&
                          Path.GetExtension(context.ModuleBeingProcessed)
-                             .Equals(
-                                 StringLiterals.PowerShellDataFileExtension,
-                                 StringComparison.OrdinalIgnoreCase)) ||
+                             is string processedExtension &&
+                         DotScriptFileExtensions.IsManifestExtension(processedExtension)) ||
                         ThrowOnRunspaceOpenError)
                     {
                         throw error;
@@ -4892,7 +4891,7 @@ end {
         }
 
         internal const string DefaultPromptFunctionText = @"
-""PS $($executionContext.SessionState.Path.CurrentLocation)$('>' * ($nestedPromptLevel + 1)) "";
+""DS $($executionContext.SessionState.Path.CurrentLocation)$('>' * ($nestedPromptLevel + 1)) "";
 # .Link
 # https://go.microsoft.com/fwlink/?LinkID=225750
 # .ExternalHelp System.Management.Automation.dll-help.xml

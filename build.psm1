@@ -682,7 +682,7 @@ Fix steps:
     }
 
     # Get the folder path where pwsh.exe is located.
-    if ((Split-Path $Options.Output -Leaf) -like "pwsh*") {
+    if ((Split-Path $Options.Output -Leaf) -like "pwsh*" -or (Split-Path $Options.Output -Leaf) -like "dotsh*") {
         $publishPath = Split-Path $Options.Output -Parent
     }
     else {
@@ -822,7 +822,7 @@ Fix steps:
     ) {
         if ((Test-ShouldGenerateExperimentalFeatures -Runtime $Options.Runtime)) {
             Write-Verbose "Build experimental feature list by running 'Get-ExperimentalFeature'" -Verbose
-            $json = & $publishPath\pwsh -noprofile -command {
+            $json = & (Join-Path $publishPath $(if ($environment.IsWindows) { 'dotsh.exe' } else { 'dotsh' })) -noprofile -command {
                 $expFeatures = Get-ExperimentalFeature | ForEach-Object -MemberName Name
                 ConvertTo-Json $expFeatures
             }
@@ -1169,6 +1169,14 @@ function Restore-PSModuleToBuild
     Write-Log -message "Restore PowerShell modules to $publishPath"
     $modulesDir = Join-Path -Path $publishPath -ChildPath "Modules"
     Copy-PSGalleryModules -Destination $modulesDir -CsProjPath "$PSScriptRoot\src\Modules\PSGalleryModules.csproj"
+    Copy-DotShellNixModule -Destination $modulesDir -PublishPath $PublishPath
+
+    # Compatibility symlink so existing tests that look for pwsh still resolve.
+    $dotsh = Join-Path $PublishPath 'dotsh'
+    $pwshLink = Join-Path $PublishPath 'pwsh'
+    if ((Test-Path $dotsh) -and -not (Test-Path $pwshLink)) {
+        New-Item -ItemType SymbolicLink -Path $pwshLink -Target 'dotsh' | Out-Null
+    }
 
     # Remove .nupkg.metadata files
     Get-ChildItem $PublishPath -Filter '.nupkg.metadata' -Recurse | ForEach-Object { Remove-Item $_.FullName -ErrorAction SilentlyContinue -Force }
@@ -1330,11 +1338,11 @@ function New-PSOptions {
     Write-Verbose "Top project directory is $Top"
 
     $Executable = if ($Runtime -like 'fxdependent*') {
-        "pwsh.dll"
+        "dotsh.dll"
     } elseif ($environment.IsLinux -or $environment.IsMacOS) {
-        "pwsh"
+        "dotsh"
     } elseif ($environment.IsWindows) {
-        "pwsh.exe"
+        "dotsh.exe"
     }
 
     # Build the Output path
@@ -1754,7 +1762,7 @@ function Start-PSPester {
         [string[]]$Tag = @("CI","Feature"),
         [switch]$ThrowOnFailure,
         [string]$BinDir = (Split-Path (Get-PSOptions -DefaultToNew).Output),
-        [string]$powershell = (Join-Path $BinDir 'pwsh'),
+        [string]$powershell = (Join-Path $BinDir $(if ($IsWindows) { 'dotsh.exe' } else { 'dotsh' })),
         [string]$Pester = ([IO.Path]::Combine($BinDir, "Modules", "Pester")),
         [Parameter(ParameterSetName='Unelevate',Mandatory=$true)]
         [switch]$Unelevate,
@@ -3203,7 +3211,7 @@ function Start-DevPowerShell {
 
         # splatting for the win
         $startProcessArgs = @{
-            FilePath = Join-Path $BinDir 'pwsh'
+            FilePath = Join-Path $BinDir $(if ($IsWindows) { 'dotsh.exe' } else { 'dotsh' })
         }
 
         if ($ArgumentList) {
@@ -3715,6 +3723,39 @@ function Copy-PSGalleryModules
         $dontCopy = '*.nupkg', '*.nupkg.metadata', '*.nupkg.sha512', '*.nuspec', 'System.Runtime.InteropServices.RuntimeInformation.dll', 'fullclr'
         Copy-Item -Exclude $dontCopy -Recurse $src/* $dest -ErrorAction Stop
     }
+}
+
+function Copy-DotShellNixModule
+{
+    <#
+    .SYNOPSIS
+        Copies the built-in DotShell.Nix module into the publish Modules directory.
+    #>
+    param(
+        [Parameter(Mandatory)]
+        [string]$Destination,
+
+        [Parameter(Mandatory)]
+        [string]$PublishPath
+    )
+
+    $moduleDir = Join-Path $Destination 'DotShell.Nix'
+    New-Item -ItemType Directory -Force -Path $moduleDir | Out-Null
+    Copy-Item -Force "$PSScriptRoot/src/Modules/Unix/DotShell.Nix/*" $moduleDir
+
+    $dllCandidates = @(
+        (Join-Path $PublishPath 'DotShell.Nix.dll'),
+        (Join-Path $moduleDir 'DotShell.Nix.dll')
+    )
+    $dllCandidates += Get-ChildItem -Path "$PSScriptRoot/src/DotShell.Nix/bin" -Recurse -Filter 'DotShell.Nix.dll' -ErrorAction SilentlyContinue |
+        Select-Object -ExpandProperty FullName
+
+    $dll = $dllCandidates | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+    if (-not $dll) {
+        throw "DotShell.Nix.dll was not found after the build."
+    }
+
+    Copy-Item -Force $dll (Join-Path $moduleDir 'DotShell.Nix.dll')
 }
 
 function Merge-TestLogs
@@ -4836,7 +4877,8 @@ function Clear-NativeDependencies
     ## Currently we do not need to remove any files from WinDesktop runtime.
     $filesToDeleteWinDesktop = @()
 
-    $deps = Get-Content "$PublishFolder/pwsh.deps.json" -Raw | ConvertFrom-Json -Depth 20
+    $depsFile = if (Test-Path "$PublishFolder/dotsh.deps.json") { "$PublishFolder/dotsh.deps.json" } else { "$PublishFolder/pwsh.deps.json" }
+    $deps = Get-Content $depsFile -Raw | ConvertFrom-Json -Depth 20
     $targetRuntime = ".NETCoreApp,Version=v11.0/$($script:Options.Runtime)"
 
     $runtimePackNetCore = $deps.targets.${targetRuntime}.PSObject.Properties.Name -like 'runtimepack.Microsoft.NETCore.App.Runtime*'
@@ -4864,7 +4906,7 @@ function Clear-NativeDependencies
         }
     }
 
-    $deps | ConvertTo-Json -Depth 20 | Set-Content "$PublishFolder/pwsh.deps.json" -Force
+    $deps | ConvertTo-Json -Depth 20 | Set-Content $depsFile -Force
 }
 
 
