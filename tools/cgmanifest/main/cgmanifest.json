@@ -74,16 +74,6 @@
       "Component": {
         "Type": "nuget",
         "Nuget": {
-          "Name": "Microsoft.ApplicationInsights",
-          "Version": "2.23.0"
-        }
-      },
-      "DevelopmentDependency": false
-    },
-    {
-      "Component": {
-        "Type": "nuget",
-        "Nuget": {
           "Name": "Microsoft.Bcl.AsyncInterfaces",
           "Version": "11.0.1"
         }

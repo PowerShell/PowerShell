@@ -20,7 +20,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Xml;
 using Microsoft.PowerShell.Commands;
-using Microsoft.PowerShell.Telemetry;
 using Microsoft.Win32;
 using Dbg = System.Management.Automation.Diagnostics;
 
@@ -734,11 +733,6 @@ namespace System.Management.Automation
             // Get the start info for the process.
             ProcessStartInfo startInfo = GetProcessStartInfo(redirectOutput, redirectError, redirectInput, soloCommand);
 
-            // Send Telemetry indicating what argument passing mode we are in.
-            ApplicationInsightsTelemetry.SendExperimentalUseData(
-                "PSWindowsNativeCommandArgPassing",
-                NativeParameterBinderController.ArgumentPassingStyle.ToString());
-
 #if !UNIX
             string commandPath = this.Path.ToLowerInvariant();
             if (commandPath.EndsWith("powershell.exe") || commandPath.EndsWith("powershell_ise.exe"))
@@ -1149,12 +1143,6 @@ namespace System.Management.Automation
 
                     this.commandRuntime.PipelineProcessor.ExecutionFailed = true;
 
-                    // We send telemetry information only if the feature is enabled.
-                    // This shouldn't be done once, because it's a run-time check we should send telemetry every time.
-                    // Report on the following conditions:
-                    // - The variable is not present
-                    // - The value is not set (variable is null)
-                    // - The value is set to true or false
                     bool useDefaultSetting;
                     bool nativeErrorActionPreferenceSetting = Command.Context.GetBooleanPreference(
                         SpecialVariables.PSNativeCommandUseErrorActionPreferenceVarPath,
@@ -1164,12 +1152,8 @@ namespace System.Management.Automation
                     // The variable is unset
                     if (useDefaultSetting)
                     {
-                        ApplicationInsightsTelemetry.SendExperimentalUseData("PSNativeCommandErrorActionPreference", "unset");
                         return;
                     }
-
-                    // Send the value that was set.
-                    ApplicationInsightsTelemetry.SendExperimentalUseData("PSNativeCommandErrorActionPreference", nativeErrorActionPreferenceSetting.ToString());
 
                     // if it was explicitly set to false, return
                     if (!nativeErrorActionPreferenceSetting)
