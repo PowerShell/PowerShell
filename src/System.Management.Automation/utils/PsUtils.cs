@@ -237,10 +237,10 @@ namespace System.Management.Automation
 
                 bool isPathValid = true;
 
-                // File extension needs to be .psd1
+                // File extension needs to be .dsd or .psd1
                 string pathExt = Path.GetExtension(psDataFilePath);
                 if (string.IsNullOrEmpty(pathExt) ||
-                    !StringLiterals.PowerShellDataFileExtension.Equals(pathExt, StringComparison.OrdinalIgnoreCase))
+                    !DotScriptFileExtensions.IsManifestExtension(pathExt))
                 {
                     isPathValid = false;
                 }

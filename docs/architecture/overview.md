@@ -1,0 +1,34 @@
+# Architecture
+
+Dot Shell keeps the PowerShell engine and rebrands the user-facing surface for NixOS.
+
+## Boundaries
+
+- **Console host**: `dotsh`, banner, help, profiles, `.ds` execution
+- **Engine**: `System.Management.Automation` remains the compatibility API
+- **DotScript files**: `.ds` / `.dsm` / `.dsd` with legacy `.ps1` / `.psm1` / `.psd1`
+- **Paths**: XDG `dotshell` directories plus NixOS module discovery
+- **DotShell.Nix**: cmdlets over a mockable `INixCommandRunner`
+- **Packaging**: Nix flake, `programs.dotshell`, Home Manager on NixOS
+
+## Removed Microsoft runtime pieces
+
+- Application Insights telemetry and `telemetry.uuid`
+- Bundled PowerShell Gallery / NuGet client modules
+
+## Tests
+
+```sh
+Import-Module ./build.psm1
+Start-PSBuild -UseNuGetOrg -Restore
+Start-PSxUnit
+Start-PSPester -Path ./test/powershell/engine/Basic/DotShellRebrand.Tests.ps1
+Start-PSPester -Path ./test/powershell/Modules/DotShell.Nix/DotShell.Nix.Tests.ps1
+mkdocs build --strict
+```
+
+`DotShell.Nix` unit tests inject a fake `INixCommandRunner` and do not need a live Nix daemon.
+
+## Contributing
+
+Keep user-facing names on the Dot Shell / DotScript surface. Do not rename `System.Management.Automation`. Put new Nix CLI calls behind `INixCommandRunner`. Prefer declarative NixOS modules over imperative installs.

@@ -178,7 +178,7 @@ namespace Microsoft.PowerShell
                     // Alternatively, we could call s_theConsoleHost.UI.WriteLine(s_theConsoleHost.Version.ToString());
                     // or start up the engine and retrieve the information via $psversiontable.GitCommitId
                     // but this returns the semantic version and avoids executing a script
-                    s_theConsoleHost.UI.WriteLine($"PowerShell {PSVersionInfo.GitCommitId}");
+                    s_theConsoleHost.UI.WriteLine($"Dot Shell {PSVersionInfo.GitCommitId}");
                     return ExitCodeSuccess;
                 }
 
@@ -365,7 +365,7 @@ namespace Microsoft.PowerShell
         private static string GetPSExecutableHome()
         {
 #if UNIX
-            const string pwshName = "pwsh";
+            const string pwshName = "dotsh";
             const string dotnetToolPathSegment = "/.store/powershell/";
             const StringComparison procNameCompType = StringComparison.Ordinal;
 #else
@@ -381,7 +381,8 @@ namespace Microsoft.PowerShell
             // Use 'Environment.ProcessPath' if it points to 'pwsh.exe' or 'pwsh'. The 'ProcessPath' on Windows
             // could be any case as it depends on the `lpCommandLine` argument passed to `CreateProcess`, so we
             // compare with 'OrdinalIgnoreCase' on Windows.
-            if (pwshName.Equals(processName, procNameCompType))
+            if (pwshName.Equals(processName, procNameCompType) ||
+                "pwsh".Equals(processName, procNameCompType))
             {
 #if !UNIX
                 // When running from an MSIX package, 'psExeHome' points to the MSIX package folder under "Program Files".
@@ -662,7 +663,7 @@ namespace Microsoft.PowerShell
         {
             get
             {
-                const string myName = "ConsoleHost";
+                const string myName = "DotShell";
 
                 // const, no lock needed.
                 return myName;
@@ -1900,7 +1901,7 @@ namespace Microsoft.PowerShell
             }
             else
             {
-                const string shellId = "Microsoft.PowerShell";
+                const string shellId = "DotShell";
 
                 // If the system lockdown policy says "Enforce", do so. Do this after types / formatting, default functions, etc
                 // are loaded so that they are trusted. (Validation of their signatures is done in F&O).
@@ -1996,8 +1997,8 @@ namespace Microsoft.PowerShell
                 Pipeline tempPipeline = exec.CreatePipeline();
                 Command c;
 #if UNIX
-                // if file doesn't have .ps1 extension, we read the contents and treat it as a script to support shebang with no .ps1 extension usage
-                if (!filePath.EndsWith(".ps1", StringComparison.OrdinalIgnoreCase))
+                // if file doesn't have .ds/.ps1 extension, we read the contents and treat it as a script to support shebang with no extension usage
+                if (!DotScriptFileExtensions.IsScriptPath(filePath))
                 {
                     string script = File.ReadAllText(filePath);
                     c = new Command(script, isScript: true, useLocalScope: false);
@@ -2132,10 +2133,11 @@ namespace Microsoft.PowerShell
 
                 try
                 {
-                    if (File.Exists(profileFileName))
+                    string resolvedProfile = DotScriptFileExtensions.ResolveExistingProfile(profileFileName);
+                    if (File.Exists(resolvedProfile))
                     {
                         InitializeRunspaceHelper(
-                            ". '" + EscapeSingleQuotes(profileFileName) + "'",
+                            ". '" + EscapeSingleQuotes(resolvedProfile) + "'",
                             exec,
                             Executor.ExecutionOptions.AddOutputter);
                     }

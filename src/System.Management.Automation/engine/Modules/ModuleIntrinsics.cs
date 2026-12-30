@@ -19,6 +19,7 @@ namespace System.Management.Automation
     internal static class Constants
     {
         public const string PSModulePathEnvVar = "PSModulePath";
+        public const string DotShellModulePathEnvVar = "DOTSHELL_MODULE_PATH";
     }
 
     /// <summary>
@@ -884,8 +885,11 @@ namespace System.Management.Automation
         // The extensions of all of the files that can be processed with Import-Module, put the ni.dll in front of .dll to have higher priority to be loaded.
         internal static readonly string[] PSModuleProcessableExtensions = new string[]
         {
+            StringLiterals.DotScriptDataFileExtension,
             StringLiterals.PowerShellDataFileExtension,
+            StringLiterals.DotScriptFileExtension,
             StringLiterals.PowerShellScriptFileExtension,
+            StringLiterals.DotScriptModuleFileExtension,
             StringLiterals.PowerShellModuleFileExtension,
             StringLiterals.PowerShellCmdletizationFileExtension,
             StringLiterals.PowerShellNgenAssemblyExtension,
@@ -896,7 +900,9 @@ namespace System.Management.Automation
         // A list of the extensions to check for implicit module loading and discovery, put the ni.dll in front of .dll to have higher priority to be loaded.
         internal static readonly string[] PSModuleExtensions = new string[]
         {
+            StringLiterals.DotScriptDataFileExtension,
             StringLiterals.PowerShellDataFileExtension,
+            StringLiterals.DotScriptModuleFileExtension,
             StringLiterals.PowerShellModuleFileExtension,
             StringLiterals.PowerShellCmdletizationFileExtension,
             StringLiterals.PowerShellNgenAssemblyExtension,
@@ -1354,6 +1360,7 @@ namespace System.Management.Automation
             string allUsersModulePath = PowerShellConfig.Instance.GetModulePath(ConfigScope.AllUsers);
             string personalModulePath = PowerShellConfig.Instance.GetModulePath(ConfigScope.CurrentUser);
             string newModulePathString = GetModulePath(currentModulePath, allUsersModulePath, personalModulePath);
+            newModulePathString = DotShellPaths.MergeModulePath(newModulePathString);
 
             if (!string.IsNullOrEmpty(newModulePathString))
             {
@@ -1381,6 +1388,7 @@ namespace System.Management.Automation
         internal static IEnumerable<string> GetModulePath(bool includeSystemModulePath, ExecutionContext context)
         {
             string modulePathString = Environment.GetEnvironmentVariable(Constants.PSModulePathEnvVar) ?? SetModulePath();
+            modulePathString = DotShellPaths.MergeModulePath(modulePathString);
 
             HashSet<string> processedPathSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 

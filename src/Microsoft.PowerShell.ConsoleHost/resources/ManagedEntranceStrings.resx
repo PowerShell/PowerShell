@@ -118,7 +118,7 @@
     <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
   </resheader>
   <data name="ShellBannerPowerShell" xml:space="preserve">
-    <value>PowerShell {0}</value>
+    <value>Dot Shell {0}</value>
   </data>
   <data name="ShellBannerCLMode" xml:space="preserve">
     <value>[Constrained Language Mode]</value>
@@ -133,7 +133,7 @@
     <value>[Restricted Language Mode]</value>
   </data>
   <data name="UsageHelp" xml:space="preserve">
-    <value>Usage: pwsh[.exe] [-Login] [[-File] &lt;filePath&gt; [args]]
+    <value>Usage: dotsh [-Login] [[-File] &lt;filePath&gt; [args]]
                   [-Command { - | &lt;script-block&gt; [-args &lt;arg-array&gt;]
                                 | &lt;string&gt; [&lt;CommandParameters&gt;] } ]
                   [-CommandWithArgs &lt;string&gt; [&lt;CommandParameters&gt;]
@@ -146,9 +146,9 @@
                   [-Version] [-WindowStyle &lt;style&gt;]
                   [-WorkingDirectory &lt;directoryPath&gt;]
 
-       pwsh[.exe] -h | -Help | -? | /?
+       dotsh -h | -Help | -? | /?
 
-PowerShell Online Help https://aka.ms/powershell-docs
+Dot Shell / DotScript help: see the project MkDocs documentation.
 
 All parameters are case-insensitive.</value>
   </data>

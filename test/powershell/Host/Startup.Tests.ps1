@@ -10,7 +10,7 @@ Describe "Validate start of console host" -Tag CI {
             'Microsoft.Win32.Registry.dll'
             'netstandard.dll'
             'Newtonsoft.Json.dll'
-            'pwsh.dll'
+            'dotsh.dll'
             'System.Collections.Concurrent.dll'
             'System.Collections.dll'
             'System.Collections.Specialized.dll'

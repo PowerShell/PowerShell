@@ -1,0 +1,60 @@
+site_name: Dot Shell
+site_description: NixOS-native DotScript shell
+docs_dir: docs
+site_dir: site
+exclude_docs: |
+  DOCSMIGRATION.md
+  FAQ.md
+  building/
+  cmdlet-example/
+  community/
+  debugging/
+  dev-process/
+  git/
+  host-powershell/
+  maintainers/
+  testing-guidelines/
+
+theme:
+  name: material
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to light mode
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - search.suggest
+    - content.code.copy
+
+plugins:
+  - search
+
+markdown_extensions:
+  - admonition
+  - toc:
+      permalink: true
+  - pymdownx.superfences
+  - pymdownx.highlight
+
+nav:
+  - Home: index.md
+  - Getting started:
+      - Installation: getting-started/installation.md
+      - Quickstart: getting-started/quickstart.md
+  - DotScript:
+      - Language guide: dotscript/language-guide.md
+      - Migration from PowerShell: dotscript/migration-from-powershell.md
+  - NixOS:
+      - Package management: nix/package-management.md
+      - NixOS integration: nix/nixos-integration.md
+      - Building with Nix: nix/building-with-nix.md
+  - Architecture:
+      - Overview: architecture/overview.md

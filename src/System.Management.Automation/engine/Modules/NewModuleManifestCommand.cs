@@ -927,7 +927,7 @@ namespace Microsoft.PowerShell.Commands
             PSDriveInfo drive;
             string filePath = SessionState.Path.GetUnresolvedProviderPathFromPSPath(_path, out provider, out drive);
 
-            if (!provider.NameEquals(Context.ProviderNames.FileSystem) || !filePath.EndsWith(StringLiterals.PowerShellDataFileExtension, StringComparison.OrdinalIgnoreCase))
+            if (!provider.NameEquals(Context.ProviderNames.FileSystem) || !DotScriptFileExtensions.IsManifestPath(filePath))
             {
                 string message = StringUtil.Format(Modules.InvalidModuleManifestPath, _path);
                 InvalidOperationException ioe = new InvalidOperationException(message);

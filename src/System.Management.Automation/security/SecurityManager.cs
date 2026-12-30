@@ -97,9 +97,12 @@ namespace Microsoft.PowerShell
         private static bool IsSupportedExtension(string ext)
         {
             return (
+                       ext.Equals(".ds", StringComparison.OrdinalIgnoreCase) ||
                        ext.Equals(".ps1", StringComparison.OrdinalIgnoreCase) ||
                        ext.Equals(".ps1xml", StringComparison.OrdinalIgnoreCase) ||
+                       ext.Equals(".dsm", StringComparison.OrdinalIgnoreCase) ||
                        ext.Equals(".psm1", StringComparison.OrdinalIgnoreCase) ||
+                       ext.Equals(".dsd", StringComparison.OrdinalIgnoreCase) ||
                        ext.Equals(".psd1", StringComparison.OrdinalIgnoreCase) ||
                        ext.Equals(".xaml", StringComparison.OrdinalIgnoreCase) ||
                        ext.Equals(".cdxml", StringComparison.OrdinalIgnoreCase));

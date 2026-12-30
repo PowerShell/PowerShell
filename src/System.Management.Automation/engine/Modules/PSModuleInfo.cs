@@ -32,6 +32,7 @@ namespace System.Management.Automation
 
         private static readonly HashSet<string> s_scriptModuleExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
             {
+                StringLiterals.DotScriptModuleFileExtension,
                 StringLiterals.PowerShellModuleFileExtension,
             };
 

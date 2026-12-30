@@ -1,0 +1,61 @@
+{ lib
+, buildDotnetModule
+, dotnetCorePackages
+, makeWrapper
+, libpsl-native
+, mkDotScriptModule
+}:
+
+buildDotnetModule rec {
+  pname = "dotshell";
+  version = "7.7.1";
+
+  src = ../.;
+
+  projectFile = "src/powershell-unix/powershell-unix.csproj";
+  nugetDeps = ./deps.json;
+
+  dotnet-sdk = dotnetCorePackages.sdk_11_0;
+  dotnet-runtime = dotnetCorePackages.runtime_11_0;
+
+  nativeBuildInputs = [ makeWrapper ];
+  buildInputs = [ libpsl-native ];
+
+  # PowerShell's Start-PSBuild generates CorePsTypeCatalog.cs before publish.
+  preBuild = ''
+    export DOTNET_CLI_TELEMETRY_OPTOUT=1
+  '';
+
+  postInstall = ''
+    if [ -e $out/bin/dotsh ]; then
+      wrapProgram $out/bin/dotsh \
+        --set DOTNET_ROOT "${dotnetCorePackages.runtime_11_0}" \
+        --prefix DOTSHELL_MODULE_PATH : "$out/share/dotshell/Modules" \
+        --set DOTNET_CLI_TELEMETRY_OPTOUT 1
+    fi
+
+    mkdir -p $out/share/dotshell/Modules
+    if [ -d $out/lib/dotnet/dotshell/Modules ]; then
+      cp -R $out/lib/dotnet/dotshell/Modules/. $out/share/dotshell/Modules/
+    fi
+    if [ -d $out/lib/dotshell/Modules ]; then
+      cp -R $out/lib/dotshell/Modules/. $out/share/dotshell/Modules/
+    fi
+  '';
+
+  passthru = {
+    shellPath = "/bin/dotsh";
+    inherit mkDotScriptModule;
+    fetch-deps = {
+      # Regenerated with: nix build .#dotshell.fetch-deps && ./result
+      inherit nugetDeps;
+    };
+  };
+
+  meta = {
+    description = "Dot Shell: NixOS-native DotScript shell";
+    license = lib.licenses.mit;
+    platforms = lib.platforms.linux;
+    mainProgram = "dotsh";
+  };
+}

@@ -713,7 +713,7 @@ namespace System.Management.Automation
         /// <summary>
         /// This is used to construct the profile path.
         /// </summary>
-        internal const string ProductNameForDirectory = "PowerShell";
+        internal const string ProductNameForDirectory = "DotShell";
 
         /// <summary>
         /// WSL introduces a new filesystem path to access the Linux filesystem from Windows, like '\\wsl$\ubuntu'.

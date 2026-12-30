@@ -445,16 +445,16 @@ namespace Microsoft.PowerShell.Commands
 
                 var qualifiedPathWithVersion = Path.Combine(moduleBase,
                                                             Path.Combine(version.ToString(), Path.GetFileName(moduleBase)));
-                string manifestPath = qualifiedPathWithVersion + StringLiterals.PowerShellDataFileExtension;
+                string manifestPath = DotScriptFileExtensions.FindExistingManifest(qualifiedPathWithVersion);
                 var isValidModuleVersion = false;
-                if (File.Exists(manifestPath))
+                if (manifestPath != null)
                 {
                     isValidModuleVersion = version.Equals(ModuleIntrinsics.GetManifestModuleVersion(manifestPath));
 
                     if (isValidModuleVersion)
                     {
                         foundModule = LoadUsingExtensions(null, moduleBase, qualifiedPathWithVersion,
-                                                            StringLiterals.PowerShellDataFileExtension,
+                                                            Path.GetExtension(manifestPath),
                                                             null,
                                                             this.BasePrefix, /*SessionState*/ null,
                                                             importModuleOptions,
@@ -1256,7 +1256,7 @@ namespace Microsoft.PowerShell.Commands
 
             try
             {
-                if (extension.Equals(StringLiterals.PowerShellDataFileExtension, StringComparison.OrdinalIgnoreCase))
+                if (DotScriptFileExtensions.IsManifestExtension(extension))
                 {
                     string throwAwayScriptName;
                     ExternalScriptInfo scriptInfo = GetScriptInfoForFile(file, out throwAwayScriptName, true);
@@ -1290,7 +1290,7 @@ namespace Microsoft.PowerShell.Commands
                     moduleInfo.HadErrorsLoading = true;     // Prevent analysis cache from caching a bad module.
                 }
 
-                if (extension.Equals(StringLiterals.PowerShellDataFileExtension, StringComparison.OrdinalIgnoreCase))
+                if (DotScriptFileExtensions.IsManifestExtension(extension))
                 {
                     if (moduleInfo.RootModuleForManifest != null)
                     {
@@ -1299,7 +1299,7 @@ namespace Microsoft.PowerShell.Commands
                         {
                             moduleInfo.SetModuleType(ModuleType.Binary);
                         }
-                        else if (moduleInfo.RootModuleForManifest.EndsWith(StringLiterals.PowerShellModuleFileExtension, StringComparison.OrdinalIgnoreCase))
+                        else if (DotScriptFileExtensions.IsScriptModulePath(moduleInfo.RootModuleForManifest))
                         {
                             moduleInfo.SetModuleType(ModuleType.Script);
                         }
@@ -2379,7 +2379,7 @@ namespace Microsoft.PowerShell.Commands
                 {
                     foreach (string scriptFile in scriptsToProcess)
                     {
-                        if (!Path.GetExtension(scriptFile).Equals(".ps1", StringComparison.OrdinalIgnoreCase))
+                        if (!DotScriptFileExtensions.IsScriptExtension(Path.GetExtension(scriptFile)))
                         {
                             string errorMessage = StringUtil.Format(Modules.ScriptsToProcessIncorrectExtension,
                                 scriptFile);
@@ -4028,7 +4028,7 @@ namespace Microsoft.PowerShell.Commands
                     // Check if the correct module is loaded using Version , Guid Information.
                     string moduleNameToCheckAgainst = requiredModule.Name;
                     string manifestPath = string.Empty;
-                    if (moduleNameToCheckAgainst.EndsWith(".psd1", StringComparison.OrdinalIgnoreCase))
+                    if (DotScriptFileExtensions.IsManifestPath(moduleNameToCheckAgainst))
                     {
                         manifestPath = moduleNameToCheckAgainst;
                         moduleNameToCheckAgainst = Path.GetFileNameWithoutExtension(moduleNameToCheckAgainst);
@@ -4105,7 +4105,7 @@ namespace Microsoft.PowerShell.Commands
             if ((nestedModuleSpec.Guid != null) || (nestedModuleSpec.Version != null) || (nestedModuleSpec.RequiredVersion != null) || (nestedModuleSpec.MaximumVersion != null))
             {
                 if (!string.IsNullOrEmpty(extension) &&
-                    (!string.Equals(extension, StringLiterals.PowerShellDataFileExtension)))
+                    (!DotScriptFileExtensions.IsManifestExtension(extension)))
                 {
                     // A module can declare its GUID/Version only in the PSD1 file.
                     return false;
@@ -4114,7 +4114,11 @@ namespace Microsoft.PowerShell.Commands
                 string tempModuleName = rootedModulePath;
                 if (string.IsNullOrEmpty(extension))
                 {
-                    tempModuleName = rootedModulePath + StringLiterals.PowerShellDataFileExtension;
+                    tempModuleName = rootedModulePath + StringLiterals.DotScriptDataFileExtension;
+                    if (!File.Exists(tempModuleName))
+                    {
+                        tempModuleName = rootedModulePath + StringLiterals.PowerShellDataFileExtension;
+                    }
                 }
 
                 ModuleSpecification tempSpec = new ModuleSpecification(
@@ -4175,7 +4179,7 @@ namespace Microsoft.PowerShell.Commands
 
             using (powerShell)
             {
-                if (requiredModule.Name.EndsWith(".psd1", StringComparison.OrdinalIgnoreCase))
+                if (DotScriptFileExtensions.IsManifestPath(requiredModule.Name))
                 {
                     powerShell.AddCommand("Test-ModuleManifest");
                     powerShell.AddParameter("Path", requiredModule.Name);
@@ -5521,7 +5525,7 @@ namespace Microsoft.PowerShell.Commands
         {
             string prefix = string.Empty;
             string extension = Path.GetExtension(module.Path);
-            if (!string.IsNullOrEmpty(extension) && extension.Equals(StringLiterals.PowerShellDataFileExtension, StringComparison.OrdinalIgnoreCase))
+            if (!string.IsNullOrEmpty(extension) && DotScriptFileExtensions.IsManifestExtension(extension))
             {
                 string throwAwayScriptName;
                 ExternalScriptInfo scriptInfo = GetScriptInfoForFile(module.Path, out throwAwayScriptName, true);
@@ -5567,7 +5571,7 @@ namespace Microsoft.PowerShell.Commands
 
             // Skip ShouldRun check for .psd1 files.
             // Use ValidateScriptInfo() for explicitly validating the checkpolicy for psd1 file.
-            if (!scriptName.EndsWith(".psd1", StringComparison.OrdinalIgnoreCase))
+            if (!DotScriptFileExtensions.IsManifestPath(scriptName))
             {
                 if (checkExecutionPolicy)
                 {
@@ -5655,7 +5659,7 @@ namespace Microsoft.PowerShell.Commands
 
             // Block ps1 files from being imported in constrained language.
             if (Context.LanguageMode == PSLanguageMode.ConstrainedLanguage &&
-                ext.Equals(StringLiterals.PowerShellScriptFileExtension, StringComparison.OrdinalIgnoreCase))
+                DotScriptFileExtensions.IsScriptExtension(ext))
             {
                 if (SystemPolicy.GetSystemLockdownPolicy() != SystemEnforcementMode.Audit)
                 {
@@ -5677,7 +5681,7 @@ namespace Microsoft.PowerShell.Commands
             if (BaseMinimumVersion != null || BaseMaximumVersion != null || BaseRequiredVersion != null || BaseGuid != null)
             {
                 // If the -Version flag was specified, don't look for non-manifest modules
-                if (string.IsNullOrEmpty(ext) || !ext.Equals(StringLiterals.PowerShellDataFileExtension, StringComparison.OrdinalIgnoreCase))
+                if (string.IsNullOrEmpty(ext) || !DotScriptFileExtensions.IsManifestExtension(ext))
                 {
                     found = false;
                     moduleFileFound = false;
@@ -5724,7 +5728,7 @@ namespace Microsoft.PowerShell.Commands
 
                 moduleFileFound = true;
 
-                if (ext.Equals(StringLiterals.PowerShellModuleFileExtension, StringComparison.OrdinalIgnoreCase))
+                if (DotScriptFileExtensions.IsScriptModuleExtension(ext))
                 {
                     if (!importingModule)
                     {
@@ -5841,7 +5845,7 @@ namespace Microsoft.PowerShell.Commands
                         }
                     }
                 }
-                else if (ext.Equals(StringLiterals.PowerShellScriptFileExtension, StringComparison.OrdinalIgnoreCase))
+                else if (DotScriptFileExtensions.IsScriptExtension(ext))
                 {
                     if (!importingModule)
                     {
@@ -5938,7 +5942,7 @@ namespace Microsoft.PowerShell.Commands
                         }
                     }
                 }
-                else if (ext.Equals(StringLiterals.PowerShellDataFileExtension, StringComparison.OrdinalIgnoreCase))
+                else if (DotScriptFileExtensions.IsManifestExtension(ext))
                 {
                     var psd1ScriptInfo = GetScriptInfoForFile(fileName, out scriptName, true);
                     found = true;
@@ -6387,6 +6391,11 @@ namespace Microsoft.PowerShell.Commands
 
                 try
                 {
+                    foreach (string item in System.IO.Directory.EnumerateFiles(baseDirectory, "*.ds"))
+                    {
+                        module.AddDetectedFunctionExport(Path.GetFileNameWithoutExtension(item));
+                    }
+
                     foreach (string item in System.IO.Directory.EnumerateFiles(baseDirectory, "*.ps1"))
                     {
                         module.AddDetectedFunctionExport(Path.GetFileNameWithoutExtension(item));

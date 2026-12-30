@@ -82,6 +82,7 @@ Temporary Items
 TestsResults*.xml
 ParallelXUnitResults.xml
 xUnitResults.xml
+/site/
 
 # Attack Surface Analyzer results
 asa-results/
