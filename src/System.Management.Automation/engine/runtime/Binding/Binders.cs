@@ -1644,6 +1644,27 @@ namespace System.Management.Automation.Language
 
             // We can't use a type restriction on target, it's always a System.Type.  So make sure we always use an instance restriction
             target = new DynamicMetaObject(target.Expression, BindingRestrictions.GetInstanceRestriction(target.Expression, target.Value), target.Value);
+            var restrictions = target.CombineRestrictions(args)
+                .Merge(BinderUtils.GetOptionalVersionAndLanguageCheckForType(this, attributeType, -1));
+
+            var context = LocalPipeline.GetExecutionContextFromTLS();
+            if (context != null && context.LanguageMode == PSLanguageMode.ConstrainedLanguage && !CoreTypes.Contains(attributeType))
+            {
+                if (SystemPolicy.GetSystemLockdownPolicy() != SystemEnforcementMode.Audit)
+                {
+                    return target.ThrowRuntimeError(
+                        restrictions,
+                        "CannotCreateTypeConstrainedLanguage",
+                        ParserStrings.CannotCreateTypeConstrainedLanguage);
+                }
+
+                SystemPolicy.LogWDACAuditMessage(
+                    context: context,
+                    title: ParameterBinderStrings.WDACBinderTypeCreationLogTitle,
+                    message: StringUtil.Format(ParameterBinderStrings.WDACBinderTypeCreationLogMessage, attributeType.FullName ?? string.Empty),
+                    fqid: "TypeCreationNotAllowed",
+                    dropIntoDebugger: true);
+            }
 
             string errorId = null;
             string errorMsg = null;
@@ -1787,7 +1808,7 @@ namespace System.Management.Automation.Language
                     tmp);
             }
 
-            return new DynamicMetaObject(result, target.CombineRestrictions(args));
+            return new DynamicMetaObject(result, restrictions);
         }
     }
 
