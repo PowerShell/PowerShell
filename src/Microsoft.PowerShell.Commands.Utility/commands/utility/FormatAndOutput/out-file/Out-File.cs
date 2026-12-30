@@ -165,6 +165,24 @@ namespace Microsoft.PowerShell.Commands
         }
 
         private bool _suppressNewline = false;
+        private bool _suppressLastNewline = false;
+
+        /// <summary>
+        /// Gets or sets a value indicating whether to separate lines with a newline without adding a trailing newline.
+        /// </summary>
+        [Parameter]
+        public SwitchParameter NoLastNewline
+        {
+            get
+            {
+                return _suppressLastNewline;
+            }
+
+            set
+            {
+                _suppressLastNewline = value;
+            }
+        }
 
         #endregion
 
@@ -173,6 +191,17 @@ namespace Microsoft.PowerShell.Commands
         /// </summary>
         protected override void BeginProcessing()
         {
+            if (_suppressNewline && _suppressLastNewline)
+            {
+                ErrorRecord errorRecord = new(
+                    new ParameterBindingException(
+                        StringUtil.Format(FormatAndOut_out_xxx.MutuallyExclusiveNewlineParameters)),
+                    "MutuallyExclusiveNewlineParameters",
+                    ErrorCategory.InvalidArgument,
+                    null);
+                ThrowTerminatingError(errorRecord);
+            }
+
             // set up the Screen Host interface
             OutputManagerInner outInner = (OutputManagerInner)this.implementation;
 
@@ -228,7 +257,7 @@ namespace Microsoft.PowerShell.Commands
             }
 
             // use the stream writer to create and initialize the Line Output writer
-            TextWriterLineOutput twlo = new(_sw, computedWidth, _suppressNewline);
+            TextWriterLineOutput twlo = new(_sw, computedWidth, _suppressNewline, _suppressLastNewline);
 
             // finally have the ILineOutput interface extracted
             return (LineOutput)twlo;

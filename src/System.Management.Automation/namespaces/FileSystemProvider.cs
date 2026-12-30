@@ -23,6 +23,7 @@ using System.Threading.Tasks;
 using System.Xml;
 using System.Xml.XPath;
 
+using Microsoft.PowerShell.Commands.Internal.Format;
 using Microsoft.Win32.SafeHandles;
 
 using Dbg = System.Management.Automation;
@@ -6881,6 +6882,7 @@ namespace Microsoft.PowerShell.Commands
             const FileMode filemode = FileMode.OpenOrCreate;
             string streamName = null;
             bool suppressNewline = false;
+            bool suppressLastNewline = false;
 
             // Get the dynamic parameters
             if (DynamicParameters != null)
@@ -6907,6 +6909,18 @@ namespace Microsoft.PowerShell.Commands
                     streamName = dynParams.Stream;
 #endif
                     suppressNewline = dynParams.NoNewline.IsPresent;
+                    suppressLastNewline = dynParams.NoLastNewline.IsPresent;
+
+                    if (suppressNewline && suppressLastNewline)
+                    {
+                        ErrorRecord errorRecord = new(
+                            new ParameterBindingException(
+                                StringUtil.Format(FormatAndOut_out_xxx.MutuallyExclusiveNewlineParameters)),
+                            "MutuallyExclusiveNewlineParameters",
+                            ErrorCategory.InvalidArgument,
+                            path);
+                        ThrowTerminatingError(errorRecord);
+                    }
                 }
             }
 
@@ -6940,7 +6954,7 @@ namespace Microsoft.PowerShell.Commands
                     return stream;
                 }
 
-                stream = new FileSystemContentReaderWriter(path, streamName, filemode, FileAccess.Write, FileShare.ReadWrite, encoding, usingByteEncoding, false, this, false, suppressNewline);
+                stream = new FileSystemContentReaderWriter(path, streamName, filemode, FileAccess.Write, FileShare.ReadWrite, encoding, usingByteEncoding, false, this, false, suppressNewline, suppressLastNewline);
             }
             catch (PathTooLongException pathTooLong)
             {
@@ -7592,6 +7606,25 @@ namespace Microsoft.PowerShell.Commands
         }
 
         private bool _suppressNewline = false;
+
+        /// <summary>
+        /// Gets or sets a value indicating whether to write a newline between records but not after the last one.
+        /// </summary>
+        [Parameter]
+        public SwitchParameter NoLastNewline
+        {
+            get
+            {
+                return _noLastNewline;
+            }
+
+            set
+            {
+                _noLastNewline = value;
+            }
+        }
+
+        private bool _noLastNewline = false;
     }
 
     /// <summary>

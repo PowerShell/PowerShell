@@ -135,4 +135,7 @@
   <data name="OutFile_Action" xml:space="preserve">
     <value>Output to File</value>
   </data>
+  <data name="MutuallyExclusiveNewlineParameters" xml:space="preserve">
+    <value>The NoNewline and NoLastNewline parameters cannot be used together. Specify only one of these parameters.</value>
+  </data>
 </root>

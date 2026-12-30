@@ -533,6 +533,16 @@ namespace Microsoft.PowerShell.Commands.Internal.Format
             {
                 _writer.Write(s);
             }
+            else if (_suppressLastNewline)
+            {
+                if (!_isFirstLine)
+                {
+                    _writer.Write(_writer.NewLine);
+                }
+
+                _writer.Write(s);
+                _isFirstLine = false;
+            }
             else
             {
                 _writer.WriteLine(s);
@@ -560,10 +570,12 @@ namespace Microsoft.PowerShell.Commands.Internal.Format
         /// <param name="writer">TextWriter to write to.</param>
         /// <param name="columns">Max columns widths for the text.</param>
         /// <param name="suppressNewline">False to add a newline to the end of the output string, true if not.</param>
-        internal TextWriterLineOutput(TextWriter writer, int columns, bool suppressNewline)
+        /// <param name="suppressLastNewline">True to separate lines with a newline without adding a trailing newline.</param>
+        internal TextWriterLineOutput(TextWriter writer, int columns, bool suppressNewline, bool suppressLastNewline)
             : this(writer, columns)
         {
             _suppressNewline = suppressNewline;
+            _suppressLastNewline = suppressLastNewline;
         }
 
         private readonly int _columns = 0;
@@ -571,6 +583,10 @@ namespace Microsoft.PowerShell.Commands.Internal.Format
         private readonly TextWriter _writer = null;
 
         private readonly bool _suppressNewline = false;
+
+        private readonly bool _suppressLastNewline = false;
+
+        private bool _isFirstLine = true;
     }
 
     /// <summary>

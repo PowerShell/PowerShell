@@ -1,6 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
+using System;
 using System.Management.Automation;
 using System.Text;
 
@@ -44,6 +45,20 @@ namespace Microsoft.PowerShell.Commands
         }
 
         private int? _width = null;
+        private bool _noLastNewLine = false;
+        private int _lineCount = 0;
+
+        /// <summary>
+        /// Gets or sets a value indicating whether to omit the newline after the last line of output.
+        /// Newlines between lines are still written.
+        /// </summary>
+        [Parameter(ParameterSetName = "NoLastNewlineFormatting")]
+        public SwitchParameter NoLastNewline
+        {
+            get { return _noLastNewLine; }
+
+            set { _noLastNewLine = value; }
+        }
 
         /// <summary>
         /// False to add a newline to the end of the output string, true if not.
@@ -125,6 +140,16 @@ namespace Microsoft.PowerShell.Commands
                 if (_noNewLine)
                 {
                     _buffer.Append(s);
+                }
+                else if (_noLastNewLine)
+                {
+                    if (_lineCount > 0)
+                    {
+                        _buffer.Append(Environment.NewLine);
+                    }
+
+                    _buffer.Append(s);
+                    _lineCount++;
                 }
                 else
                 {

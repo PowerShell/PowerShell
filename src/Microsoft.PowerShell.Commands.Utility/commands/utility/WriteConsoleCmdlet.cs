@@ -1,10 +1,14 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
+using System;
 using System.Collections;
 using System.Management.Automation;
+using System.Management.Automation.Internal;
 using System.Text;
 using System.Xml;
+
+using Microsoft.PowerShell.Commands.Internal.Format;
 
 namespace Microsoft.PowerShell.Commands
 {
@@ -120,9 +124,58 @@ namespace Microsoft.PowerShell.Commands
                 // colours.
             }
 
+            if (_noLastNewline)
+            {
+                if (_hasWrittenMessage)
+                {
+                    informationMessage.Message = Environment.NewLine + informationMessage.Message;
+                }
+
+                informationMessage.NoNewLine = true;
+                _hasWrittenMessage = true;
+            }
+
             this.WriteInformation(informationMessage, new string[] { "PSHOST" });
         }
 
         private bool _notAppendNewline = false;
+        private bool _noLastNewline = false;
+        private bool _hasWrittenMessage = false;
+
+        /// <summary>
+        /// Gets or sets a value indicating whether to write a newline between objects but not after the last one.
+        /// </summary>
+        [Parameter]
+        public SwitchParameter NoLastNewline
+        {
+            get
+            {
+                return _noLastNewline;
+            }
+
+            set
+            {
+                _noLastNewline = value;
+            }
+        }
+
+        /// <summary>
+        /// Validates parameter combinations.
+        /// </summary>
+        protected override void BeginProcessing()
+        {
+            if (NoNewline.IsPresent && NoLastNewline.IsPresent)
+            {
+                ErrorRecord errorRecord = new(
+                    new ParameterBindingException(
+                        StringUtil.Format(FormatAndOut_out_xxx.MutuallyExclusiveNewlineParameters)),
+                    "MutuallyExclusiveNewlineParameters",
+                    ErrorCategory.InvalidArgument,
+                    this);
+                ThrowTerminatingError(errorRecord);
+            }
+
+            base.BeginProcessing();
+        }
     }
 }

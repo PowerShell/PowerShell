@@ -9,6 +9,8 @@ Describe "Write-Host with default Console Host" -Tags "Slow","Feature" {
             @{ Name = '-Separator';       Command = "Write-Host a,b,c -Separator '+'";                 returnCount = 1; returnValue = @("a+b+c") }
             @{ Name = '-NoNewline=true';  Command = "Write-Host a,b -NoNewline:`$true;Write-Host a,b"; returnCount = 1; returnValue = @("a ba b") }
             @{ Name = '-NoNewline=false'; Command = "Write-Host a1,b1;Write-Host a2,b2";               returnCount = 2; returnValue = @("a1 b1","a2 b2") }
+            @{ Name = '-NoLastNewline';   Command = "'a','b' | Write-Host -NoLastNewline; Write-Host 'c'"; returnCount = 2; returnValue = @("a","bc") }
+            @{ Name = '-NoLastNewline on pipeline failure'; Command = "try { & { 'a'; throw 'boom' } | Write-Host -NoLastNewline } catch {}"; returnCount = 1; returnValue = @("a") }
         )
     }
 
@@ -50,6 +52,7 @@ Describe "Write-Host with TestHostCS" -Tags "CI" {
         $rs.open()
         $ps = [powershell]::Create()
         $ps.Runspace = $rs
+        $nl = [Environment]::NewLine
 
         $testHostCSData = @(
             @{ Name = 'defaults';                          Command = "Write-Host a,b,c";                                                                             returnCount = 1; returnValue = @("White:Black:a b c:NewLine"); returnInfo = @("a b c") }
@@ -62,6 +65,8 @@ Describe "Write-Host with TestHostCS" -Tags "CI" {
             @{ Name = '-NoNewline:$false and colors';      Command = "Write-Host a,b -NoNewline:`$false -ForegroundColor Red -BackgroundColor Green;Write-Host a,b"; returnCount = 2; returnValue = @("Red:Green:a b:NewLine","White:Black:a b:NewLine"); returnInfo = @("a b", "a b") }
             @{ Name = 'XMLElement';                        Command = "Write-Host ([xml] '<OhElement>Where art thou?</OhElement>').DocumentElement";                  returnCount = 1; returnValue = @("White:Black:OhElement:NewLine"); returnInfo = @("OhElement") }
             @{ Name = 'XMLDocument';                        Command = "Write-Host ([system.xml.xmldocument] '<OhElement>Where art thou?</OhElement>').DocumentElement";                  returnCount = 1; returnValue = @("White:Black:OhElement:NewLine"); returnInfo = @("OhElement") }
+            @{ Name = '-NoLastNewline';                     Command = "Write-Host a,b,c -NoLastNewline";                                                               returnCount = 1; returnValue = @("White:Black:a b c:NoNewLine"); returnInfo = @("a b c") }
+            @{ Name = '-NoLastNewline with pipeline';       Command = "'a','b' | Write-Host -NoLastNewline";                                                           returnCount = 2; returnValue = @("White:Black:a:NoNewLine", "White:Black:${nl}b:NoNewLine"); returnInfo = @("a", "${nl}b") }
         )
 
     }
@@ -90,5 +95,12 @@ Describe "Write-Host with TestHostCS" -Tags "CI" {
 
         $result.Count | Should -Be $returnCount
         (Compare-Object $result $returnInfo -SyncWindow 0).length | Should -Be 0
+    }
+}
+
+Describe "Write-Host parameter validation" -Tags "CI" {
+    It "Should throw when NoNewline and NoLastNewline are used together" {
+        { Write-Host 'a' -NoNewline -NoLastNewline } |
+            Should -Throw -ErrorId "MutuallyExclusiveNewlineParameters,Microsoft.PowerShell.Commands.WriteHostCommand"
     }
 }
