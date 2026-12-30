@@ -76,6 +76,6 @@ Export-ModuleMember -Function Get-SampleGreeting
 
     It "exposes the default Dot Shell prompt" {
         $prompt = & $script:Dotsh -NoLogo -NoProfile -Command 'prompt'
-        $prompt | Should -Match '^DS '
+        $prompt | Should -Match '^(\[nix\] )?DS '
     }
 }

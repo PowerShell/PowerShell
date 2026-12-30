@@ -3,6 +3,8 @@
 
 using System.Management.Automation;
 using System.Text.Json;
+using System.Management.Automation.Runspaces;
+using System.Runtime.CompilerServices;
 using DotShell.Nix.Runtime;
 using DotShell.Nix.Services;
 
@@ -10,6 +12,13 @@ namespace DotShell.Nix.Cmdlets;
 
 internal static class CmdletServices
 {
+    private static readonly ConditionalWeakTable<Runspace, DotEnvironmentStack> s_environments = new();
+
+    internal static DotEnvironmentStack Environments =>
+        s_environments.GetValue(Runspace.DefaultRunspace ?? throw new InvalidOperationException("No active runspace."), _ => new());
+
+    internal static string DefaultFlake => Environment.GetEnvironmentVariable("DOTSHELL_DEFAULT_FLAKE") ?? ".";
+
     internal static NixCli Cli() => new(NixRuntime.Runner);
 
     internal static INixOsGenerationStore GenerationStore { get; set; } = new FileSystemNixOsGenerationStore();
@@ -21,7 +30,28 @@ internal static class CmdletServices
 
     internal static object JsonToObject(JsonDocument document)
     {
-        return JsonSerializer.Deserialize<object>(document.RootElement.GetRawText()) ?? new object();
+        return ConvertJson(document.RootElement);
+    }
+
+    private static object ConvertJson(JsonElement value)
+    {
+        switch (value.ValueKind)
+        {
+            case JsonValueKind.Object:
+                var result = new PSObject();
+                foreach (JsonProperty property in value.EnumerateObject())
+                {
+                    result.Properties.Add(new PSNoteProperty(property.Name, ConvertJson(property.Value)));
+                }
+                return result;
+            case JsonValueKind.Array:
+                return value.EnumerateArray().Select(ConvertJson).ToArray();
+            case JsonValueKind.String: return value.GetString()!;
+            case JsonValueKind.Number: return value.TryGetInt64(out long number) ? number : value.GetDouble();
+            case JsonValueKind.True: return true;
+            case JsonValueKind.False: return false;
+            default: return null!;
+        }
     }
 }
 
@@ -46,7 +76,7 @@ public sealed class FindDotPackageCommand : PSCmdlet
     }
 }
 
-[Cmdlet(VerbsLifecycle.Install, "DotModule")]
+[Cmdlet(VerbsLifecycle.Install, "DotModule", SupportsShouldProcess = true)]
 [OutputType(typeof(NixProfileElement))]
 public sealed class InstallDotModuleCommand : PSCmdlet
 {
@@ -57,6 +87,7 @@ public sealed class InstallDotModuleCommand : PSCmdlet
     {
         try
         {
+            if (!ShouldProcess(Name, "Install Dot Shell module")) { return; }
             var service = new NixProfileService(CmdletServices.Cli());
             WriteObject(service.Install(Name));
         }
@@ -67,7 +98,7 @@ public sealed class InstallDotModuleCommand : PSCmdlet
     }
 }
 
-[Cmdlet(VerbsLifecycle.Uninstall, "DotModule")]
+[Cmdlet(VerbsLifecycle.Uninstall, "DotModule", SupportsShouldProcess = true)]
 public sealed class UninstallDotModuleCommand : PSCmdlet
 {
     [Parameter(Mandatory = true, Position = 0)]
@@ -77,6 +108,7 @@ public sealed class UninstallDotModuleCommand : PSCmdlet
     {
         try
         {
+            if (!ShouldProcess(Name, "Uninstall Dot Shell module")) { return; }
             new NixProfileService(CmdletServices.Cli()).Uninstall(Name);
         }
         catch (Exception ex)
@@ -99,14 +131,15 @@ public sealed class GetDotModuleCommand : PSCmdlet
     }
 }
 
-[Cmdlet(VerbsData.Update, "DotLock")]
+[Cmdlet(VerbsData.Update, "DotLock", SupportsShouldProcess = true)]
 public sealed class UpdateDotLockCommand : PSCmdlet
 {
     [Parameter(Position = 0)]
-    public string Flake { get; set; } = ".";
+    public string Flake { get; set; } = CmdletServices.DefaultFlake;
 
     protected override void ProcessRecord()
     {
+        if (!ShouldProcess(Flake, "Update flake.lock")) { return; }
         new NixFlakeService(CmdletServices.Cli()).UpdateLock(Flake);
         WriteObject($"Updated flake.lock for {Flake}");
     }
@@ -117,18 +150,26 @@ public sealed class UpdateDotLockCommand : PSCmdlet
 public sealed class EnterDotEnvCommand : PSCmdlet
 {
     [Parameter(Position = 0)]
-    public string Flake { get; set; } = ".";
+    public string Flake { get; set; } = CmdletServices.DefaultFlake;
 
     protected override void ProcessRecord()
     {
         IReadOnlyDictionary<string, string> variables = new NixDevEnvService(CmdletServices.Cli()).GetEnvironment(Flake);
-        foreach (KeyValuePair<string, string> pair in variables)
-        {
-            Environment.SetEnvironmentVariable(pair.Key, pair.Value);
-            SessionState.PSVariable.Set($"Env:{pair.Key}", pair.Value);
-        }
-
+        CmdletServices.Environments.Enter(variables);
         WriteObject(variables);
+    }
+}
+
+[Cmdlet("Exit", "DotEnv")]
+public sealed class ExitDotEnvCommand : PSCmdlet
+{
+    protected override void ProcessRecord()
+    {
+        if (!CmdletServices.Environments.Exit())
+        {
+            WriteError(new ErrorRecord(new InvalidOperationException("No Dot Shell environment to exit."),
+                "NoDotEnvironment", ErrorCategory.InvalidOperation, null));
+        }
     }
 }
 
@@ -165,7 +206,7 @@ public sealed class InvokeNixEvalCommand : PSCmdlet
 public sealed class TestNixFlakeCommand : PSCmdlet
 {
     [Parameter(Position = 0)]
-    public string Flake { get; set; } = ".";
+    public string Flake { get; set; } = CmdletServices.DefaultFlake;
 
     protected override void ProcessRecord()
     {

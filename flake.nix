@@ -29,6 +29,8 @@
           inherit (packaging) buildDotShellPackage dotshellPackages;
         };
 
+      legacyPackages = forAllSystems (system: self.packages.${system}.dotshell.dotshellPackages);
+
       nixosModules.default = import ./nix/nixos-module.nix;
       homeManagerModules.default = import ./nix/home-manager-module.nix;
 
@@ -60,7 +62,7 @@
           });
         in
         {
-          inherit dotshell libpsl-native dotshellPackages;
+          inherit dotshell libpsl-native;
           dotshell-editor = dotshellEditor;
           hello-dotscript = dotshellPackages.hello-dotscript;
           hello-csharp = dotshellPackages.hello-csharp;
@@ -81,6 +83,10 @@
         {
           default = pkgs.mkShell {
             packages = [
+              pkgs.git
+              pkgs.patchelf
+              pkgs.python3
+              pkgs.powershell
               pkgs.dotnetCorePackages.sdk_11_0
               pkgs.cmake
               pkgs.ninja
@@ -88,6 +94,9 @@
               pkgs.python3Packages.mkdocs-material
             ];
             DOTNET_CLI_TELEMETRY_OPTOUT = "1";
+            DOTSHELL_DYNAMIC_LINKER = pkgs.stdenv.cc.bintools.dynamicLinker;
+            DOTSHELL_NATIVE_LIBRARY = "${self.packages.${system}.libpsl-native}/lib/libpsl-native.so";
+            DOTNET_ROOT = "${pkgs.dotnetCorePackages.sdk_11_0}/share/dotnet";
           };
         });
 
@@ -99,7 +108,52 @@
           dotshell = self.packages.${system}.dotshell;
           hello-dotscript = self.packages.${system}.hello-dotscript;
           docs = pkgs.runCommand "dotshell-docs" { nativeBuildInputs = [ pkgs.mkdocs pkgs.python3Packages.mkdocs-material ]; } ''
-            mkdocs build --strict -f ${./mkdocs.yml} -d $out
+            cd ${./.}
+            mkdocs build --strict -f mkdocs.yml -d "$out"
+          '';
+          shell-smoke = pkgs.runCommand "dotshell-smoke" { } ''
+            export HOME="$TMPDIR/home" XDG_CONFIG_HOME="$TMPDIR/config" XDG_STATE_HOME="$TMPDIR/state"
+            mkdir -p "$HOME"
+            shell=${self.packages.${system}.dotshell}/bin/dotsh
+            printf "'dot-script-ok'\n" > "$TMPDIR/test.ds"
+            test "$("$shell" -NoLogo -NoProfile -NonInteractive -File "$TMPDIR/test.ds")" = dot-script-ok
+            "$shell" -NoLogo -NoProfile -NonInteractive -Command '
+              $ErrorActionPreference = "Stop"
+              foreach ($m in "DotShell.Nix","DotShell.Deploy","DotShell.Docs","DotShell.Edit","DotShell.Archive","DotShell.Org") {
+                Import-Module $m
+              }
+              if ((1,2,3 | Measure-Object).Count -ne 3) { exit 1 }
+              if ([Microsoft.PowerShell.Telemetry.ApplicationInsightsTelemetry]::CanSendTelemetry) { exit 1 }
+            '
+            composed=${self.packages.${system}.dotshell.withPackages (ps: [ ps.hello-dotscript ps.hello-csharp ])}
+            "$composed/bin/dotsh" -NoLogo -NoProfile -NonInteractive -Command '
+              $ErrorActionPreference = "Stop"
+              if ((Get-HelloDotscript -Name Test) -notmatch "Hello, Test") { exit 1 }
+              if ((Get-HelloCsharp -Name Test) -notmatch "Hello, Test") { exit 1 }
+            '
+            touch "$out"
+          '';
+          nixos-module = let
+            evaluated = nixpkgs.lib.nixosSystem {
+              inherit system;
+              modules = [
+                self.nixosModules.default
+                { nixpkgs.overlays = [ self.overlays.default ];
+                  system.stateVersion = "26.11";
+                  programs.dotshell = {
+                    enable = true;
+                    defaultShell = true;
+                    packages = ps: [ ps.hello-dotscript ];
+                    editor.enable = false;
+                    archive.enable = false;
+                    nixIntegration.allowImperativeInstall = false;
+                  };
+                }
+              ];
+            };
+          in pkgs.runCommand "dotshell-nixos-module" { } ''
+            test "${evaluated.config.environment.sessionVariables.DOTSHELL_ALLOW_IMPERATIVE_INSTALL}" = 0
+            touch "$out"
           '';
           deploy-magic-rollback = pkgs.testers.nixosTest (import ./nix/tests/deploy-magic-rollback.nix { inherit pkgs; });
         });

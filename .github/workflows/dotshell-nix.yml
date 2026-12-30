@@ -1,0 +1,20 @@
+name: Dot Shell Nix checks
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  nix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - name: Evaluate flake
+        run: nix flake check --no-build
+      - name: Build and test shell
+        run: nix build .#checks.x86_64-linux.shell-smoke .#checks.x86_64-linux.nixos-module .#checks.x86_64-linux.docs --no-link -L

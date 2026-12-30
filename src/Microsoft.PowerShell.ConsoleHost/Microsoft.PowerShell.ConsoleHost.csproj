@@ -19,4 +19,7 @@
       <ManifestResourceName>$(RootNamespace).resources.%(Filename)</ManifestResourceName>
     </EmbeddedResource>
   </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="host/msh/DotShellInteractive.ps1" LogicalName="DotShellInteractive.ps1" />
+  </ItemGroup>
 </Project>

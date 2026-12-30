@@ -87,6 +87,6 @@ public static class DocsetSearchPaths
             return Array.Empty<string>();
         }
 
-        return value.Split(new[] { Path.PathSeparator, ',', ';' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return value.Split(new[] { '\n', '\r', ',', ';' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
     }
 }

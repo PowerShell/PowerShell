@@ -293,11 +293,12 @@ let
         }}
         runHook postInstall
       '';
-      checkPhase = ''
-        runHook preCheck
+      doInstallCheck = true;
+      installCheckPhase = ''
+        runHook preInstallCheck
         ${checkScript { inherit moduleName kind; }}
         ${lib.optionalString doCheck (pesterCheckScript { inherit moduleName; dotshell = args.dotshell or pkgs.dotshell or ""; })}
-        runHook postCheck
+        runHook postInstallCheck
       '';
       passthru = passthruFor {
         inherit moduleName kind runtimeDeps dotshellDependencies;
@@ -395,11 +396,12 @@ let
         }}
         runHook postInstall
       '';
-      checkPhase = ''
-        runHook preCheck
+      doInstallCheck = true;
+      installCheckPhase = ''
+        runHook preInstallCheck
         ${checkScript { inherit moduleName kind; }}
         ${lib.optionalString doCheck (pesterCheckScript { inherit moduleName; dotshell = if dotshell == null then "" else dotshell; })}
-        runHook postCheck
+        runHook postInstallCheck
       '';
       passthru = passthruFor {
         inherit moduleName kind runtimeDeps dotshellDependencies;

@@ -17,7 +17,7 @@ public sealed class NixFlakeService
 
     public void UpdateLock(string flake = ".")
     {
-        var result = _cli.RunNix("flake", "update", flake);
+        var result = _cli.RunNix("flake", "update", "--flake", flake);
         NixCli.EnsureSuccess(result, "nix flake update");
     }
 

@@ -276,6 +276,7 @@ namespace Microsoft.PowerShell.Commands
             "CmdletsToExport",
             "DscResourcesToExport",
             "CompatiblePSEditions",
+            "CompatibleDotShellVersion",
             "HelpInfoURI",
             "RootModule",
             "DefaultCommandPrefix"

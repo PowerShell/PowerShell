@@ -15,12 +15,16 @@
     BeforeTargets="_GenerateRestoreProjectSpec;GenerateNuspec;BeforeBuild"
   >
 
-    <Exec Command='git describe --abbrev=60 --long'
+    <Exec Condition="'$(ReleaseTag)' == ''" ContinueOnError="WarnAndContinue" Command='git describe --abbrev=60 --long'
           WorkingDirectory="$(MSBuildProjectDirectory)"
           ConsoleToMSBuild="true"
           StandardOutputImportance="Low">
       <Output TaskParameter="ConsoleOutput" PropertyName="PowerShellVersion" />
     </Exec>
+
+    <PropertyGroup>
+      <PowerShellVersion Condition="'$(PowerShellVersion)' == ''">v7.7.1-0-gunknown</PowerShellVersion>
+    </PropertyGroup>
 
     <PropertyGroup Condition = "'$(ReleaseTag)' != ''">
       <!--

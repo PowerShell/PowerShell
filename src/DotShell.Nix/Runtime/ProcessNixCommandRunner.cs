@@ -39,9 +39,11 @@ public sealed class ProcessNixCommandRunner : INixCommandRunner
         using var process = Process.Start(startInfo)
             ?? throw new InvalidOperationException($"Failed to start '{request.FileName}'.");
 
-        string stdout = process.StandardOutput.ReadToEnd();
-        string stderr = process.StandardError.ReadToEnd();
+        var stdoutTask = process.StandardOutput.ReadToEndAsync();
+        var stderrTask = process.StandardError.ReadToEndAsync();
         process.WaitForExit();
+        string stdout = stdoutTask.GetAwaiter().GetResult();
+        string stderr = stderrTask.GetAwaiter().GetResult();
 
         return new NixCommandResult
         {

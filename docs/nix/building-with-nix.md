@@ -10,15 +10,18 @@ The flake builds Dot Shell for NixOS Linux systems only: `x86_64-linux` and `aar
 - The SDK and runtime are `dotnetCorePackages.sdk_11_0` and `runtime_11_0`, matching `global.json`
 - NuGet inputs are pinned in `nix/deps.json`
 
-## Update `deps.json`
+## Update dependency hashes
 
-```sh
-nix build .#dotshell.fetch-deps
-# or, from a checkout with the package attr:
-# $(nix build .#dotshell --print-out-paths)  # after wiring fetch-deps
-```
+Restore the shell and bundled modules into a fresh NuGet cache using the configured PowerShell feed. Then run the hash generator.
 
-`passthru.fetch-deps` is attached to the `dotshell` package so maintainers can regenerate `nix/deps.json` after NuGet dependency changes.
+~~~sh
+export NUGET_PACKAGES="$(mktemp -d)"
+dotnet restore src/powershell-unix/powershell-unix.csproj -p:ReleaseTag=7.7.1
+dotnet restore src/Modules/PSGalleryModules.csproj
+python3 tools/update-dotshell-deps.py "$NUGET_PACKAGES" nix/deps.json
+~~~
+
+Review the generated hashes and run nix flake check and nix build .#dotshell.
 
 ## Wrapper
 

@@ -1,1 +1,602 @@
-[]
+[
+  {
+    "pname": "DotNetAnalyzers.DocumentationAnalyzers",
+    "version": "1.0.0-beta.59",
+    "hash": "sha256-kjpUzVsP23TMbMSaAbkCd4XvT9FCubCAKliK4kKmdA4=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/dotnetanalyzers.documentationanalyzers/1.0.0-beta.59/dotnetanalyzers.documentationanalyzers.1.0.0-beta.59.nupkg"
+  },
+  {
+    "pname": "DotNetAnalyzers.DocumentationAnalyzers.Unstable",
+    "version": "1.0.0.59",
+    "hash": "sha256-rliYMaMzi4t+/Iicv8ZfZHJEYMpj5K+XqNoDv/LAIZE=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/dotnetanalyzers.documentationanalyzers.unstable/1.0.0.59/dotnetanalyzers.documentationanalyzers.unstable.1.0.0.59.nupkg"
+  },
+  {
+    "pname": "Humanizer.Core",
+    "version": "2.14.1",
+    "hash": "sha256-EXvojddPu+9JKgOG9NSQgUTfWq1RpOYw7adxDPKDJ6o=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/humanizer.core/2.14.1/humanizer.core.2.14.1.nupkg"
+  },
+  {
+    "pname": "Json.More.Net",
+    "version": "2.1.1",
+    "hash": "sha256-GeSZS/bROemFLq4uq7Fj5eRupOu/rqWKR58PkbJqWBU=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/json.more.net/2.1.1/json.more.net.2.1.1.nupkg"
+  },
+  {
+    "pname": "JsonPointer.Net",
+    "version": "5.3.1",
+    "hash": "sha256-nV1r0doxPiApc2sEI4AulBz+arLWF2VSnHm9tymBJzE=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/jsonpointer.net/5.3.1/jsonpointer.net.5.3.1.nupkg"
+  },
+  {
+    "pname": "JsonSchema.Net",
+    "version": "7.4.0",
+    "hash": "sha256-j6QMakexHXNAsf7emMnYgjTvnXSj0xCHgYLs184Z0p0=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/jsonschema.net/7.4.0/jsonschema.net.7.4.0.nupkg"
+  },
+  {
+    "pname": "Markdig.Signed",
+    "version": "0.31.0",
+    "hash": "sha256-af8GPISt6lKENPOz1SF8b+QAA79MW5NFzrNhV64Hrqo=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/markdig.signed/0.31.0/markdig.signed.0.31.0.nupkg"
+  },
+  {
+    "pname": "Markdig.Signed",
+    "version": "1.6.0",
+    "hash": "sha256-RX5fMyDFDcubGxJoCI97thFL1DdQF69WQB9UCCoSkko=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/markdig.signed/1.6.0/markdig.signed.1.6.0.nupkg"
+  },
+  {
+    "pname": "Microsoft.Bcl.AsyncInterfaces",
+    "version": "11.0.1",
+    "hash": "sha256-6uvaylnNxWXYrU4tiD4blZwwnBVbxsK9Xp4ZvDhoAG0=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/microsoft.bcl.asyncinterfaces/11.0.1/microsoft.bcl.asyncinterfaces.11.0.1.nupkg"
+  },
+  {
+    "pname": "Microsoft.CodeAnalysis.Analyzers",
+    "version": "5.12.0",
+    "hash": "sha256-qhpL4GJXj1/h7A+rdItWAtOnjb42cFle6y1CwFx9Rj8=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/microsoft.codeanalysis.analyzers/5.12.0/microsoft.codeanalysis.analyzers.5.12.0.nupkg"
+  },
+  {
+    "pname": "Microsoft.CodeAnalysis.Analyzers",
+    "version": "5.9.0",
+    "hash": "sha256-Oh/37B3mV4HUfJxgdC9xY6TpzpwJxwHNggLe2aINSZU=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/microsoft.codeanalysis.analyzers/5.9.0/microsoft.codeanalysis.analyzers.5.9.0.nupkg"
+  },
+  {
+    "pname": "Microsoft.CodeAnalysis.Common",
+    "version": "5.12.0",
+    "hash": "sha256-D6W+G7XGmrOEyYIECYtRP+b8qP6DDJbBMYQqdhgJo98=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/microsoft.codeanalysis.common/5.12.0/microsoft.codeanalysis.common.5.12.0.nupkg"
+  },
+  {
+    "pname": "Microsoft.CodeAnalysis.CSharp",
+    "version": "5.12.0",
+    "hash": "sha256-H2hNtP2hcdo7RxvjQT29G7jOK/lSXPmCaqN6Ws0XGuA=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/microsoft.codeanalysis.csharp/5.12.0/microsoft.codeanalysis.csharp.5.12.0.nupkg"
+  },
+  {
+    "pname": "Microsoft.Extensions.ObjectPool",
+    "version": "10.0.13",
+    "hash": "sha256-KtRWgViUcOF6LFDovcK1w72zH1l3yVGAUdkZJzKiqYQ=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/microsoft.extensions.objectpool/10.0.13/microsoft.extensions.objectpool.10.0.13.nupkg"
+  },
+  {
+    "pname": "Microsoft.Extensions.ObjectPool",
+    "version": "11.0.1",
+    "hash": "sha256-1KvgBkFntYaEblHbssdapS/TMc8sbCje106ldmhc4EQ=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/microsoft.extensions.objectpool/11.0.1/microsoft.extensions.objectpool.11.0.1.nupkg"
+  },
+  {
+    "pname": "Microsoft.Management.Infrastructure",
+    "version": "3.0.0",
+    "hash": "sha256-vVpri69Zhd5h8B7wP9skDsgX5V7TsKI39yLXjWXqsnI=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/microsoft.management.infrastructure/3.0.0/microsoft.management.infrastructure.3.0.0.nupkg"
+  },
+  {
+    "pname": "Microsoft.Management.Infrastructure.Runtime.Unix",
+    "version": "3.0.0",
+    "hash": "sha256-tPlZutCN+abmgMMyAPXO/nwbgiKibrE00zjeC1ZUJas=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/microsoft.management.infrastructure.runtime.unix/3.0.0/microsoft.management.infrastructure.runtime.unix.3.0.0.nupkg"
+  },
+  {
+    "pname": "Microsoft.Management.Infrastructure.Runtime.Win",
+    "version": "3.0.0",
+    "hash": "sha256-cgbo8wyCQGb7NKl3lbqI5HM6aVjp4I+6dG4DXvYHXzQ=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/microsoft.management.infrastructure.runtime.win/3.0.0/microsoft.management.infrastructure.runtime.win.3.0.0.nupkg"
+  },
+  {
+    "pname": "Microsoft.NETCore.Platforms",
+    "version": "1.1.0",
+    "hash": "sha256-FeM40ktcObQJk4nMYShB61H/E8B7tIKfl9ObJ0IOcCM=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/microsoft.netcore.platforms/1.1.0/microsoft.netcore.platforms.1.1.0.nupkg"
+  },
+  {
+    "pname": "Microsoft.PowerShell.Archive",
+    "version": "1.2.7",
+    "hash": "sha256-/zrRC82tYA5TMp1sgUaOnYawT8MxamWX5Ej3imTZBYM=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/microsoft.powershell.archive/1.2.7/microsoft.powershell.archive.1.2.7.nupkg"
+  },
+  {
+    "pname": "Microsoft.PowerShell.MarkdownRender",
+    "version": "7.2.1",
+    "hash": "sha256-SiijU75UwtzyJfQhgyxOG4Y0pAIfitPYIZ3EQrtdZXo=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/microsoft.powershell.markdownrender/7.2.1/microsoft.powershell.markdownrender.7.2.1.nupkg"
+  },
+  {
+    "pname": "Microsoft.PowerShell.Native",
+    "version": "700.0.2",
+    "hash": "sha256-UOkDj2KermF6qiBn48N6PLiSmMZks4KMMPJP4B9WEE8=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/microsoft.powershell.native/700.0.2/microsoft.powershell.native.700.0.2.nupkg"
+  },
+  {
+    "pname": "Microsoft.PowerShell.ThreadJob",
+    "version": "2.2.0",
+    "hash": "sha256-FnjFpaXPiuZeEn7Md9+3JBUTphoaOYpPefRPEnZxCLw=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/microsoft.powershell.threadjob/2.2.0/microsoft.powershell.threadjob.2.2.0.nupkg"
+  },
+  {
+    "pname": "Microsoft.Security.Extensions",
+    "version": "1.4.0",
+    "hash": "sha256-YzND/cliT88tJQ94acS7WQv0xSubfMFOYTzFlWJmGrI=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/microsoft.security.extensions/1.4.0/microsoft.security.extensions.1.4.0.nupkg"
+  },
+  {
+    "pname": "Microsoft.Win32.Registry.AccessControl",
+    "version": "11.0.1",
+    "hash": "sha256-y3GZUnNGYZ/Bu+bqb4aHY2qkDZZGaaOHsJVWScGAX/g=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/microsoft.win32.registry.accesscontrol/11.0.1/microsoft.win32.registry.accesscontrol.11.0.1.nupkg"
+  },
+  {
+    "pname": "Microsoft.Win32.SystemEvents",
+    "version": "11.0.1",
+    "hash": "sha256-Z8q2CrIWxOIVwbiqgK/W6FFCVD0g3KfZQWZH/7dUiaM=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/microsoft.win32.systemevents/11.0.1/microsoft.win32.systemevents.11.0.1.nupkg"
+  },
+  {
+    "pname": "Microsoft.Windows.Compatibility",
+    "version": "11.0.1",
+    "hash": "sha256-4GSQjhf5UidVKjSFwa+OOccPQ9V98M/BEo7G3mYlYi4=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/microsoft.windows.compatibility/11.0.1/microsoft.windows.compatibility.11.0.1.nupkg"
+  },
+  {
+    "pname": "NETStandard.Library",
+    "version": "2.0.3",
+    "hash": "sha256-Prh2RPebz/s8AzHb2sPHg3Jl8s31inv9k+Qxd293ybo=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/netstandard.library/2.0.3/netstandard.library.2.0.3.nupkg"
+  },
+  {
+    "pname": "Newtonsoft.Json",
+    "version": "13.0.4",
+    "hash": "sha256-8JCB1FdAW681qXP6DFDWvycu1oPyVoxaYgpJ2pUvZSk=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/newtonsoft.json/13.0.4/newtonsoft.json.13.0.4.nupkg"
+  },
+  {
+    "pname": "PSReadLine",
+    "version": "2.4.5",
+    "hash": "sha256-y5OQ6XMyCEVsI0p5cdHsSpF4hsI5UCqraPS3GqS7ojU=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/psreadline/2.4.5/psreadline.2.4.5.nupkg"
+  },
+  {
+    "pname": "runtime.android-arm.runtime.native.System.IO.Ports",
+    "version": "11.0.1",
+    "hash": "sha256-YgFBPpUpwoqxd1k0doSz7GPuOT6GcdtQH/26z/9Zrz4=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/runtime.android-arm.runtime.native.system.io.ports/11.0.1/runtime.android-arm.runtime.native.system.io.ports.11.0.1.nupkg"
+  },
+  {
+    "pname": "runtime.android-arm64.runtime.native.System.IO.Ports",
+    "version": "11.0.1",
+    "hash": "sha256-lw6NXsckuiQs6N8OCk8hc8i5MMoaylbZgaxm8RsUWe0=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/runtime.android-arm64.runtime.native.system.io.ports/11.0.1/runtime.android-arm64.runtime.native.system.io.ports.11.0.1.nupkg"
+  },
+  {
+    "pname": "runtime.android-x64.runtime.native.System.IO.Ports",
+    "version": "11.0.1",
+    "hash": "sha256-iPMTlkhO3GaTbkoQwPwkHh25cTp78Z/Z15f7MzPjAUA=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/runtime.android-x64.runtime.native.system.io.ports/11.0.1/runtime.android-x64.runtime.native.system.io.ports.11.0.1.nupkg"
+  },
+  {
+    "pname": "runtime.android-x86.runtime.native.System.IO.Ports",
+    "version": "11.0.1",
+    "hash": "sha256-eGlAG9qTWQwyTxoaFFiN37/l6BvDIvxfhbirypJuJ20=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/runtime.android-x86.runtime.native.system.io.ports/11.0.1/runtime.android-x86.runtime.native.system.io.ports.11.0.1.nupkg"
+  },
+  {
+    "pname": "runtime.linux-arm.runtime.native.System.IO.Ports",
+    "version": "11.0.1",
+    "hash": "sha256-N8+tdvKTJd/Nd3ZtgjZng4XOY7v/uBlLJhHCv/wAPXI=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/runtime.linux-arm.runtime.native.system.io.ports/11.0.1/runtime.linux-arm.runtime.native.system.io.ports.11.0.1.nupkg"
+  },
+  {
+    "pname": "runtime.linux-arm64.runtime.native.System.IO.Ports",
+    "version": "11.0.1",
+    "hash": "sha256-+PCJEdFx7PkJz49I2k+h8xjyffouZ/K2CENmoKYohOc=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/runtime.linux-arm64.runtime.native.system.io.ports/11.0.1/runtime.linux-arm64.runtime.native.system.io.ports.11.0.1.nupkg"
+  },
+  {
+    "pname": "runtime.linux-bionic-arm64.runtime.native.System.IO.Ports",
+    "version": "11.0.1",
+    "hash": "sha256-LZf19T9FqdXKfjWz2mQ1GFrf0LofnSZHXnlSKt/7kxg=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/runtime.linux-bionic-arm64.runtime.native.system.io.ports/11.0.1/runtime.linux-bionic-arm64.runtime.native.system.io.ports.11.0.1.nupkg"
+  },
+  {
+    "pname": "runtime.linux-bionic-x64.runtime.native.System.IO.Ports",
+    "version": "11.0.1",
+    "hash": "sha256-PvzvXvPuJJUgAlhJDFu+Qq/ZGZcQH2Ms3l5L5wtepXc=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/runtime.linux-bionic-x64.runtime.native.system.io.ports/11.0.1/runtime.linux-bionic-x64.runtime.native.system.io.ports.11.0.1.nupkg"
+  },
+  {
+    "pname": "runtime.linux-musl-arm.runtime.native.System.IO.Ports",
+    "version": "11.0.1",
+    "hash": "sha256-iA+OF3aZRQ/Z5Fb9zFfoqhSndjtYdF/MBfPY+4Jnax8=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/runtime.linux-musl-arm.runtime.native.system.io.ports/11.0.1/runtime.linux-musl-arm.runtime.native.system.io.ports.11.0.1.nupkg"
+  },
+  {
+    "pname": "runtime.linux-musl-arm64.runtime.native.System.IO.Ports",
+    "version": "11.0.1",
+    "hash": "sha256-AV/gmcNDf5ppBAvGzGQpAlMtf/Hk3wVnqFEvfMapDA4=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/runtime.linux-musl-arm64.runtime.native.system.io.ports/11.0.1/runtime.linux-musl-arm64.runtime.native.system.io.ports.11.0.1.nupkg"
+  },
+  {
+    "pname": "runtime.linux-musl-x64.runtime.native.System.IO.Ports",
+    "version": "11.0.1",
+    "hash": "sha256-rAe4Kq/zrbkydcq8LOg6RSIMOSXsMIQMmWaDOjYtAMk=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/runtime.linux-musl-x64.runtime.native.system.io.ports/11.0.1/runtime.linux-musl-x64.runtime.native.system.io.ports.11.0.1.nupkg"
+  },
+  {
+    "pname": "runtime.linux-x64.runtime.native.System.IO.Ports",
+    "version": "11.0.1",
+    "hash": "sha256-g2oReRDi63A82CLhFiDwtFFGx6mq0YS2b3a8/YuSm00=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/runtime.linux-x64.runtime.native.system.io.ports/11.0.1/runtime.linux-x64.runtime.native.system.io.ports.11.0.1.nupkg"
+  },
+  {
+    "pname": "runtime.maccatalyst-arm64.runtime.native.System.IO.Ports",
+    "version": "11.0.1",
+    "hash": "sha256-t+Q28EZyjJk2W5iY3R160KZZ7l5LYON8aWzIf7Hpczw=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/runtime.maccatalyst-arm64.runtime.native.system.io.ports/11.0.1/runtime.maccatalyst-arm64.runtime.native.system.io.ports.11.0.1.nupkg"
+  },
+  {
+    "pname": "runtime.maccatalyst-x64.runtime.native.System.IO.Ports",
+    "version": "11.0.1",
+    "hash": "sha256-f0QO/RM/p8tvXPlTNIWjTfzzXkW1wFptRlijHFJ7t6c=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/runtime.maccatalyst-x64.runtime.native.system.io.ports/11.0.1/runtime.maccatalyst-x64.runtime.native.system.io.ports.11.0.1.nupkg"
+  },
+  {
+    "pname": "runtime.native.System.Data.SqlClient.sni",
+    "version": "4.4.0",
+    "hash": "sha256-fqYLXAyMXfKXKx1A+E62vt2fiJOyfR+m3wMbULy/lpc=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/runtime.native.system.data.sqlclient.sni/4.4.0/runtime.native.system.data.sqlclient.sni.4.4.0.nupkg"
+  },
+  {
+    "pname": "runtime.native.System.IO.Ports",
+    "version": "11.0.1",
+    "hash": "sha256-KBIQCyLjz7gLXZK0PhYV4YrmP6aXXEnVPQlc6i4evjA=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/runtime.native.system.io.ports/11.0.1/runtime.native.system.io.ports.11.0.1.nupkg"
+  },
+  {
+    "pname": "runtime.osx-arm64.runtime.native.System.IO.Ports",
+    "version": "11.0.1",
+    "hash": "sha256-4C/eDy9oG7o8HtF1Cm+5U0dZUXb0u4kbAEbxcFdmrkA=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/runtime.osx-arm64.runtime.native.system.io.ports/11.0.1/runtime.osx-arm64.runtime.native.system.io.ports.11.0.1.nupkg"
+  },
+  {
+    "pname": "runtime.osx-x64.runtime.native.System.IO.Ports",
+    "version": "11.0.1",
+    "hash": "sha256-Gnuwd+tPtZzoNVTSMBaguUu0P+7OfAGUvkl/VpKMfyc=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/runtime.osx-x64.runtime.native.system.io.ports/11.0.1/runtime.osx-x64.runtime.native.system.io.ports.11.0.1.nupkg"
+  },
+  {
+    "pname": "runtime.win-arm64.runtime.native.System.Data.SqlClient.sni",
+    "version": "4.4.0",
+    "hash": "sha256-8xGiqk5g4kM79//SirozmDtDpqwVXH3CmvIs7GNwfh0=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/runtime.win-arm64.runtime.native.system.data.sqlclient.sni/4.4.0/runtime.win-arm64.runtime.native.system.data.sqlclient.sni.4.4.0.nupkg"
+  },
+  {
+    "pname": "runtime.win-x64.runtime.native.System.Data.SqlClient.sni",
+    "version": "4.4.0",
+    "hash": "sha256-HoXKGBkue0RJT1SZxAliVmT5rbfU3xD8mH8hfCvRxwQ=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/runtime.win-x64.runtime.native.system.data.sqlclient.sni/4.4.0/runtime.win-x64.runtime.native.system.data.sqlclient.sni.4.4.0.nupkg"
+  },
+  {
+    "pname": "runtime.win-x86.runtime.native.System.Data.SqlClient.sni",
+    "version": "4.4.0",
+    "hash": "sha256-jPnWzDcbufO51GLGjynWHy0b+5PBqNxM+VKmSrObeUw=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/runtime.win-x86.runtime.native.system.data.sqlclient.sni/4.4.0/runtime.win-x86.runtime.native.system.data.sqlclient.sni.4.4.0.nupkg"
+  },
+  {
+    "pname": "StyleCop.Analyzers",
+    "version": "1.2.0-beta.556",
+    "hash": "sha256-97YYQcr5vZxTvi36608eUkA1wb6xllZQ7UcXbjrYIfU=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/stylecop.analyzers/1.2.0-beta.556/stylecop.analyzers.1.2.0-beta.556.nupkg"
+  },
+  {
+    "pname": "StyleCop.Analyzers.Unstable",
+    "version": "1.2.0.556",
+    "hash": "sha256-aVop7a9r+X2RsZETgngBm3qQPEIiPBWgHzicGSTEymc=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/stylecop.analyzers.unstable/1.2.0.556/stylecop.analyzers.unstable.1.2.0.556.nupkg"
+  },
+  {
+    "pname": "System.Buffers",
+    "version": "4.6.1",
+    "hash": "sha256-sARR6R0Bb77Aka0eNh86cBXh2R1AR/fkinRFWypnPXk=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/system.buffers/4.6.1/system.buffers.4.6.1.nupkg"
+  },
+  {
+    "pname": "System.CodeDom",
+    "version": "11.0.1",
+    "hash": "sha256-ZS3He4AZIObSXRfGCRsL1co/VMmqwNKQbF8kT6Ns800=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/system.codedom/11.0.1/system.codedom.11.0.1.nupkg"
+  },
+  {
+    "pname": "System.Collections.Immutable",
+    "version": "10.0.10",
+    "hash": "sha256-+5SwzGC24UHQaOmkineGMshS3HEY+/GjgtaE0ywggj8=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/system.collections.immutable/10.0.10/system.collections.immutable.10.0.10.nupkg"
+  },
+  {
+    "pname": "System.ComponentModel.Composition",
+    "version": "11.0.1",
+    "hash": "sha256-Fk28bnG9iebCLdfPrKj5GbwPo2V6qHWlGUm3g2OxMvo=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/system.componentmodel.composition/11.0.1/system.componentmodel.composition.11.0.1.nupkg"
+  },
+  {
+    "pname": "System.ComponentModel.Composition.Registration",
+    "version": "11.0.1",
+    "hash": "sha256-1QuECur/Pt+dcCRLRukCuzOeT0zB1fOW2TWt7sMtBqA=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/system.componentmodel.composition.registration/11.0.1/system.componentmodel.composition.registration.11.0.1.nupkg"
+  },
+  {
+    "pname": "System.Configuration.ConfigurationManager",
+    "version": "11.0.1",
+    "hash": "sha256-CQMy4NPWawh+arxyidKaTENsrUmE9Bx5tFOhndWrIfg=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/system.configuration.configurationmanager/11.0.1/system.configuration.configurationmanager.11.0.1.nupkg"
+  },
+  {
+    "pname": "System.Data.Odbc",
+    "version": "11.0.1",
+    "hash": "sha256-gTAH0v3WNXm84i0r8kgOGZyRE5JL7foncTx51v3WlI0=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/system.data.odbc/11.0.1/system.data.odbc.11.0.1.nupkg"
+  },
+  {
+    "pname": "System.Data.OleDb",
+    "version": "11.0.1",
+    "hash": "sha256-QX6ZMr5CwiQGW5CtbdJcZF4K0oy2jr/qmm3BN6wR38o=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/system.data.oledb/11.0.1/system.data.oledb.11.0.1.nupkg"
+  },
+  {
+    "pname": "System.Data.SqlClient",
+    "version": "4.9.1",
+    "hash": "sha256-jsjLF1pojTAIlyOfinZLWcwOxUKjV5LUHGjAtOYt7aM=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/system.data.sqlclient/4.9.1/system.data.sqlclient.4.9.1.nupkg"
+  },
+  {
+    "pname": "System.Diagnostics.EventLog",
+    "version": "11.0.1",
+    "hash": "sha256-Jjae0vsSbBY87OyFdcziRDpfwdUJmkowmq/RtBKSumo=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/system.diagnostics.eventlog/11.0.1/system.diagnostics.eventlog.11.0.1.nupkg"
+  },
+  {
+    "pname": "System.Diagnostics.PerformanceCounter",
+    "version": "11.0.1",
+    "hash": "sha256-FhbFZ+U0Pm16ZWlX5iq8jVheUhQWr0j9+PLRcA12yyA=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/system.diagnostics.performancecounter/11.0.1/system.diagnostics.performancecounter.11.0.1.nupkg"
+  },
+  {
+    "pname": "System.DirectoryServices",
+    "version": "11.0.1",
+    "hash": "sha256-4krdFQHFIBYYZDaKznznKt9mAJSByEOzpO4UimOr2SI=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/system.directoryservices/11.0.1/system.directoryservices.11.0.1.nupkg"
+  },
+  {
+    "pname": "System.DirectoryServices.AccountManagement",
+    "version": "11.0.1",
+    "hash": "sha256-oxaqCA7OwZmTh7RQhqJIwBwm+gOP9084BnW3CMX789g=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/system.directoryservices.accountmanagement/11.0.1/system.directoryservices.accountmanagement.11.0.1.nupkg"
+  },
+  {
+    "pname": "System.DirectoryServices.Protocols",
+    "version": "11.0.1",
+    "hash": "sha256-lcIesM8VobTzU2XcH4zrDkOy+/HUJ10EQa49AesHjuY=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/system.directoryservices.protocols/11.0.1/system.directoryservices.protocols.11.0.1.nupkg"
+  },
+  {
+    "pname": "System.Drawing.Common",
+    "version": "11.0.1",
+    "hash": "sha256-Dk+MHRAMjcDhejvOWCB0ohUPJnJR9uMVj6XfMqMFI/c=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/system.drawing.common/11.0.1/system.drawing.common.11.0.1.nupkg"
+  },
+  {
+    "pname": "System.IO.Packaging",
+    "version": "11.0.1",
+    "hash": "sha256-aqMJqcYs+8ovuZI0UpSLcNFh7N33loyxLsc+JPSbSpk=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/system.io.packaging/11.0.1/system.io.packaging.11.0.1.nupkg"
+  },
+  {
+    "pname": "System.IO.Ports",
+    "version": "11.0.1",
+    "hash": "sha256-bu11Dn93ZMqkOcH+eGAdwXKDi7OkVFgqR7EFre46JOE=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/system.io.ports/11.0.1/system.io.ports.11.0.1.nupkg"
+  },
+  {
+    "pname": "System.Management",
+    "version": "11.0.1",
+    "hash": "sha256-FC4sf9idYdxhPYLJSM+dbj/2D19MqH1YDIi1utLu63k=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/system.management/11.0.1/system.management.11.0.1.nupkg"
+  },
+  {
+    "pname": "System.Memory",
+    "version": "4.5.5",
+    "hash": "sha256-EPQ9o1Kin7KzGI5O3U3PUQAZTItSbk9h/i4rViN3WiI=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/system.memory/4.5.5/system.memory.4.5.5.nupkg"
+  },
+  {
+    "pname": "System.Memory",
+    "version": "4.6.3",
+    "hash": "sha256-JgeK63WMmumF6L+FH5cwJgYdpqXrSDcgTQwtIgTHKVU=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/system.memory/4.6.3/system.memory.4.6.3.nupkg"
+  },
+  {
+    "pname": "System.Net.Http.WinHttpHandler",
+    "version": "11.0.1",
+    "hash": "sha256-HqTYKLAlBdPGn+zzyOvk+XWosJtqZ9vidC4xLo0Z930=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/system.net.http.winhttphandler/11.0.1/system.net.http.winhttphandler.11.0.1.nupkg"
+  },
+  {
+    "pname": "System.Numerics.Vectors",
+    "version": "4.6.1",
+    "hash": "sha256-K8UAqG3LAvIDLW2Hf54tbp5KeQgOVyObQZhnnUAx8sc=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/system.numerics.vectors/4.6.1/system.numerics.vectors.4.6.1.nupkg"
+  },
+  {
+    "pname": "System.Reflection.Context",
+    "version": "11.0.1",
+    "hash": "sha256-rDpiyErJMm8YZY3A39FncYm5je/PLaJZuYKi7U9RpuE=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/system.reflection.context/11.0.1/system.reflection.context.11.0.1.nupkg"
+  },
+  {
+    "pname": "System.Reflection.Metadata",
+    "version": "10.0.10",
+    "hash": "sha256-CvcHQpn6QOYAXsMUi9ygecOVwsVDYIwq4pUhpyrec9w=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/system.reflection.metadata/10.0.10/system.reflection.metadata.10.0.10.nupkg"
+  },
+  {
+    "pname": "System.Runtime.Caching",
+    "version": "11.0.1",
+    "hash": "sha256-iY8TRyTlz5+zU4iSV/+eF1c1s+KmfI1SMug75mOdKtI=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/system.runtime.caching/11.0.1/system.runtime.caching.11.0.1.nupkg"
+  },
+  {
+    "pname": "System.Runtime.CompilerServices.Unsafe",
+    "version": "6.0.0",
+    "hash": "sha256-bEG1PnDp7uKYz/OgLOWs3RWwQSVYm+AnPwVmAmcgp2I=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/system.runtime.compilerservices.unsafe/6.0.0/system.runtime.compilerservices.unsafe.6.0.0.nupkg"
+  },
+  {
+    "pname": "System.Runtime.CompilerServices.Unsafe",
+    "version": "6.1.2",
+    "hash": "sha256-X2p/U680Zfkr622oc+vg5JYgbDEzE7mLre5DVaayWTc=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/system.runtime.compilerservices.unsafe/6.1.2/system.runtime.compilerservices.unsafe.6.1.2.nupkg"
+  },
+  {
+    "pname": "System.Security.Cryptography.Pkcs",
+    "version": "10.0.13",
+    "hash": "sha256-VO0kV46tNLW1DSWQhCQ0MvEXM+J1S4sZbnmdNBjTBKc=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/system.security.cryptography.pkcs/10.0.13/system.security.cryptography.pkcs.10.0.13.nupkg"
+  },
+  {
+    "pname": "System.Security.Cryptography.Pkcs",
+    "version": "11.0.1",
+    "hash": "sha256-dTcstOrr0VWhVNMzxopOSbqCPDbyXagXdxb4bRvCDg4=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/system.security.cryptography.pkcs/11.0.1/system.security.cryptography.pkcs.11.0.1.nupkg"
+  },
+  {
+    "pname": "System.Security.Cryptography.ProtectedData",
+    "version": "11.0.1",
+    "hash": "sha256-AEj0WQ1rg9W6hEu/tw8N67WIFrnp0dZ05owM2eCIBZ8=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/system.security.cryptography.protecteddata/11.0.1/system.security.cryptography.protecteddata.11.0.1.nupkg"
+  },
+  {
+    "pname": "System.Security.Cryptography.Xml",
+    "version": "10.0.13",
+    "hash": "sha256-bsMey8n1EQLZ+3/w6WB652mb8gMpmkcCox1SczIqTok=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/system.security.cryptography.xml/10.0.13/system.security.cryptography.xml.10.0.13.nupkg"
+  },
+  {
+    "pname": "System.Security.Cryptography.Xml",
+    "version": "11.0.1",
+    "hash": "sha256-zSBRIFZt1qODSlhnNuUccI4tLTUQhzV24SX9ESfidnU=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/system.security.cryptography.xml/11.0.1/system.security.cryptography.xml.11.0.1.nupkg"
+  },
+  {
+    "pname": "System.Security.Permissions",
+    "version": "11.0.1",
+    "hash": "sha256-caQ/Q2Zp4Qv3tDlqcOol5prNvQz86tYDHoVT+aTjQlw=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/system.security.permissions/11.0.1/system.security.permissions.11.0.1.nupkg"
+  },
+  {
+    "pname": "System.ServiceModel.Http",
+    "version": "10.1.0",
+    "hash": "sha256-ifC3URhVi+EdpVYUIeF632/bJeEcU+24oPP3TvGHCR8=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/system.servicemodel.http/10.1.0/system.servicemodel.http.10.1.0.nupkg"
+  },
+  {
+    "pname": "System.ServiceModel.Http",
+    "version": "8.1.2",
+    "hash": "sha256-GxsvgZ0yPRnmDNefzGJ+kbkMdXhEQgfHW6HIm6a53nY=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/system.servicemodel.http/8.1.2/system.servicemodel.http.8.1.2.nupkg"
+  },
+  {
+    "pname": "System.ServiceModel.NetFramingBase",
+    "version": "10.1.0",
+    "hash": "sha256-NfyMuMmTF2qI+c1BGLAzKnL5Vo/NRtFAiTrw/C095IA=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/system.servicemodel.netframingbase/10.1.0/system.servicemodel.netframingbase.10.1.0.nupkg"
+  },
+  {
+    "pname": "System.ServiceModel.NetTcp",
+    "version": "10.1.0",
+    "hash": "sha256-NpZKvMI/VSSIo+ln7f9pCUNr3rc96+RjXSlyhpNRzuE=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/system.servicemodel.nettcp/10.1.0/system.servicemodel.nettcp.10.1.0.nupkg"
+  },
+  {
+    "pname": "System.ServiceModel.NetTcp",
+    "version": "8.1.2",
+    "hash": "sha256-hv2Pnmu0ye7QGNMO7KRXuA1FwAcyzpENypV2l+cWcLE=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/system.servicemodel.nettcp/8.1.2/system.servicemodel.nettcp.8.1.2.nupkg"
+  },
+  {
+    "pname": "System.ServiceModel.Primitives",
+    "version": "10.1.0",
+    "hash": "sha256-m20mcMe20vifOV4MQ/TovrIWG1u4vpubdsxSEzUr3a8=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/system.servicemodel.primitives/10.1.0/system.servicemodel.primitives.10.1.0.nupkg"
+  },
+  {
+    "pname": "System.ServiceModel.Primitives",
+    "version": "8.1.2",
+    "hash": "sha256-Jk3VmzD96gZElEjJZapM/ovJB8lK9hi+uglXwg/5U6Q=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/system.servicemodel.primitives/8.1.2/system.servicemodel.primitives.8.1.2.nupkg"
+  },
+  {
+    "pname": "System.ServiceModel.Syndication",
+    "version": "11.0.1",
+    "hash": "sha256-reygN1gcvajB07DFLmL+bhH/7pn+kAcy88b6eyAC5+E=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/system.servicemodel.syndication/11.0.1/system.servicemodel.syndication.11.0.1.nupkg"
+  },
+  {
+    "pname": "System.ServiceProcess.ServiceController",
+    "version": "11.0.1",
+    "hash": "sha256-dI6gWjJLzgFeLiXonYezSGXGQewDAoCitnxT3YS+YBo=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/system.serviceprocess.servicecontroller/11.0.1/system.serviceprocess.servicecontroller.11.0.1.nupkg"
+  },
+  {
+    "pname": "System.Speech",
+    "version": "11.0.1",
+    "hash": "sha256-y16V9Du2Duhx9lv8ystjYUaR04OjQnjwHiZC9NupSSk=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/system.speech/11.0.1/system.speech.11.0.1.nupkg"
+  },
+  {
+    "pname": "System.Text.Encoding.CodePages",
+    "version": "8.0.0",
+    "hash": "sha256-fjCLQc1PRW0Ix5IZldg0XKv+J1DqPSfu9pjMyNBp7dE=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/system.text.encoding.codepages/8.0.0/system.text.encoding.codepages.8.0.0.nupkg"
+  },
+  {
+    "pname": "System.Threading.Tasks.Extensions",
+    "version": "4.6.3",
+    "hash": "sha256-GrySx1F6Ah6tfnnQt/PHC+dbzg+sfP47OOFX0yJF/xo=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/system.threading.tasks.extensions/4.6.3/system.threading.tasks.extensions.4.6.3.nupkg"
+  },
+  {
+    "pname": "System.Web.Services.Description",
+    "version": "8.1.2",
+    "hash": "sha256-ki35jzv3V1cjAgKZVX+vxz0qPnpoGNmef8wQXKs3tUg=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/system.web.services.description/8.1.2/system.web.services.description.8.1.2.nupkg"
+  },
+  {
+    "pname": "System.Windows.Extensions",
+    "version": "11.0.1",
+    "hash": "sha256-dKGGzN3/YdSxH+42eIHjYRzpeYgwTufvSK3hnkuSyBU=",
+    "url": "https://pkgs.dev.azure.com/powershell/2972bb5c-f20c-4a60-8bd9-00ffe9987edc/_packaging/e59e749b-417c-4664-9322-c190bb60de7f/nuget/v3/flat2/system.windows.extensions/11.0.1/system.windows.extensions.11.0.1.nupkg"
+  }
+]

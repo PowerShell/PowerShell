@@ -43,6 +43,10 @@
     <PackageReference Include="Microsoft.Security.Extensions" Version="1.4.0" />
   </ItemGroup>
 
+  <ItemGroup Condition="Exists('$(MSBuildProjectDirectory)/obj/DotShell/CorePsTypeCatalog.cs')">
+    <Compile Include="obj/DotShell/CorePsTypeCatalog.cs" />
+  </ItemGroup>
+
   <ItemGroup>
     <!-- exclude code of source generators from compilation and IDEs (e.g. vscode and visual studio) -->
     <Compile Remove="SourceGenerators\**\*.cs" />

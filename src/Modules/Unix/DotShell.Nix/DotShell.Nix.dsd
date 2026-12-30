@@ -14,6 +14,7 @@
         'Get-DotModule',
         'Update-DotLock',
         'Enter-DotEnv',
+        'Exit-DotEnv',
         'Get-NixStoreInfo',
         'Invoke-NixEval',
         'Test-NixFlake',

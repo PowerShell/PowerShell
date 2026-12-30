@@ -21,7 +21,7 @@ public sealed class NixDevEnvService
         var merged = new Dictionary<string, string>(StringComparer.Ordinal);
         if (!document.RootElement.TryGetProperty("variables", out JsonElement variables) || variables.ValueKind != JsonValueKind.Object)
         {
-            return merged;
+            throw new InvalidOperationException("nix print-dev-env returned no variables.");
         }
 
         foreach (JsonProperty property in variables.EnumerateObject())
@@ -31,12 +31,14 @@ public sealed class NixDevEnvService
                 continue;
             }
 
-            if (property.Value.TryGetProperty("value", out JsonElement value))
+            if (property.Value.TryGetProperty("type", out JsonElement type) && type.GetString() == "exported" &&
+                property.Value.TryGetProperty("value", out JsonElement value) && value.ValueKind == JsonValueKind.String)
             {
                 merged[property.Name] = value.ValueKind == JsonValueKind.String ? value.GetString() ?? string.Empty : value.ToString();
             }
         }
 
+        merged.TryAdd("IN_NIX_SHELL", "impure");
         return merged;
     }
 }

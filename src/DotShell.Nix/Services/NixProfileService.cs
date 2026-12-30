@@ -33,7 +33,7 @@ public sealed class NixProfileService
     {
         ImperativeInstallPolicy.EnsureAllowed();
         string profile = DotShellProfilePaths.GetUserProfileDirectory();
-        Directory.CreateDirectory(profile);
+        Directory.CreateDirectory(Path.GetDirectoryName(profile)!);
         var result = _cli.RunNix("profile", "install", "--profile", profile, "--no-update-lock-file", installable);
         NixCli.EnsureSuccess(result, "nix profile install");
         return new NixProfileElement { Name = installable, OriginalUrl = installable };

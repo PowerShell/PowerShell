@@ -46,4 +46,6 @@ Invoke-NixOSRebuild -Action dry-build -Flake '.#host'
 Get-NixOSOption -Option programs.dotshell.enable
 ```
 
+`Enter-DotEnv .` imports exported Nix development environment variables into the current session. `Exit-DotEnv` restores the previous values. Entries can be nested. Shell hooks are not executed.
+
 `Install-DotModule` refuses to mutate the user profile when `DOTSHELL_ALLOW_IMPERATIVE_INSTALL=0`.

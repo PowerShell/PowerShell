@@ -39,8 +39,16 @@ let
   );
 
   archivePackage =
-    if cfg.package ? override then
-      cfg.package.override { inherit archiveTools; }
+    if cfg.package ? dotshellConfigurable && cfg.package.dotshellConfigurable then
+      cfg.package.override {
+        inherit archiveTools;
+        dotshellEditor = if editorEnabled then editorPackage else null;
+        enableNix = true;
+        enableDocs = cfg.docs.enable;
+        enableEditor = editorEnabled;
+        enableArchive = cfg.archive.enable;
+        enableOrg = cfg.org.enable;
+      }
     else
       cfg.package;
 in
@@ -229,7 +237,7 @@ in
         ++ lib.optional (cfg.docs.docsets != [ ]) "${pkgs.symlinkJoin { name = "dotshell-user-docsets"; paths = cfg.docs.docsets; }}/share/dotshell/docsets"
       ));
       DOTSHELL_DOCSET_FEED_URLS = lib.mkIf (cfg.docs.enable && cfg.docs.extraFeedUrls != [ ]) (
-        lib.concatStringsSep ":" cfg.docs.extraFeedUrls
+        lib.concatStringsSep "\n" cfg.docs.extraFeedUrls
       );
       DOTSHELL_EDITOR = lib.mkIf editorEnabled "${editorPackage}/bin/dotshell-editor";
       DOTSHELL_EDITOR_FORMAT_ON_SAVE = lib.mkIf editorEnabled (if cfg.editor.formatOnSave then "1" else "0");

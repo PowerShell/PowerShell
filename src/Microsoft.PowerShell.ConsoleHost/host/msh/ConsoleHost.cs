@@ -1936,6 +1936,13 @@ namespace Microsoft.PowerShell
                     }
                 }
 
+                if (IsInteractiveStartup())
+                {
+                    using Stream defaults = typeof(ConsoleHost).Assembly.GetManifestResourceStream("DotShellInteractive.ps1");
+                    using var reader = new StreamReader(defaults);
+                    InitializeRunspaceHelper(reader.ReadToEnd(), exec, Executor.ExecutionOptions.AddOutputter);
+                }
+
                 string allUsersProfile = HostUtilities.GetFullProfileFileName(null, false);
                 string allUsersHostSpecificProfile = HostUtilities.GetFullProfileFileName(shellId, false);
                 string currentUserProfile = HostUtilities.GetFullProfileFileName(null, true);

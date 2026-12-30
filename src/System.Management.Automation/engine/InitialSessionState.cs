@@ -4891,7 +4891,7 @@ end {
         }
 
         internal const string DefaultPromptFunctionText = @"
-""DS $($executionContext.SessionState.Path.CurrentLocation)$('>' * ($nestedPromptLevel + 1)) "";
+""$(if ($env:IN_NIX_SHELL) { '[nix] ' })DS $($executionContext.SessionState.Path.CurrentLocation)$('>' * ($nestedPromptLevel + 1)) "";
 # .Link
 # https://go.microsoft.com/fwlink/?LinkID=225750
 # .ExternalHelp System.Management.Automation.dll-help.xml

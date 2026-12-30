@@ -157,7 +157,11 @@ function Get-PSCommitId
         Write-Warning "Run Sync-PSTags to update tags"
     }
 
-    return (Start-NativeExecution {git --git-dir="$PSScriptRoot/.git" describe --dirty --abbrev=60})
+    $description = git --git-dir="$PSScriptRoot/.git" describe --dirty --abbrev=60 2>$null
+    if ($LASTEXITCODE -eq 0) { return $description }
+    $commit = git --git-dir="$PSScriptRoot/.git" rev-parse HEAD 2>$null
+    if ($LASTEXITCODE -ne 0) { $commit = 'unknown' }
+    return "v7.7.1-0-g$commit"
 }
 
 function Get-EnvironmentInformation
@@ -245,6 +249,7 @@ function Get-EnvironmentInformation
         $environment += @{'IsRedHatFamily' = $environment.IsCentOS -or $environment.IsFedora -or $environment.IsRedHat}
         $environment += @{'IsSUSEFamily' = $environment.IsSLES -or $environment.IsOpenSUSE}
         $environment += @{'IsAlpine' = $LinuxInfo.ID -match 'alpine'}
+        $environment += @{'IsNixOS' = $LinuxInfo.ID -eq 'nixos'}
         $environment += @{'IsMariner' = $LinuxInfo.ID -match 'mariner' -or $LinuxInfo.ID -match 'azurelinux'}
 
         # Workaround for temporary LD_LIBRARY_PATH hack for Fedora 24
@@ -260,7 +265,8 @@ function Get-EnvironmentInformation
             $environment.IsRedHatFamily -or
             $environment.IsSUSEFamily -or
             $environment.IsAlpine -or
-            $environment.IsMariner)
+            $environment.IsMariner -or
+            $environment.IsNixOS)
         ) {
             if ($SkipLinuxDistroCheck) {
                 Write-Warning "The current OS : $($LinuxInfo.ID) is not supported for building PowerShell."
@@ -764,7 +770,7 @@ Fix steps:
         $psVersion = $ReleaseTag
     }
     else {
-        $psVersion = git --git-dir="$PSScriptRoot/.git" describe
+        $psVersion = Get-PSVersion
     }
 
     if ($environment.IsLinux) {

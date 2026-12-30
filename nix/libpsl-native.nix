@@ -1,43 +1,29 @@
-{ stdenv, cmake, ninja, lib }:
+{ stdenv, fetchurl, unzip, autoPatchelfHook, lib }:
 
+let
+  package = lib.findSingle
+    (dep: lib.toLower dep.pname == "microsoft.powershell.native" && dep.version == "700.0.2")
+    (throw "Missing Microsoft.PowerShell.Native dependency")
+    (throw "Duplicate Microsoft.PowerShell.Native dependency")
+    (builtins.fromJSON (builtins.readFile ./deps.json));
+  rid = if stdenv.hostPlatform.isAarch64 then "linux-arm64" else "linux-x64";
+in
 stdenv.mkDerivation {
   pname = "libpsl-native";
-  version = "0.1.0";
-  src = ../src/libpsl-native;
-
-  nativeBuildInputs = [ cmake ninja ];
-
-  cmakeFlags = [ "-DCMAKE_BUILD_TYPE=Release" ];
-
-  # The in-tree native sources were migrated to PowerShell-native.
-  # When CMakeLists.txt is absent, install a marker so the flake still evaluates on NixOS.
-  buildPhase = ''
-    runHook preBuild
-    if [ -f CMakeLists.txt ]; then
-      cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-      cmake --build build
-    else
-      mkdir -p build
-      echo "libpsl-native sources are not present in this tree; using the Microsoft.PowerShell.Native NuGet runtime." > build/NOTICE
-    fi
-    runHook postBuild
-  '';
-
+  version = package.version;
+  src = fetchurl { inherit (package) url hash; };
+  nativeBuildInputs = [ unzip autoPatchelfHook ];
+  buildInputs = [ stdenv.cc.cc.lib ];
+  dontUnpack = true;
   installPhase = ''
     runHook preInstall
-    mkdir -p $out/lib $out/share/doc/libpsl-native
-    if ls build/*.so >/dev/null 2>&1; then
-      cp build/*.so $out/lib/
-    fi
-    if [ -f build/NOTICE ]; then
-      cp build/NOTICE $out/share/doc/libpsl-native/NOTICE
-    fi
+    mkdir -p "$out/lib"
+    unzip -j "$src" "runtimes/${rid}/native/libpsl-native.so" -d "$out/lib"
     runHook postInstall
   '';
-
   meta = {
-    description = "Native helpers for Dot Shell on NixOS";
+    description = "Native PowerShell runtime helpers";
     license = lib.licenses.mit;
-    platforms = lib.platforms.linux;
+    platforms = [ "x86_64-linux" "aarch64-linux" ];
   };
 }

@@ -108,6 +108,30 @@ namespace PSTests.Parallel
         }
 
         [Fact]
+        public static void DotEnvironmentRestoresNestedValues()
+        {
+            const string key = "DOTSHELL_TEST_NESTED_ENV";
+            var original = Environment.GetEnvironmentVariable(key);
+            var stack = new DotEnvironmentStack();
+            try
+            {
+                Environment.SetEnvironmentVariable(key, null);
+                stack.Enter(new Dictionary<string, string> { [key] = "outer" });
+                stack.Enter(new Dictionary<string, string> { [key] = "inner" });
+                Assert.Equal("inner", Environment.GetEnvironmentVariable(key));
+                Assert.True(stack.Exit());
+                Assert.Equal("outer", Environment.GetEnvironmentVariable(key));
+                Assert.True(stack.Exit());
+                Assert.Null(Environment.GetEnvironmentVariable(key));
+                Assert.False(stack.Exit());
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable(key, original);
+            }
+        }
+
+        [Fact]
         public static void GenerationStoreCanBeMocked()
         {
             IReadOnlyList<NixOsGeneration> generations = new FakeGenerationStore().List();

@@ -65,6 +65,6 @@ On a NixOS development shell:
 
 ```sh
 nix develop
-pwsh -NoLogo -Command 'Import-Module ./build.psm1; Start-PSBuild -UseNuGetOrg -Restore'
-./src/powershell-unix/bin/Debug/net11.0/linux-x64/publish/dotsh
+bash tools/dotshell-build.sh
+./src/powershell-unix/bin/dotshell-publish/dotsh
 ```
