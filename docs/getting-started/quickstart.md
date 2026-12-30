@@ -49,3 +49,12 @@ Find-DotPackage hello
 Import-Module DotShell.Docs
 doc mkDerivation
 ```
+
+## Edit a file
+
+```powershell
+edit ./flake.nix
+Find-DotFile -Extension nix | Format-DotFile
+```
+
+See [the bundled editor](../editor/overview.md).

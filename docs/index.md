@@ -9,6 +9,7 @@ This project is a de-Microsofted PowerShell engine rebranded for NixOS:
 - Declarative modules through NixOS and Home Manager
 - Imperative Nix workflows through the built-in `DotShell.Nix` module
 - Offline Dash/Zeal docsets through the built-in `DotShell.Docs` viewer and scraper
+- A bundled zero-config editor through `dotshell-editor` and `DotShell.Edit`
 - XDG paths under `~/.config/dotshell`, `~/.local/share/dotshell`, `~/.local/state/dotshell`, and `~/.cache/dotshell`
 
 ## Why NixOS
@@ -26,3 +27,4 @@ Dot Shell treats NixOS as the primary operating system:
 - [Start a first session](getting-started/quickstart.md)
 - [Configure `programs.dotshell`](nix/nixos-integration.md)
 - [Read offline docsets](docs-viewer/overview.md)
+- [Use the bundled editor](editor/overview.md)

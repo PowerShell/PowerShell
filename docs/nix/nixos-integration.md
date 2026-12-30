@@ -19,6 +19,9 @@
 | `docs.enable` | `true` | Enable `DotShell.Docs` and system docset discovery |
 | `docs.docsets` | `[ ]` | Docset packages joined onto `DOTSHELL_DOCSET_PATH` |
 | `docs.extraFeedUrls` | `[ ]` | Extra `Find-DotDocset` catalog feeds |
+| `editor.enable` | `true` | Install the bundled `dotshell-editor` |
+| `editor.setDefaultEditor` | `true` | Set `EDITOR` and `VISUAL` to `dotshell-editor` |
+| `editor.formatOnSave` | `true` | Enable format-on-save in the bundled editor |
 
 The module also sets:
 
