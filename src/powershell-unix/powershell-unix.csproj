@@ -50,6 +50,7 @@
     <ProjectReference Include="..\DotShell.Docs\DotShell.Docs.csproj" />
     <ProjectReference Include="..\DotShell.Edit\DotShell.Edit.csproj" />
     <ProjectReference Include="..\DotShell.Archive\DotShell.Archive.csproj" />
+    <ProjectReference Include="..\DotShell.Org\DotShell.Org.csproj" />
   </ItemGroup>
 
   <Target Name="CopyDotShellNixModule" AfterTargets="Publish">
@@ -110,6 +111,18 @@
     </ItemGroup>
     <Copy SourceFiles="@(_DotShellArchiveManifest)" DestinationFolder="$(_DotShellArchiveOut)" SkipUnchangedFiles="true" />
     <Copy SourceFiles="..\DotShell.Archive\bin\$(Configuration)\$(TargetFramework)\DotShell.Archive.dll" DestinationFolder="$(_DotShellArchiveOut)" SkipUnchangedFiles="true" Condition="Exists('..\DotShell.Archive\bin\$(Configuration)\$(TargetFramework)\DotShell.Archive.dll')" />
+  </Target>
+
+  <Target Name="CopyDotShellOrgModule" AfterTargets="Publish">
+    <PropertyGroup>
+      <_DotShellOrgOut>$([System.IO.Path]::Combine('$(PublishDir)', 'Modules', 'DotShell.Org'))</_DotShellOrgOut>
+    </PropertyGroup>
+    <MakeDir Directories="$(_DotShellOrgOut)" />
+    <ItemGroup>
+      <_DotShellOrgManifest Include="..\Modules\Unix\DotShell.Org\*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_DotShellOrgManifest)" DestinationFolder="$(_DotShellOrgOut)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="..\DotShell.Org\bin\$(Configuration)\$(TargetFramework)\DotShell.Org.dll" DestinationFolder="$(_DotShellOrgOut)" SkipUnchangedFiles="true" Condition="Exists('..\DotShell.Org\bin\$(Configuration)\$(TargetFramework)\DotShell.Org.dll')" />
   </Target>
 
  </Project>

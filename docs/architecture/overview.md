@@ -12,7 +12,8 @@ Dot Shell keeps the PowerShell engine and rebrands the user-facing surface for N
 - **DotShell.Deploy**: fleet deploy, magic rollback, keys, and provisioning over `INixCommandRunner`, `ISshCommandRunner`, and `IProcessRunner`
 - **DotShell.Docs**: Dash/Zeal discovery, SQLite search, HTML rendering, and site scraping behind injectable ports
 - **DotShell.Edit**: editor, formatter, and search cmdlets over a mockable `IEditorProcessRunner`
-- **Editor**: Nix-wrapped Neovim (`dotshell-editor`) with Treesitter, LSP, Telescope, conform, and Neo-tree
+- **DotShell.Org**: Org-mode parser, agenda, capture, clocking, Babel, tangle, and export over mockable `IBabelExecutor`, `IOrgClock`, and `IOrgFileStore`
+- **Editor**: Nix-wrapped Neovim (`dotshell-editor`) with Treesitter, LSP, Telescope, conform, Neo-tree, and nvim-orgmode
 - **DotShell.Archive**: WARC, media, livestream, and disc cmdlets over mockable HTTP and tool ports
 - **Packaging**: Nix flake, `buildDotShellPackage`, `dotshell.withPackages`, `programs.dotshell`, Home Manager on NixOS
 
@@ -32,11 +33,12 @@ Start-PSPester -Path ./test/powershell/Modules/DotShell.Nix/DotShell.Nix.Tests.p
 Start-PSPester -Path ./test/powershell/Modules/DotShell.Deploy/DotShell.Deploy.Tests.ps1
 Start-PSPester -Path ./test/powershell/Modules/DotShell.Docs/DotShell.Docs.Tests.ps1
 Start-PSPester -Path ./test/powershell/Modules/DotShell.Edit/DotShell.Edit.Tests.ps1
+Start-PSPester -Path ./test/powershell/Modules/DotShell.Org/DotShell.Org.Tests.ps1
 Start-PSPester -Path ./test/powershell/Modules/DotShell.Archive/DotShell.Archive.Tests.ps1
 mkdocs build --strict
 ```
 
-`DotShell.Nix` unit tests inject a fake `INixCommandRunner` and do not need a live Nix daemon. `DotShell.Deploy` unit tests inject fake Nix, SSH, and process runners. `DotShell.Docs` unit tests use temp SQLite fixtures and fake HTTP clients with zero network calls. `DotShell.Edit` unit tests inject a fake `IEditorProcessRunner`. `DotShell.Archive` unit tests inject fake HTTP clients and tool runners.
+`DotShell.Nix` unit tests inject a fake `INixCommandRunner` and do not need a live Nix daemon. `DotShell.Deploy` unit tests inject fake Nix, SSH, and process runners. `DotShell.Docs` unit tests use temp SQLite fixtures and fake HTTP clients with zero network calls. `DotShell.Edit` unit tests inject a fake `IEditorProcessRunner`. `DotShell.Archive` unit tests inject fake HTTP clients and tool runners. `DotShell.Org` unit tests inject a fake `IBabelExecutor` and a frozen clock.
 
 ## Contributing
 

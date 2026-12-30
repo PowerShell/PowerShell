@@ -1174,6 +1174,7 @@ function Restore-PSModuleToBuild
     Copy-DotShellDocsModule -Destination $modulesDir -PublishPath $PublishPath
     Copy-DotShellEditModule -Destination $modulesDir -PublishPath $PublishPath
     Copy-DotShellArchiveModule -Destination $modulesDir -PublishPath $PublishPath
+    Copy-DotShellOrgModule -Destination $modulesDir -PublishPath $PublishPath
 
     # Compatibility symlink so existing tests that look for pwsh still resolve.
     $dotsh = Join-Path $PublishPath 'dotsh'
@@ -3859,6 +3860,39 @@ function Copy-DotShellEditModule
     }
 
     Copy-Item -Force $dll (Join-Path $moduleDir 'DotShell.Edit.dll')
+}
+
+function Copy-DotShellOrgModule
+{
+    <#
+    .SYNOPSIS
+        Copies the built-in DotShell.Org module into the publish Modules directory.
+    #>
+    param(
+        [Parameter(Mandatory)]
+        [string]$Destination,
+
+        [Parameter(Mandatory)]
+        [string]$PublishPath
+    )
+
+    $moduleDir = Join-Path $Destination 'DotShell.Org'
+    New-Item -ItemType Directory -Force -Path $moduleDir | Out-Null
+    Copy-Item -Force "$PSScriptRoot/src/Modules/Unix/DotShell.Org/*" $moduleDir
+
+    $dllCandidates = @(
+        (Join-Path $PublishPath 'DotShell.Org.dll'),
+        (Join-Path $moduleDir 'DotShell.Org.dll')
+    )
+    $dllCandidates += Get-ChildItem -Path "$PSScriptRoot/src/DotShell.Org/bin" -Recurse -Filter 'DotShell.Org.dll' -ErrorAction SilentlyContinue |
+        Select-Object -ExpandProperty FullName
+
+    $dll = $dllCandidates | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+    if (-not $dll) {
+        throw "DotShell.Org.dll was not found after the build."
+    }
+
+    Copy-Item -Force $dll (Join-Path $moduleDir 'DotShell.Org.dll')
 }
 
 function Copy-DotShellArchiveModule

@@ -177,6 +177,32 @@ in
         description = "Sets DOTSHELL_ARCHIVE_DIR. Empty keeps the default $XDG_DATA_HOME/dotshell/archives.";
       };
     };
+
+    org = {
+      enable = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "Enable built-in Org-mode agenda, capture, and DOTSHELL_ORG_* environment variables.";
+      };
+
+      directory = lib.mkOption {
+        type = lib.types.str;
+        default = "~/org";
+        description = "Org directory exported as DOTSHELL_ORG_DIR.";
+      };
+
+      defaultNotesFile = lib.mkOption {
+        type = lib.types.str;
+        default = "$DOTSHELL_ORG_DIR/inbox.org";
+        description = "Default capture file exported as DOTSHELL_ORG_INBOX.";
+      };
+
+      todoKeywords = lib.mkOption {
+        type = lib.types.str;
+        default = "TODO IN-PROGRESS WAITING | DONE CANCELED";
+        description = "TODO keyword sequence exported as DOTSHELL_ORG_TODO_KEYWORDS.";
+      };
+    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -208,6 +234,9 @@ in
       DOTSHELL_EDITOR = lib.mkIf editorEnabled "${editorPackage}/bin/dotshell-editor";
       DOTSHELL_EDITOR_FORMAT_ON_SAVE = lib.mkIf editorEnabled (if cfg.editor.formatOnSave then "1" else "0");
       DOTSHELL_EDITOR_EXTRA_LUA = lib.mkIf (editorEnabled && cfg.editor.extraLuaConfig != "") "${extraEditorLua}";
+      DOTSHELL_ORG_DIR = lib.mkIf cfg.org.enable cfg.org.directory;
+      DOTSHELL_ORG_INBOX = lib.mkIf cfg.org.enable cfg.org.defaultNotesFile;
+      DOTSHELL_ORG_TODO_KEYWORDS = lib.mkIf cfg.org.enable cfg.org.todoKeywords;
       EDITOR = lib.mkIf (editorEnabled && cfg.editor.setDefaultEditor) "${editorPackage}/bin/dotshell-editor";
       VISUAL = lib.mkIf (editorEnabled && cfg.editor.setDefaultEditor) "${editorPackage}/bin/dotshell-editor";
       DOTSHELL_ARCHIVE_DIR = lib.mkIf (cfg.archive.enable && cfg.archive.storagePath != "") cfg.archive.storagePath;

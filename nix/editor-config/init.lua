@@ -196,6 +196,56 @@ vim.api.nvim_create_autocmd("VimEnter", {
   end,
 })
 
+local function expand_home(path)
+  if path == nil or path == "" then
+    return path
+  end
+  if path:sub(1, 2) == "~/" then
+    return (vim.env.HOME or ".") .. path:sub(2)
+  end
+  return path
+end
+
+local org_dir = expand_home(vim.env.DOTSHELL_ORG_DIR)
+if org_dir == nil or org_dir == "" then
+  org_dir = (vim.env.HOME or ".") .. "/org"
+end
+local org_inbox = vim.env.DOTSHELL_ORG_INBOX
+if org_inbox ~= nil then
+  org_inbox = org_inbox:gsub("%$DOTSHELL_ORG_DIR", org_dir)
+end
+org_inbox = expand_home(org_inbox)
+if org_inbox == nil or org_inbox == "" then
+  org_inbox = org_dir .. "/inbox.org"
+end
+
+local function org_todo_keywords()
+  local spec = vim.env.DOTSHELL_ORG_TODO_KEYWORDS
+  if spec == nil or spec == "" then
+    spec = "TODO IN-PROGRESS WAITING | DONE CANCELED"
+  end
+  local keywords = {}
+  for token in string.gmatch(spec, "%S+") do
+    table.insert(keywords, token)
+  end
+  return keywords
+end
+
+pcall(function()
+  vim.fn.mkdir(org_dir, "p")
+  require("orgmode").setup({
+    org_agenda_files = { org_dir .. "/**/*" },
+    org_default_notes_file = org_inbox,
+    org_todo_keywords = org_todo_keywords(),
+    mappings = {
+      global = {
+        org_agenda = "<leader>oa",
+        org_capture = "<leader>oc",
+      },
+    },
+  })
+end)
+
 local extra = vim.env.DOTSHELL_EDITOR_EXTRA_LUA
 if extra ~= nil and extra ~= "" and vim.fn.filereadable(extra) == 1 then
   dofile(extra)
