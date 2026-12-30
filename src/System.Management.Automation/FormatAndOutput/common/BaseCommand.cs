@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Management.Automation;
 using System.Management.Automation.Internal;
 using System.Management.Automation.Language;
+using AutomationNull = System.Management.Automation.AutomationNull;
 
 namespace Microsoft.PowerShell.Commands.Internal.Format
 {

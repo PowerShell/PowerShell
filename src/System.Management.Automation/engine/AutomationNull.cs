@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-namespace System.Management.Automation.Internal
+namespace System.Management.Automation
 {
     /// <summary>
     /// This is a singleton object that is used to indicate a void return result.
@@ -13,21 +13,31 @@ namespace System.Management.Automation.Internal
     /// with receiving this result and discarding it. When received in an
     /// evaluation where a value is required, it should be replaced with null.
     /// </remarks>
-    public static class AutomationNull
+    public sealed class AutomationNull : PSObject
     {
-        #region private_members
-
-        // Private member for Value.
-
-        #endregion private_members
-
-        #region public_property
+        private AutomationNull()
+        {
+        }
 
         /// <summary>
         /// Returns the singleton instance of this object.
         /// </summary>
-        public static PSObject Value { get; } = new PSObject();
+        public static AutomationNull Value { get; } = new AutomationNull();
+    }
+}
 
-        #endregion public_property
+namespace System.Management.Automation.Internal
+{
+    /// <summary>
+    /// This type exists for backwards compatibility. Use
+    /// <see cref="System.Management.Automation.AutomationNull"/> instead.
+    /// </summary>
+    [Hidden]
+    public static class AutomationNull
+    {
+        /// <summary>
+        /// Returns the singleton instance of this object.
+        /// </summary>
+        public static PSObject Value => System.Management.Automation.AutomationNull.Value;
     }
 }

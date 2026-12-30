@@ -11,6 +11,7 @@ using System.Net;
 using System.Text;
 
 using Microsoft.PowerShell.Commands.Internal.Format;
+using AutomationNull = System.Management.Automation.AutomationNull;
 
 namespace Microsoft.PowerShell.Commands
 {

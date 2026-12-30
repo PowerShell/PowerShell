@@ -9,6 +9,7 @@ using System.Management.Automation.Internal;
 using System.Management.Automation.Runspaces;
 
 using Microsoft.PowerShell.Commands.Internal.Format;
+using AutomationNull = System.Management.Automation.AutomationNull;
 
 namespace Microsoft.PowerShell.Commands
 {

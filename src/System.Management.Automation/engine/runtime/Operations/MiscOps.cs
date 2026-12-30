@@ -2278,6 +2278,12 @@ namespace System.Management.Automation
                 }
             }
 
+            // PSObject.Base returns null for AutomationNull.Value, so check the original value.
+            if (rType == typeof(AutomationNull))
+            {
+                return left is AutomationNull;
+            }
+
             if (rType == typeof(PSCustomObject) && lval is PSObject)
             {
                 Diagnostics.Assert(rType.IsInstanceOfType(((PSObject)lval).ImmediateBaseObject), "Unexpect PSObject");

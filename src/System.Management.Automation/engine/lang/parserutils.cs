@@ -1061,6 +1061,12 @@ namespace System.Management.Automation
                 }
             }
 
+            // PSObject.Base returns null for AutomationNull.Value, so check the original value.
+            if (rType == typeof(AutomationNull))
+            {
+                return BoolToObject(left is AutomationNull);
+            }
+
             if (rType == typeof(PSCustomObject) && lval is PSObject)
             {
                 Diagnostics.Assert(rType.IsInstanceOfType(((PSObject)lval).ImmediateBaseObject), "Unexpect PSObject");
@@ -1100,6 +1106,12 @@ namespace System.Management.Automation
                     throw InterpreterError.NewInterpreterException(rval, typeof(RuntimeException),
                         errorPosition, "IsOperatorRequiresType", ParserStrings.IsOperatorRequiresType);
                 }
+            }
+
+            // PSObject.Base returns null for AutomationNull.Value, so check the original value.
+            if (rType == typeof(AutomationNull))
+            {
+                return BoolToObject(left is not AutomationNull);
             }
 
             if (rType == typeof(PSCustomObject) && lval is PSObject)
