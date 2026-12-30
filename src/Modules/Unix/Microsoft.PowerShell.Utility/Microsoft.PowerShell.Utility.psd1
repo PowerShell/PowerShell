@@ -32,4 +32,14 @@ FunctionsToExport = @()
 AliasesToExport = @('fhx')
 NestedModules = @("Microsoft.PowerShell.Commands.Utility.dll")
 HelpInfoURI = 'https://aka.ms/powershell75-help'
+PrivateData = @{
+  PSData = @{
+    ExperimentalFeatures = @(
+      @{
+        Name = 'Microsoft.PowerShell.Utility.ConvertFromJsonAsList'
+        Description = 'Add the AsList parameter to ConvertFrom-Json to return JSON arrays as mutable List[Object] instances.'
+      }
+    )
+  }
+}
 }

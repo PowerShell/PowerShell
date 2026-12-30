@@ -15,6 +15,8 @@ namespace Microsoft.PowerShell.Commands
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Microsoft.Naming", "CA1704:IdentifiersShouldBeSpelledCorrectly")]
     public class ConvertFromJsonCommand : Cmdlet
     {
+        private const string AsListFeatureName = "Microsoft.PowerShell.Utility.ConvertFromJsonAsList";
+
         #region parameters
 
         /// <summary>
@@ -34,6 +36,12 @@ namespace Microsoft.PowerShell.Commands
         /// </summary>
         [Parameter]
         public SwitchParameter AsHashtable { get; set; }
+
+        /// <summary>
+        /// Gets or sets a value indicating whether the returned data structure for JSON arrays is a List[object] instead of an object array.
+        /// </summary>
+        [Parameter(AsListFeatureName, ExperimentAction.Show)]
+        public SwitchParameter AsList { get; set; }
 
         /// <summary>
         /// Gets or sets the maximum depth the JSON input is allowed to have. By default, it is 1024.
@@ -119,7 +127,7 @@ namespace Microsoft.PowerShell.Commands
         private bool ConvertFromJsonHelper(string input)
         {
             ErrorRecord error = null;
-            object result = JsonObject.ConvertFromJson(input, AsHashtable.IsPresent, Depth, DateKind, out error);
+            object result = JsonObject.ConvertFromJson(input, AsHashtable.IsPresent, Depth, DateKind, AsList.IsPresent, out error);
 
             if (error != null)
             {
