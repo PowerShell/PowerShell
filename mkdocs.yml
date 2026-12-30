@@ -56,5 +56,10 @@ nav:
       - Package management: nix/package-management.md
       - NixOS integration: nix/nixos-integration.md
       - Building with Nix: nix/building-with-nix.md
+  - Editor:
+      - Overview: editor/overview.md
+      - Keymaps: editor/keymaps.md
+      - Cmdlets: editor/cmdlets.md
+      - Configuration: editor/configuration.md
   - Architecture:
       - Overview: architecture/overview.md

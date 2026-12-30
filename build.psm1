@@ -1170,6 +1170,7 @@ function Restore-PSModuleToBuild
     $modulesDir = Join-Path -Path $publishPath -ChildPath "Modules"
     Copy-PSGalleryModules -Destination $modulesDir -CsProjPath "$PSScriptRoot\src\Modules\PSGalleryModules.csproj"
     Copy-DotShellNixModule -Destination $modulesDir -PublishPath $PublishPath
+    Copy-DotShellEditModule -Destination $modulesDir -PublishPath $PublishPath
 
     # Compatibility symlink so existing tests that look for pwsh still resolve.
     $dotsh = Join-Path $PublishPath 'dotsh'
@@ -3756,6 +3757,39 @@ function Copy-DotShellNixModule
     }
 
     Copy-Item -Force $dll (Join-Path $moduleDir 'DotShell.Nix.dll')
+}
+
+function Copy-DotShellEditModule
+{
+    <#
+    .SYNOPSIS
+        Copies the built-in DotShell.Edit module into the publish Modules directory.
+    #>
+    param(
+        [Parameter(Mandatory)]
+        [string]$Destination,
+
+        [Parameter(Mandatory)]
+        [string]$PublishPath
+    )
+
+    $moduleDir = Join-Path $Destination 'DotShell.Edit'
+    New-Item -ItemType Directory -Force -Path $moduleDir | Out-Null
+    Copy-Item -Force "$PSScriptRoot/src/Modules/Unix/DotShell.Edit/*" $moduleDir
+
+    $dllCandidates = @(
+        (Join-Path $PublishPath 'DotShell.Edit.dll'),
+        (Join-Path $moduleDir 'DotShell.Edit.dll')
+    )
+    $dllCandidates += Get-ChildItem -Path "$PSScriptRoot/src/DotShell.Edit/bin" -Recurse -Filter 'DotShell.Edit.dll' -ErrorAction SilentlyContinue |
+        Select-Object -ExpandProperty FullName
+
+    $dll = $dllCandidates | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+    if (-not $dll) {
+        throw "DotShell.Edit.dll was not found after the build."
+    }
+
+    Copy-Item -Force $dll (Join-Path $moduleDir 'DotShell.Edit.dll')
 }
 
 function Merge-TestLogs
