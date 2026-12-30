@@ -12,6 +12,7 @@ This project is a de-Microsofted PowerShell engine rebranded for NixOS:
 - Offline Dash/Zeal docsets through the built-in `DotShell.Docs` viewer and scraper
 - A bundled zero-config editor through `dotshell-editor` and `DotShell.Edit`
 - Built-in web, media, livestream, and optical-disc archiving through `DotShell.Archive`
+- Built-in Org-mode agenda, capture, Babel, and tangling through `DotShell.Org`
 - XDG paths under `~/.config/dotshell`, `~/.local/share/dotshell`, `~/.local/state/dotshell`, and `~/.cache/dotshell`
 
 ## Why NixOS
@@ -31,3 +32,5 @@ Dot Shell treats NixOS as the primary operating system:
 - [Package modules for nixpkgs](packaging/index.md)
 - [Read offline docsets](docs-viewer/overview.md)
 - [Use the bundled editor](editor/overview.md)
+- [Keep notes in Org-mode](org/index.md)
+- [Deploy a fleet](deploy/overview.md)

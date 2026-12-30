@@ -25,6 +25,10 @@
 | `archive.enable` | `true` | Keep `DotShell.Archive` and bundled tools available |
 | `archive.enableMakeMkv` | `false` | Opt-in unfree MakeMKV and load the `sg` kernel module |
 | `archive.jobs` | `{ }` | systemd timers for recurring web or media archives |
+| `org.enable` | `true` | Export Org-mode environment variables |
+| `org.directory` | `~/org` | `DOTSHELL_ORG_DIR` |
+| `org.defaultNotesFile` | `$DOTSHELL_ORG_DIR/inbox.org` | `DOTSHELL_ORG_INBOX` |
+| `org.todoKeywords` | `TODO IN-PROGRESS WAITING \| DONE CANCELED` | `DOTSHELL_ORG_TODO_KEYWORDS` |
 
 The module also sets:
 

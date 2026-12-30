@@ -12,6 +12,8 @@ The leader key is `<Space>`.
 | `<leader>fb` | Telescope buffers |
 | `<leader>fs` | Telescope LSP document symbols |
 | `<leader>f` | Format the current buffer |
+| `<leader>oa` | Org agenda |
+| `<leader>oc` | Org capture |
 
 ## LSP
 

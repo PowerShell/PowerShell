@@ -30,7 +30,12 @@ let
     p.diff
     p.vim
     p.vimdoc
-  ]);
+  ] ++ lib.optional (p ? org) p.org);
+
+  orgmodePlugin =
+    if vimPlugins ? orgmode then vimPlugins.orgmode
+    else if vimPlugins ? nvim-orgmode then vimPlugins.nvim-orgmode
+    else null;
 
   plugins = [
     treesitter
@@ -43,7 +48,7 @@ let
     vimPlugins.nui-nvim
     vimPlugins.nvim-web-devicons
     vimPlugins.gitsigns-nvim
-  ];
+  ] ++ lib.optional (orgmodePlugin != null) orgmodePlugin;
 
   initLua = builtins.readFile ./editor-config/init.lua;
 
@@ -95,7 +100,10 @@ let
       wrapProgram $out/bin/nvim \
         --prefix PATH : ${lib.makeBinPath bundledTools} \
         --set-default DOTSHELL_EDITOR_FORMAT_ON_SAVE 1 \
-        --set DOTSHELL_EDITOR dotshell-editor
+        --set DOTSHELL_EDITOR dotshell-editor \
+        --set-default DOTSHELL_ORG_DIR "~/org" \
+        --set-default DOTSHELL_ORG_INBOX "~/org/inbox.org" \
+        --set-default DOTSHELL_ORG_TODO_KEYWORDS "TODO IN-PROGRESS WAITING | DONE CANCELED"
 
       cat > $out/bin/dotshell-editor <<EOF
       #!${pkgs.runtimeShell}

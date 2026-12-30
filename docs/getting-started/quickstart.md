@@ -60,3 +60,12 @@ Find-DotFile -Extension nix | Format-DotFile
 ```
 
 See [the bundled editor](../editor/overview.md).
+
+## Capture an Org TODO
+
+```powershell
+capture -Template todo -Title 'Rebuild host' -Tag nix
+agenda -Today
+```
+
+See [Org-mode](../org/index.md).

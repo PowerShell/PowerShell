@@ -83,5 +83,10 @@ nav:
       - Media and livestreams: archiver/media-and-livestreams.md
       - Disc ripping: archiver/disc-ripping.md
       - NixOS jobs: archiver/nixos-jobs.md
+  - Org-mode:
+      - Overview: org/index.md
+      - Agenda and capture: org/agenda-and-capture.md
+      - Babel and tangling: org/babel-and-tangling.md
+      - Export and editor: org/export-and-editor.md
   - Architecture:
       - Overview: architecture/overview.md
