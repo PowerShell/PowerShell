@@ -165,9 +165,10 @@ namespace Microsoft.PowerShell.Commands
         }
 
         private bool _suppressNewline = false;
+        private bool _suppressLastNewline = false;
 
         /// <summary>
-        /// True to separate lines with a newline without adding a trailing newline.
+        /// Gets or sets a value indicating whether to separate lines with a newline without adding a trailing newline.
         /// </summary>
         [Parameter]
         public SwitchParameter NoLastNewline
@@ -182,8 +183,6 @@ namespace Microsoft.PowerShell.Commands
                 _suppressLastNewline = value;
             }
         }
-
-        private bool _suppressLastNewline = false;
 
         #endregion
 

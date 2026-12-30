@@ -58,9 +58,11 @@ namespace Microsoft.PowerShell.Commands
         }
 
         private bool _noNewLine = false;
+        private bool _noLastNewLine = false;
+        private int _lineCount = 0;
 
         /// <summary>
-        /// False to add a newline after the last line of output, true if not.
+        /// Gets or sets a value indicating whether to omit the newline after the last line of output.
         /// Newlines between lines are still written.
         /// </summary>
         [Parameter(ParameterSetName = "NoLastNewlineFormatting")]
@@ -70,10 +72,6 @@ namespace Microsoft.PowerShell.Commands
 
             set { _noLastNewLine = value; }
         }
-
-        private bool _noLastNewLine = false;
-
-        private int _lineCount = 0;
 
         #endregion
 

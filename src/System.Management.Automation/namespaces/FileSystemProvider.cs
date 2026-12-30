@@ -7608,7 +7608,7 @@ namespace Microsoft.PowerShell.Commands
         private bool _suppressNewline = false;
 
         /// <summary>
-        /// True to write a newline between records but not after the last one.
+        /// Gets or sets a value indicating whether to write a newline between records but not after the last one.
         /// </summary>
         [Parameter]
         public SwitchParameter NoLastNewline

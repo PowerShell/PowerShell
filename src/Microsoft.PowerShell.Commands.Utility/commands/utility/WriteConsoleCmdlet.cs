@@ -135,13 +135,15 @@ namespace Microsoft.PowerShell.Commands
                 _hasWrittenMessage = true;
             }
 
-            this.WriteInformation(informationMessage, s_pshostTags);
+            this.WriteInformation(informationMessage, new string[] { "PSHOST" });
         }
 
         private bool _notAppendNewline = false;
+        private bool _noLastNewline = false;
+        private bool _hasWrittenMessage = false;
 
         /// <summary>
-        /// True to write a newline between objects but not after the last one.
+        /// Gets or sets a value indicating whether to write a newline between objects but not after the last one.
         /// </summary>
         [Parameter]
         public SwitchParameter NoLastNewline
@@ -156,12 +158,6 @@ namespace Microsoft.PowerShell.Commands
                 _noLastNewline = value;
             }
         }
-
-        private bool _noLastNewline = false;
-
-        private bool _hasWrittenMessage = false;
-
-        private static readonly string[] s_pshostTags = ["PSHOST"];
 
         /// <summary>
         /// Validates parameter combinations.
