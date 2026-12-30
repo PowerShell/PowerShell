@@ -2730,8 +2730,6 @@ namespace Microsoft.PowerShell
                     ControlSequenceLength(str, ref i);
                 }
 
-                // If offset != i, we're in the middle of a sequence, which the caller should avoid,
-                // but we'll tolerate.
                 while (i < str.Length)
                 {
                     escapeSequenceAdjustment += ControlSequenceLength(str, ref i);
@@ -2739,9 +2737,10 @@ namespace Microsoft.PowerShell
             }
 
             int length = 0;
-            foreach (char c in str)
+            var enumerator = StringInfo.GetTextElementEnumerator(str);
+            while (enumerator.MoveNext())
             {
-                length += LengthInBufferCells(c);
+                length += GraphemeWidth((string)enumerator.Current);
             }
 
             return length - offset - escapeSequenceAdjustment;
@@ -2787,6 +2786,7 @@ namespace Microsoft.PowerShell
         }
 
 #endif
+
         #endregion Dealing with CJK
 
 #if !UNIX
@@ -2877,6 +2877,9 @@ namespace Microsoft.PowerShell
         }
 
         #endregion Cursor
+#endif
+
+#if !UNIX
 
         #region helper
 
@@ -3185,5 +3188,84 @@ namespace Microsoft.PowerShell
         [TraceSourceAttribute("ConsoleControl", "Console control methods")]
         private static readonly PSTraceSource tracer = PSTraceSource.GetTracer("ConsoleControl", "Console control methods");
 #endif
+
+        private static int GraphemeWidth(string grapheme)
+        {
+            int width = 0;
+            bool sawBase = false;
+            foreach (var rune in grapheme.EnumerateRunes())
+            {
+                if (IsZeroWidth(rune))
+                {
+                    continue;
+                }
+
+                int w = RuneWidth(rune);
+                if (!sawBase)
+                {
+                    width = w;
+                    sawBase = true;
+                }
+                else if (w == 2)
+                {
+                    width = 2;
+                }
+            }
+
+            return sawBase ? width : 1;
+        }
+
+        private static int RuneWidth(Rune rune)
+        {
+            int v = rune.Value;
+            if (IsEastAsianWideBmp(v) || IsEmojiBmp(v) || IsSupplementaryWide(v))
+            {
+                return 2;
+            }
+
+            return 1;
+        }
+
+        private static bool IsZeroWidth(Rune rune)
+        {
+            // Combining marks (nonspacing/enclosing) and format characters such as
+            // the zero-width space, ZWNJ, ZWJ, and variation selectors occupy no cells.
+            switch (Rune.GetUnicodeCategory(rune))
+            {
+                case UnicodeCategory.NonSpacingMark:
+                case UnicodeCategory.EnclosingMark:
+                case UnicodeCategory.Format:
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        private static bool IsEastAsianWideBmp(int v)
+        {
+            return (v >= 0x1100 && v <= 0x115F) // Hangul Jamo
+                || (v >= 0x2E80 && v <= 0x303E) // CJK radicals, Kangxi
+                || (v >= 0x3041 && v <= 0x33FF) // Hiragana, Katakana, CJK symbols
+                || (v >= 0x3400 && v <= 0x4DBF) // CJK Ext A
+                || (v >= 0x4E00 && v <= 0x9FFF) // CJK Unified
+                || (v >= 0xA000 && v <= 0xA4CF) // Yi
+                || (v >= 0xAC00 && v <= 0xD7A3) // Hangul Syllables
+                || (v >= 0xF900 && v <= 0xFAFF) // CJK Compat Ideographs
+                || (v >= 0xFE30 && v <= 0xFE4F) // CJK Compat Forms
+                || (v >= 0xFF00 && v <= 0xFF60) // Fullwidth
+                || (v >= 0xFFE0 && v <= 0xFFE6); // Fullwidth signs
+        }
+
+        private static bool IsEmojiBmp(int v)
+        {
+            return (v >= 0x2600 && v <= 0x27BF) // Misc Symbols, Dingbats
+                || (v >= 0x2B00 && v <= 0x2BFF); // Misc Symbols and Arrows
+        }
+
+        private static bool IsSupplementaryWide(int v)
+        {
+            return (v >= 0x1F000 && v <= 0x1FFFD) // Emoji + symbols
+                || (v >= 0x20000 && v <= 0x3FFFD); // CJK Ext B through G
+        }
     }
 }
