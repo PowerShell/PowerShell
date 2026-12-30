@@ -41,6 +41,14 @@ buildDotnetModule rec {
     if [ -d $out/lib/dotshell/Modules ]; then
       cp -R $out/lib/dotshell/Modules/. $out/share/dotshell/Modules/
     fi
+
+    mkdir -p $out/share/dotshell/Modules/DotShell.Deploy
+    cp -R ${../src/Modules/Unix/DotShell.Deploy}/. $out/share/dotshell/Modules/DotShell.Deploy/
+    if [ -f $out/lib/dotnet/dotshell/DotShell.Deploy.dll ]; then
+      cp $out/lib/dotnet/dotshell/DotShell.Deploy.dll $out/share/dotshell/Modules/DotShell.Deploy/
+    elif [ -f $out/lib/dotnet/dotshell/Modules/DotShell.Deploy/DotShell.Deploy.dll ]; then
+      cp $out/lib/dotnet/dotshell/Modules/DotShell.Deploy/DotShell.Deploy.dll $out/share/dotshell/Modules/DotShell.Deploy/
+    fi
   '';
 
   passthru = {

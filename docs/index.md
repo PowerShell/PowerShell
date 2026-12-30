@@ -8,6 +8,7 @@ This project is a de-Microsofted PowerShell engine rebranded for NixOS:
 - No NuGet or PowerShell Gallery runtime modules
 - Declarative modules through NixOS and Home Manager
 - Imperative Nix workflows through the built-in `DotShell.Nix` module
+- Fleet deployment, magic rollback, and provisioning through `DotShell.Deploy`
 - XDG paths under `~/.config/dotshell`, `~/.local/share/dotshell`, `~/.local/state/dotshell`, and `~/.cache/dotshell`
 
 ## Why NixOS

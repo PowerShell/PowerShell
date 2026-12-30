@@ -9,6 +9,7 @@ Dot Shell keeps the PowerShell engine and rebrands the user-facing surface for N
 - **DotScript files**: `.ds` / `.dsm` / `.dsd` with legacy `.ps1` / `.psm1` / `.psd1`
 - **Paths**: XDG `dotshell` directories plus NixOS module discovery
 - **DotShell.Nix**: cmdlets over a mockable `INixCommandRunner`
+- **DotShell.Deploy**: fleet deploy, magic rollback, keys, and provisioning over `INixCommandRunner`, `ISshCommandRunner`, and `IProcessRunner`
 - **Packaging**: Nix flake, `programs.dotshell`, Home Manager on NixOS
 
 ## Removed Microsoft runtime pieces
@@ -24,10 +25,11 @@ Start-PSBuild -UseNuGetOrg -Restore
 Start-PSxUnit
 Start-PSPester -Path ./test/powershell/engine/Basic/DotShellRebrand.Tests.ps1
 Start-PSPester -Path ./test/powershell/Modules/DotShell.Nix/DotShell.Nix.Tests.ps1
+Start-PSPester -Path ./test/powershell/Modules/DotShell.Deploy/DotShell.Deploy.Tests.ps1
 mkdocs build --strict
 ```
 
-`DotShell.Nix` unit tests inject a fake `INixCommandRunner` and do not need a live Nix daemon.
+`DotShell.Nix` unit tests inject a fake `INixCommandRunner` and do not need a live Nix daemon. `DotShell.Deploy` unit tests inject fake Nix, SSH, and process runners.
 
 ## Contributing
 

@@ -7,9 +7,13 @@
     let
       systems = [ "x86_64-linux" "aarch64-linux" ];
       forAllSystems = nixpkgs.lib.genAttrs systems;
+      deployLib = import ./nix/deploy-lib.nix { inherit (nixpkgs) lib; };
     in
     {
-      lib.mkDotScriptModule = import ./nix/mkDotScriptModule.nix { inherit (nixpkgs) lib; };
+      lib = {
+        mkDotScriptModule = import ./nix/mkDotScriptModule.nix { inherit (nixpkgs) lib; };
+        inherit (deployLib) dotDeploy fromColmena activate defaultMeta;
+      };
 
       overlays.default = final: prev: {
         dotshell = self.packages.${final.system}.dotshell;
@@ -58,6 +62,7 @@
           docs = pkgs.runCommand "dotshell-docs" { nativeBuildInputs = [ pkgs.mkdocs pkgs.python3Packages.mkdocs-material ]; } ''
             mkdocs build --strict -f ${./mkdocs.yml} -d $out
           '';
+          deploy-magic-rollback = pkgs.testers.nixosTest (import ./nix/tests/deploy-magic-rollback.nix { inherit pkgs; });
         });
     };
 }

@@ -56,5 +56,11 @@ nav:
       - Package management: nix/package-management.md
       - NixOS integration: nix/nixos-integration.md
       - Building with Nix: nix/building-with-nix.md
+  - Deploy:
+      - Overview: deploy/overview.md
+      - Flake schema: deploy/flake-schema.md
+      - Fleet deployments: deploy/fleet-deployments.md
+      - Magic rollback: deploy/magic-rollback.md
+      - Provisioning: deploy/provisioning.md
   - Architecture:
       - Overview: architecture/overview.md

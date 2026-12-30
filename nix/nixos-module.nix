@@ -54,7 +54,7 @@ in
       enable = lib.mkOption {
         type = lib.types.bool;
         default = true;
-        description = "Enable the built-in DotShell.Nix module.";
+        description = "Enable the built-in DotShell.Nix and DotShell.Deploy modules.";
       };
 
       defaultFlake = lib.mkOption {

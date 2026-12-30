@@ -46,6 +46,7 @@
   <ItemGroup>
     <ProjectReference Include="..\Microsoft.PowerShell.SDK\Microsoft.PowerShell.SDK.csproj" />
     <ProjectReference Include="..\DotShell.Nix\DotShell.Nix.csproj" />
+    <ProjectReference Include="..\DotShell.Deploy\DotShell.Deploy.csproj" />
   </ItemGroup>
 
   <Target Name="CopyDotShellNixModule" AfterTargets="Publish">
@@ -58,6 +59,18 @@
     </ItemGroup>
     <Copy SourceFiles="@(_DotShellNixManifest)" DestinationFolder="$(_DotShellNixOut)" SkipUnchangedFiles="true" />
     <Copy SourceFiles="..\DotShell.Nix\bin\$(Configuration)\$(TargetFramework)\DotShell.Nix.dll" DestinationFolder="$(_DotShellNixOut)" SkipUnchangedFiles="true" Condition="Exists('..\DotShell.Nix\bin\$(Configuration)\$(TargetFramework)\DotShell.Nix.dll')" />
+  </Target>
+
+  <Target Name="CopyDotShellDeployModule" AfterTargets="Publish">
+    <PropertyGroup>
+      <_DotShellDeployOut>$([System.IO.Path]::Combine('$(PublishDir)', 'Modules', 'DotShell.Deploy'))</_DotShellDeployOut>
+    </PropertyGroup>
+    <MakeDir Directories="$(_DotShellDeployOut)" />
+    <ItemGroup>
+      <_DotShellDeployManifest Include="..\Modules\Unix\DotShell.Deploy\*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_DotShellDeployManifest)" DestinationFolder="$(_DotShellDeployOut)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="..\DotShell.Deploy\bin\$(Configuration)\$(TargetFramework)\DotShell.Deploy.dll" DestinationFolder="$(_DotShellDeployOut)" SkipUnchangedFiles="true" Condition="Exists('..\DotShell.Deploy\bin\$(Configuration)\$(TargetFramework)\DotShell.Deploy.dll')" />
   </Target>
 
  </Project>
