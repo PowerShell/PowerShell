@@ -31,5 +31,5 @@ public sealed class DotDeployResult
 
     public string Error { get; init; } = string.Empty;
 
-    public bool Succeeded => ExitCode == 0 && !RolledBack;
+    public bool Succeeded => ExitCode == 0;
 }

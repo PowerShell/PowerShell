@@ -51,7 +51,7 @@ public sealed class DeployService
                         results.Add(new DotDeployResult
                         {
                             Node = skipped,
-                            Profile = options.Profiles?.FirstOrDefault() ?? "system",
+                            Profile = options.Profiles is { Count: > 0 } profiles ? profiles[0] : "system",
                             Action = options.Action,
                             Canary = false,
                             ExitCode = 1,

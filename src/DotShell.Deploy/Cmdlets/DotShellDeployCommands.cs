@@ -20,6 +20,9 @@ internal static class CmdletServices
 
     internal static DeployService Deploy() => new(Nix(), Ssh(), Build(), Keys());
 
+    internal static bool IsWhatIf(PSCmdlet cmdlet) =>
+        cmdlet.MyInvocation.BoundParameters.ContainsKey("WhatIf");
+
     internal static IReadOnlyList<DotFleetNode> ResolveNodes(
         PSCmdlet cmdlet,
         DotFleetNode[]? nodes,
@@ -239,7 +242,8 @@ public sealed class DeployDotFleetCommand : PSCmdlet
             ? _nodes
             : CmdletServices.ResolveNodes(this, null, Flake);
 
-        if (!ShouldProcess(string.Join(", ", nodes.Select(node => node.Name)), $"Deploy-DotFleet {Action}"))
+        bool whatIf = CmdletServices.IsWhatIf(this);
+        if (!whatIf && !ShouldProcess(string.Join(", ", nodes.Select(node => node.Name)), $"Deploy-DotFleet {Action}"))
         {
             return;
         }
@@ -272,7 +276,7 @@ public sealed class DeployDotFleetCommand : PSCmdlet
             ActivationTimeout = ActivationTimeout,
             Parallel = Parallel,
             HealthCheck = health,
-            WhatIf = WhatIfPreference,
+            WhatIf = CmdletServices.IsWhatIf(this),
         };
 
         foreach (DotDeployResult result in CmdletServices.Deploy().Deploy(nodes, _builds.Count > 0 ? _builds : null, options))
@@ -312,12 +316,13 @@ public sealed class UndoDotFleetDeploymentCommand : PSCmdlet
 
     protected override void EndProcessing()
     {
-        if (!ShouldProcess(string.Join(", ", _nodes.Select(node => node.Name)), "Undo-DotFleetDeployment"))
+        bool whatIf = CmdletServices.IsWhatIf(this);
+        if (!whatIf && !ShouldProcess(string.Join(", ", _nodes.Select(node => node.Name)), "Undo-DotFleetDeployment"))
         {
             return;
         }
 
-        foreach (DotDeployResult result in new UndoDeploymentService(CmdletServices.Ssh()).Undo(_nodes, Profile, Generation, WhatIfPreference))
+            foreach (DotDeployResult result in new UndoDeploymentService(CmdletServices.Ssh()).Undo(_nodes, Profile, Generation, CmdletServices.IsWhatIf(this)))
         {
             WriteObject(result);
         }
@@ -375,7 +380,8 @@ public sealed class InstallDotFleetNodeCommand : PSCmdlet
         string host = TargetHost ?? Node?.Hostname
             ?? throw new InvalidOperationException("Install-DotFleetNode requires -TargetHost or a node with Hostname.");
 
-        if (!ShouldProcess(host, "Install NixOS (may wipe disks)"))
+        bool whatIf = CmdletServices.IsWhatIf(this);
+        if (!whatIf && !ShouldProcess(host, "Install NixOS (may wipe disks)"))
         {
             return;
         }
@@ -396,7 +402,7 @@ public sealed class InstallDotFleetNodeCommand : PSCmdlet
             BuildOn = BuildOn,
             NoReboot = NoReboot,
             VmTest = VmTest,
-            WhatIf = WhatIfPreference,
+            WhatIf = CmdletServices.IsWhatIf(this),
             SshUser = Node?.SshUser ?? "root",
         };
 

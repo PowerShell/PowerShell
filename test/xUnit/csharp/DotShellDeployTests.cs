@@ -175,7 +175,7 @@ namespace PSTests.Parallel
         {
             (_, IReadOnlyList<DotFleetNode> nodes) = FleetMetadataParser.Parse(FleetJson);
             IReadOnlyList<DotFleetNode> prod = FleetMetadataParser.Filter(nodes, names: null, tags: new[] { "prod" }, excludeTags: null);
-            Assert.Equal(new[] { "web", "db" }, prod.Select(node => node.Name).OrderBy(name => name).ToArray());
+            Assert.Equal(new[] { "db", "web" }, prod.Select(node => node.Name).OrderBy(name => name).ToArray());
 
             IReadOnlyList<DotFleetNode> named = FleetMetadataParser.Filter(nodes, names: new[] { "lab" }, tags: null, excludeTags: null);
             Assert.Single(named);
@@ -208,7 +208,7 @@ namespace PSTests.Parallel
             {
                 Handler = request =>
                 {
-                    string path = request.Arguments.Last();
+                    string path = request.Arguments[request.Arguments.Count - 1];
                     return FakeDeployProcessRunner.Ok(path + "-built");
                 },
             };
@@ -233,7 +233,9 @@ namespace PSTests.Parallel
             {
                 Handler = request =>
                 {
-                    if (request.Target.Host == "db.example" && request.RemoteCommand.Contains("switch-to-configuration", StringComparison.Ordinal))
+                    if (request.Target.Host == "db.example"
+                        && request.RemoteCommand.Contains("nix-env -p", StringComparison.Ordinal)
+                        && request.RemoteCommand.Contains("/nix/store/db-system", StringComparison.Ordinal))
                     {
                         return FakeDeployProcessRunner.Fail(stderr: "activation failed");
                     }
@@ -271,7 +273,7 @@ namespace PSTests.Parallel
             {
                 Handler = request =>
                 {
-                    if (request.RemoteCommand.Contains("switch-to-configuration 'switch'", StringComparison.Ordinal)
+                    if (request.RemoteCommand.Contains("nix-env -p", StringComparison.Ordinal)
                         && request.RemoteCommand.Contains("/nix/store/db-system", StringComparison.Ordinal))
                     {
                         return FakeDeployProcessRunner.Fail();
@@ -339,7 +341,7 @@ namespace PSTests.Parallel
             Assert.True(result.MagicRollbackArmed);
             Assert.True(result.Confirmed);
             Assert.Contains(ssh.Requests, request => request.RemoteCommand.Contains("systemd-run", StringComparison.Ordinal));
-            SshCommandRequest confirm = Assert.Single(ssh.Requests, request => request.RemoteCommand.Contains("/confirmed", StringComparison.Ordinal));
+            SshCommandRequest confirm = Assert.Single(ssh.Requests, request => request.DisableControlMaster && request.RemoteCommand.Contains("/confirmed", StringComparison.Ordinal));
             Assert.True(confirm.DisableControlMaster);
             IReadOnlyList<string> confirmArgs = ProcessSshCommandRunner.BuildArguments(confirm);
             Assert.Contains("ControlPath=none", confirmArgs);

@@ -41,7 +41,7 @@ public sealed class ProcessNixCommandRunner : INixCommandRunner
         {
             if (argument.Contains("require-sigs", StringComparison.OrdinalIgnoreCase)
                 && (argument.Contains("false", StringComparison.OrdinalIgnoreCase)
-                    || argument.Contains("0", StringComparison.Ordinal)))
+                    || argument.Contains('0')))
             {
                 throw new InvalidOperationException("DotDeploy never bypasses require-sigs.");
             }

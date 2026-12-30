@@ -15,7 +15,7 @@ public static class KeyUploadScriptGenerator
 {
     public static string HashFileScript(string destinationPath)
     {
-        return $"if [ -f '{Escape(destinationPath)}' ]; then sha256sum '{Escape(destinationPath)}' | awk '{{print $1}}'; fi";
+        return $"if [ -f '{Escape(destinationPath)}' ]; then sha256sum '{Escape(destinationPath)}' | cut -d ' ' -f 1; fi";
     }
 
     public static string InstallFromStdinScript(DotFleetKey key)
@@ -30,7 +30,7 @@ public static class KeyUploadScriptGenerator
             chown '{Escape(key.User)}:{Escape(key.Group)}' "$TMP"
             chmod '{Escape(key.Permissions)}' "$TMP"
             mv -f "$TMP" '{Escape(dest)}'
-            sha256sum '{Escape(dest)}' | awk '{{print $1}}'
+            sha256sum '{Escape(dest)}' | cut -d ' ' -f 1
             """;
     }
 

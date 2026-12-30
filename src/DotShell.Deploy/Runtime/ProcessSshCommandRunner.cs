@@ -25,7 +25,7 @@ public sealed class ProcessSshCommandRunner : ISshCommandRunner
         });
     }
 
-    internal static IReadOnlyList<string> BuildArguments(SshCommandRequest request)
+    public static IReadOnlyList<string> BuildArguments(SshCommandRequest request)
     {
         var arguments = new List<string>
         {
