@@ -71,5 +71,11 @@ nav:
       - Keymaps: editor/keymaps.md
       - Cmdlets: editor/cmdlets.md
       - Configuration: editor/configuration.md
+  - Archiver:
+      - Overview: archiver/index.md
+      - Web and WARC: archiver/web-warc.md
+      - Media and livestreams: archiver/media-and-livestreams.md
+      - Disc ripping: archiver/disc-ripping.md
+      - NixOS jobs: archiver/nixos-jobs.md
   - Architecture:
       - Overview: architecture/overview.md

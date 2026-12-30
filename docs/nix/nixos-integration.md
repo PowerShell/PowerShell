@@ -22,6 +22,9 @@
 | `editor.enable` | `true` | Install the bundled `dotshell-editor` |
 | `editor.setDefaultEditor` | `true` | Set `EDITOR` and `VISUAL` to `dotshell-editor` |
 | `editor.formatOnSave` | `true` | Enable format-on-save in the bundled editor |
+| `archive.enable` | `true` | Keep `DotShell.Archive` and bundled tools available |
+| `archive.enableMakeMkv` | `false` | Opt-in unfree MakeMKV and load the `sg` kernel module |
+| `archive.jobs` | `{ }` | systemd timers for recurring web or media archives |
 
 The module also sets:
 

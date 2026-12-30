@@ -1173,6 +1173,7 @@ function Restore-PSModuleToBuild
     Copy-DotShellDeployModule -Destination $modulesDir -PublishPath $PublishPath
     Copy-DotShellDocsModule -Destination $modulesDir -PublishPath $PublishPath
     Copy-DotShellEditModule -Destination $modulesDir -PublishPath $PublishPath
+    Copy-DotShellArchiveModule -Destination $modulesDir -PublishPath $PublishPath
 
     # Compatibility symlink so existing tests that look for pwsh still resolve.
     $dotsh = Join-Path $PublishPath 'dotsh'
@@ -3858,6 +3859,39 @@ function Copy-DotShellEditModule
     }
 
     Copy-Item -Force $dll (Join-Path $moduleDir 'DotShell.Edit.dll')
+}
+
+function Copy-DotShellArchiveModule
+{
+    <#
+    .SYNOPSIS
+        Copies the built-in DotShell.Archive module into the publish Modules directory.
+    #>
+    param(
+        [Parameter(Mandatory)]
+        [string]$Destination,
+
+        [Parameter(Mandatory)]
+        [string]$PublishPath
+    )
+
+    $moduleDir = Join-Path $Destination 'DotShell.Archive'
+    New-Item -ItemType Directory -Force -Path $moduleDir | Out-Null
+    Copy-Item -Force "$PSScriptRoot/src/Modules/Unix/DotShell.Archive/*" $moduleDir
+
+    $dllCandidates = @(
+        (Join-Path $PublishPath 'DotShell.Archive.dll'),
+        (Join-Path $moduleDir 'DotShell.Archive.dll')
+    )
+    $dllCandidates += Get-ChildItem -Path "$PSScriptRoot/src/DotShell.Archive/bin" -Recurse -Filter 'DotShell.Archive.dll' -ErrorAction SilentlyContinue |
+        Select-Object -ExpandProperty FullName
+
+    $dll = $dllCandidates | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+    if (-not $dll) {
+        throw "DotShell.Archive.dll was not found after the build."
+    }
+
+    Copy-Item -Force $dll (Join-Path $moduleDir 'DotShell.Archive.dll')
 }
 
 function Merge-TestLogs

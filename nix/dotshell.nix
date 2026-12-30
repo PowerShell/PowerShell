@@ -5,6 +5,7 @@
 , libpsl-native
 , mkDotScriptModule
 , dotshellEditor ? null
+, archiveTools ? [ ]
 }:
 
 buildDotnetModule rec {
@@ -33,7 +34,8 @@ buildDotnetModule rec {
         --set DOTNET_ROOT "${dotnetCorePackages.runtime_11_0}" \
         --prefix DOTSHELL_MODULE_PATH : "$out/share/dotshell/Modules" \
         --set DOTNET_CLI_TELEMETRY_OPTOUT 1 \
-        ${lib.optionalString (dotshellEditor != null) ''--prefix PATH : "${dotshellEditor}/bin" --set-default DOTSHELL_EDITOR "${dotshellEditor}/bin/dotshell-editor"''}
+        ${lib.optionalString (dotshellEditor != null) ''--prefix PATH : "${dotshellEditor}/bin" --set-default DOTSHELL_EDITOR "${dotshellEditor}/bin/dotshell-editor"''} \
+        ${lib.optionalString (archiveTools != [ ]) ''--prefix PATH : "${lib.makeBinPath archiveTools}"''}
     fi
 
     mkdir -p $out/share/dotshell/Modules
