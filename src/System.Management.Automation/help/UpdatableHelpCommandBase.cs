@@ -181,7 +181,7 @@ namespace Microsoft.PowerShell.Commands
 
             s_metadataCache.Add("Microsoft.PowerShell.Diagnostics", "https://aka.ms/powershell75-help");
             s_metadataCache.Add("Microsoft.PowerShell.Core", "https://aka.ms/powershell75-help");
-            s_metadataCache.Add("Microsoft.PowerShell.Utility", "https://aka.ms/powershell75-help");
+            s_metadataCache.Add("Microsoft.PowerShell.Utility", "https://aka.ms/powershell77-help");
             s_metadataCache.Add("Microsoft.PowerShell.Host", "https://aka.ms/powershell75-help");
             s_metadataCache.Add("Microsoft.PowerShell.Management", "https://aka.ms/powershell75-help");
             s_metadataCache.Add("Microsoft.PowerShell.Security", "https://aka.ms/powershell75-help");
