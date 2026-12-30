@@ -713,3 +713,251 @@ Describe 'InputTypes accurately describe pipelinable input' {
         $inputTypes | Should -Be "System.String"
     }
 }
+
+Describe 'Get-Help aligns localized parameter detail labels' -Tags 'CI' {
+    BeforeAll {
+        $userHelpRoot = GetCurrentUserHelpRoot
+        $helpRootExistedBeforeTest = Test-Path -LiteralPath $userHelpRoot
+        $helpFilesBeforeTest = @()
+        $helpDirsBeforeTest = @()
+        if ($helpRootExistedBeforeTest) {
+            $helpFilesBeforeTest = @(Get-ChildItem -LiteralPath $userHelpRoot -Recurse -File -Force | ForEach-Object FullName)
+            $helpDirsBeforeTest = @(Get-ChildItem -LiteralPath $userHelpRoot -Recurse -Directory -Force | ForEach-Object FullName)
+        }
+    }
+
+    AfterAll {
+        $userHelpRoot = GetCurrentUserHelpRoot
+        if (Test-Path -LiteralPath $userHelpRoot) {
+            Get-ChildItem -LiteralPath $userHelpRoot -Recurse -File -Force |
+                Where-Object { $_.FullName -notin $helpFilesBeforeTest } |
+                Remove-Item -Force -ErrorAction SilentlyContinue
+
+            Get-ChildItem -LiteralPath $userHelpRoot -Recurse -Directory -Force |
+                Sort-Object { $_.FullName.Length } -Descending |
+                Where-Object { $_.FullName -notin $helpDirsBeforeTest -and -not (Get-ChildItem -LiteralPath $_.FullName -Force) } |
+                Remove-Item -Force -ErrorAction SilentlyContinue
+
+            if (-not $helpRootExistedBeforeTest -and -not (Get-ChildItem -LiteralPath $userHelpRoot -Force)) {
+                Remove-Item -LiteralPath $userHelpRoot -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
+
+    It 'Aligns zh-Hans values for -Parameter and -Full output' {
+        $zhHansDir = Join-Path $PSHOME 'zh-Hans'
+        $satelliteAssembly = Join-Path $zhHansDir 'System.Management.Automation.resources.dll'
+        if (-not (Test-Path $satelliteAssembly)) {
+            $skipSatelliteAssemblyTest = !$IsWindows
+            if (!$skipSatelliteAssemblyTest -and $env:PIPELINE_REPOSITORY_NAME -eq 'Release-Automation') {
+                $skipSatelliteAssemblyTest = -not (Test-Path (Join-Path $PSHOME 'AppxManifest.xml'))
+            }
+
+            if (-not $skipSatelliteAssemblyTest) {
+                throw 'The zh-Hans satellite resource assembly is missing from this Windows build.'
+            }
+            else {
+                Set-ItResult -Skipped -Because 'This build does not produce localized satellite assemblies.'
+                return
+            }
+        }
+
+        $pwshFile = $IsWindows ? 'pwsh.exe' : 'pwsh'
+        $pwshPath = Join-Path $PSHOME $pwshFile
+        if (-not (Test-Path $pwshPath)) {
+            Set-ItResult -Skipped -Because 'The pwsh executable under PSHOME is not available.'
+            return
+        }
+
+        # Install the bundled Core MAML help only when needed so this test also
+        # works alone on a clean build without overwriting existing user help.
+        $currentCmdletHelp = Get-Help Get-Help -Parameter Name -ErrorAction SilentlyContinue
+        if (-not ($currentCmdletHelp.PSObject.TypeNames -contains 'MamlCommandHelpInfo#parameter')) {
+            UpdateHelpFromLocalContentPath Microsoft.PowerShell.Core
+        }
+
+        $helpDisplayStrings = [System.Resources.ResourceManager]::new(
+            'System.Management.Automation.resources.HelpDisplayStrings',
+            [System.Management.Automation.PSObject].Assembly)
+        $zhHansCulture = [System.Globalization.CultureInfo]::GetCultureInfo('zh-CN')
+
+        $probeId = [guid]::NewGuid().ToString('N')
+        $probeMarker = "===HELP_SECTION_$probeId==="
+        $probePath = Join-Path $TestDrive "GetHelpLabelPadding28666_$probeId.ps1"
+        $resultPath = Join-Path $TestDrive "GetHelpLabelPadding28666_$probeId.txt"
+        @'
+param([string]$ResultPath, [string]$Marker)
+
+$ErrorActionPreference = 'Stop'
+
+function Test-HelpLabelPadding28666 {
+    param([Parameter(Mandatory)][string]$Name)
+}
+
+$zhHansCulture = [System.Globalization.CultureInfo]::GetCultureInfo('zh-CN')
+[System.Globalization.CultureInfo]::CurrentUICulture = $zhHansCulture
+[System.Management.Automation.Internal.InternalTestHooks]::SetTestHook('CurrentUICulture', $zhHansCulture)
+if ($PSUICulture -ne 'zh-CN') {
+    throw "Expected the zh-CN UI culture, got '$PSUICulture'."
+}
+
+$helpDisplayStrings = [System.Resources.ResourceManager]::new(
+    'System.Management.Automation.resources.HelpDisplayStrings',
+    [System.Management.Automation.PSObject].Assembly)
+$zhRequired = $helpDisplayStrings.GetString('ParameterRequired', $zhHansCulture)
+if ([string]::IsNullOrEmpty($zhRequired) -or $zhRequired.TrimEnd() -eq 'Required') {
+    throw 'The zh-Hans help display strings did not resolve in the probe process.'
+}
+
+# Format data was loaded under the parent process UI culture; rebuild it for zh-CN, as in the issue repro.
+Update-FormatData
+
+$sections = @(
+    Get-Help Test-HelpLabelPadding28666 -Parameter Name -ErrorAction Stop | Out-String -Width 120
+    Get-Help Test-HelpLabelPadding28666 -Full -ErrorAction Stop | Out-String -Width 120
+    Get-Help Get-Help -Parameter Name -ErrorAction Stop | Out-String -Width 120
+)
+
+$sections = @($sections | ForEach-Object { $_.TrimEnd() })
+$sections -join "`n$Marker`n" | Set-Content -LiteralPath $ResultPath -Encoding utf8
+'@ | Set-Content -LiteralPath $probePath -Encoding utf8
+
+        $probeOutput = & $pwshPath -NoProfile -NonInteractive -File $probePath -ResultPath $resultPath -Marker $probeMarker 2>&1
+        $probeOutput | Out-String | Write-Verbose
+        $LASTEXITCODE | Should -Be 0 -Because "The isolated zh-CN help probe should complete successfully. Output: $($probeOutput | Out-String)"
+        Test-Path -LiteralPath $resultPath | Should -BeTrue -Because "The isolated zh-CN help probe should write its result. Output: $($probeOutput | Out-String)"
+
+        $sections = (Get-Content -Raw -Encoding utf8 -LiteralPath $resultPath) -split ('\r?\n' + [regex]::Escape($probeMarker) + '\r?\n')
+        $sections.Count | Should -Be 3 -Because 'The probe script should emit the -Parameter, -Full, and Get-Help -Parameter sections.'
+        $parameterLines = $sections[0] -split '\r?\n'
+        $fullLines = $sections[1] -split '\r?\n'
+        $cmdletParameterLines = $sections[2] -split '\r?\n'
+
+        # Mirrors DisplayCells.CharLengthInBufferCells (ILineOutput.cs) without requiring a host RawUI.
+        function Get-DisplayWidth {
+            param([string]$Text)
+
+            $width = 0
+            foreach ($character in $Text.ToCharArray()) {
+                $code = [int]$character
+                $isWide = $code -ge 0x1100 -and (
+                    $code -le 0x115f -or
+                    $code -eq 0x2329 -or
+                    $code -eq 0x232a -or
+                    ($code -ge 0x2e80 -and $code -le 0xa4cf -and $code -ne 0x303f) -or
+                    ($code -ge 0xac00 -and $code -le 0xd7a3) -or
+                    ($code -ge 0xf900 -and $code -le 0xfaff) -or
+                    ($code -ge 0xfe10 -and $code -le 0xfe19) -or
+                    ($code -ge 0xfe30 -and $code -le 0xfe6f) -or
+                    ($code -ge 0xff00 -and $code -le 0xff60) -or
+                    ($code -ge 0xffe0 -and $code -le 0xffe6)
+                )
+                $width += if ($isWide) { 2 } else { 1 }
+            }
+
+            return $width
+        }
+
+        $labelNames = @(
+            'ParameterRequired'
+            'ParameterPosition'
+            'ParameterDefaultValue'
+            'AcceptsPipelineInput'
+            'AcceptsWildCardCharacters'
+            'ParameterAliases'
+            'ParameterIsDynamic'
+            'ParameterSetName'
+        )
+        $labels = @{}
+        $neutralCulture = [System.Globalization.CultureInfo]::GetCultureInfo('en-US')
+        foreach ($name in $labelNames) {
+            $value = $helpDisplayStrings.GetString($name, $zhHansCulture)
+            if ([string]::IsNullOrEmpty($value)) {
+                throw "The zh-Hans help resource '$name' could not be resolved."
+            }
+
+            if ($value -ceq $helpDisplayStrings.GetString($name, $neutralCulture)) {
+                throw "The zh-Hans help resource '$name' fell back to the neutral resource."
+            }
+
+            $labels[$name] = $value.TrimEnd()
+        }
+
+        function Get-LabelValueOffset {
+            param([string[]]$Lines, [int]$Indent, [string]$Label)
+
+            $prefix = (' ' * $Indent) + $Label
+            $line = $Lines | Where-Object {
+                $_.StartsWith($prefix, [System.StringComparison]::Ordinal) -and
+                $_.Length -gt $prefix.Length -and
+                [char]::IsWhiteSpace($_[$prefix.Length])
+            } | Select-Object -First 1
+            if ($null -eq $line) {
+                return $null
+            }
+
+            $remainder = $line.Substring($prefix.Length)
+            if ([string]::IsNullOrWhiteSpace($remainder)) {
+                return $null
+            }
+
+            $padding = $remainder.Length - $remainder.TrimStart().Length
+            return Get-DisplayWidth ($prefix + $remainder.Substring(0, $padding))
+        }
+
+        function Get-OffsetMessage {
+            param([string]$View, [string]$Label, [object]$Offset, [int]$ExpectedOffset)
+
+            if ($null -eq $Offset) {
+                return "${View}: label '$Label' was not found with a following value."
+            }
+
+            return "${View}: label '$Label' starts its value at display-cell offset $Offset (expected $ExpectedOffset)."
+        }
+
+        $labelWidth = ($labels.Values | ForEach-Object { Get-DisplayWidth $_ } | Measure-Object -Maximum).Maximum + 2
+        $functionLabelNames = @(
+            'ParameterRequired'
+            'ParameterPosition'
+            'AcceptsPipelineInput'
+            'ParameterSetName'
+            'ParameterAliases'
+            'ParameterIsDynamic'
+            'AcceptsWildCardCharacters'
+        )
+        $cmdletLabelNames = @(
+            'ParameterRequired'
+            'ParameterPosition'
+            'ParameterDefaultValue'
+            'AcceptsPipelineInput'
+            'ParameterAliases'
+            'AcceptsWildCardCharacters'
+        )
+
+        $missingLines = foreach ($labelName in $functionLabelNames) {
+            $label = $labels[$labelName]
+            $parameterOffset = Get-LabelValueOffset -Lines $parameterLines -Indent 4 -Label $label
+            $expectedParameterOffset = 4 + $labelWidth
+            if ($parameterOffset -ne $expectedParameterOffset) {
+                Get-OffsetMessage -View 'Get-Help -Parameter' -Label $label -Offset $parameterOffset -ExpectedOffset $expectedParameterOffset
+            }
+
+            $fullOffset = Get-LabelValueOffset -Lines $fullLines -Indent 8 -Label $label
+            $expectedFullOffset = 8 + $labelWidth
+            if ($fullOffset -ne $expectedFullOffset) {
+                Get-OffsetMessage -View 'Get-Help -Full' -Label $label -Offset $fullOffset -ExpectedOffset $expectedFullOffset
+            }
+        }
+
+        $missingLines += foreach ($labelName in $cmdletLabelNames) {
+            $label = $labels[$labelName]
+            $cmdletOffset = Get-LabelValueOffset -Lines $cmdletParameterLines -Indent 4 -Label $label
+            $expectedCmdletOffset = 4 + $labelWidth
+            if ($cmdletOffset -ne $expectedCmdletOffset) {
+                Get-OffsetMessage -View 'Get-Help Get-Help -Parameter' -Label $label -Offset $cmdletOffset -ExpectedOffset $expectedCmdletOffset
+            }
+        }
+
+        $missingLines | Should -BeNullOrEmpty -Because 'Localized parameter detail labels should align values by display width.'
+    }
+}
