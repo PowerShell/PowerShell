@@ -396,3 +396,16 @@ Describe "New-Item -Force should throw an error for invalid characters in direct
         { New-Item -Path $invalidPath -ItemType Directory -Force -ErrorAction Stop } | Should -Throw -ErrorId 'CreateDirectoryIOError,Microsoft.PowerShell.Commands.NewItemCommand'
     }
 }
+Describe "New-Item -ItemType Junction" -Tags "CI" {
+    BeforeAll {
+        $junctionTarget = Join-Path -Path $TestDrive -ChildPath 'junctionTarget'
+        $null = New-Item -ItemType Directory -Path $junctionTarget
+    }
+
+    It "Should throw 'JunctionNotSupported' on non-Windows platforms" -Skip:$IsWindows {
+        $junctionPath = Join-Path -Path $TestDrive -ChildPath 'junctionLink'
+        { New-Item -ItemType Junction -Path $junctionPath -Target $junctionTarget -ErrorAction Stop } |
+            Should -Throw -ErrorId "JunctionNotSupported,Microsoft.PowerShell.Commands.NewItemCommand"
+        $junctionPath | Should -Not -Exist
+    }
+}
