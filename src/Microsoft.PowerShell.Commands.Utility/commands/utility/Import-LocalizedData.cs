@@ -147,10 +147,19 @@ namespace Microsoft.PowerShell.Commands
                 return;
             }
 
-            // Prevent additional commands in ConstrainedLanguage or RestrictedLanguage mode
-            if (_setSupportedCommand
-                && (Context.LanguageMode == PSLanguageMode.ConstrainedLanguage
-                    || Context.LanguageMode == PSLanguageMode.RestrictedLanguage))
+            // Manifest/data-only RestrictedLanguage evaluation must never allow additional commands,
+            // even when WDAC/App Control is in Audit mode.
+            if (_setSupportedCommand && Context.LanguageMode == PSLanguageMode.RestrictedLanguage)
+            {
+                NotSupportedException nse =
+                    PSTraceSource.NewNotSupportedException(
+                        ImportLocalizedDataStrings.CannotDefineSupportedCommand);
+                ThrowTerminatingError(
+                    new ErrorRecord(nse, "CannotDefineSupportedCommand", ErrorCategory.PermissionDenied, null));
+            }
+
+            // Prevent additional commands in ConstrainedLanguage mode
+            if (_setSupportedCommand && Context.LanguageMode == PSLanguageMode.ConstrainedLanguage)
             {
                 if (SystemPolicy.GetSystemLockdownPolicy() != SystemEnforcementMode.Audit)
                 {

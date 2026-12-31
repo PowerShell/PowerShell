@@ -559,13 +559,19 @@ namespace Microsoft.PowerShell.Commands
                 Context.SetVariable(SpecialVariables.PSCommandPathVarPath, moduleManifestPath);
 
                 PSLanguageMode oldLanguageMode = Context.LanguageMode;
-                Context.LanguageMode = PSLanguageMode.RestrictedLanguage;
+                PSLanguageMode? oldScriptBlockLanguageMode = scriptBlock.LanguageMode;
+                PSLanguageMode restrictedMode = oldLanguageMode == PSLanguageMode.NoLanguage
+                    ? PSLanguageMode.NoLanguage
+                    : PSLanguageMode.RestrictedLanguage;
+                Context.LanguageMode = restrictedMode;
+                scriptBlock.LanguageMode = restrictedMode;
                 try
                 {
                     result = PSObject.Base(scriptBlock.InvokeReturnAsIs());
                 }
                 finally
                 {
+                    scriptBlock.LanguageMode = oldScriptBlockLanguageMode;
                     Context.LanguageMode = oldLanguageMode;
                 }
             }
