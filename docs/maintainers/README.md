@@ -50,7 +50,7 @@ If you are a Repository Maintainer, you:
 1. **MUST** validate that code reviews have been conducted before merging a pull request when no code is written
 1. **MUST** validate that tests and documentation have been written before merging a pull request that contains new functionality
 1. **SHOULD** add [the correct labels][issue-management] to issues and pull requests
-1. **SHOULD** make sure the correct [Area Experts](../community/governance.md#area-experts) are assigned to relevant pull requests and issues.
+1. **SHOULD** make sure the correct [Working Groups](../community/governance.md#working-groups) are assigned to relevant pull requests and issues.
   This includes adding extra reviewers when it makes sense
   (e.g. a pull request that adds remoting capabilities might require a security expert)
 1. **SHOULD** validate that the names and email addresses in the git commits reasonably match identity of the person submitting the pull request
