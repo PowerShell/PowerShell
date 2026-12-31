@@ -598,7 +598,7 @@
     <value>Running the Get-Module cmdlet without ListAvailable parameter is not supported for module names that include a path. Name parameter has this element '{0}' which resolves to a path. Update the Name parameter to not have path elements, and then try again.</value>
   </data>
   <data name="ModuleNotFoundForGetModule" xml:space="preserve">
-    <value>The specified module '{0}' was not found. Update the Name parameter to point to a valid path, and then try again. </value>
+    <value>The specified module '{0}' was not found. Update the {1} parameter to point to a valid path, and then try again. </value>
   </data>
   <data name="PopulatingRepositorySourceLocation" xml:space="preserve">
     <value>Populating RepositorySourceLocation property for module {0}.</value>
