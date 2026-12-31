@@ -630,6 +630,16 @@ Describe "Hard link and symbolic link tests" -Tags "CI", "RequireAdminOnWindows"
             Remove-Item -Exclude (Split-Path -Leaf ([WildcardPattern]::Escape($realFile)), ([WildcardPattern]::Escape($realDir)), ([WildcardPattern]::Escape($realDir2))) -Recurse $TestPath/*
         }
 
+        BeforeAll {
+            $nonNtfsRoot = $null
+            if ($IsWindows) {
+                $nonNtfsVolume = Get-Volume -ErrorAction SilentlyContinue | Where-Object { $_.DriveLetter -and $_.FileSystem -and $_.FileSystem -ne 'NTFS' } | Select-Object -First 1
+                if ($nonNtfsVolume) {
+                    $nonNtfsRoot = "$($nonNtfsVolume.DriveLetter):\"
+                }
+            }
+        }
+
         It "New-Item can create a hard link to a file" {
             New-Item -ItemType HardLink -Path $hardLinkToFile -Value $realFile > $null
             Test-Path $hardLinkToFile | Should -BeTrue
@@ -712,6 +722,10 @@ Describe "Hard link and symbolic link tests" -Tags "CI", "RequireAdminOnWindows"
             finally {
                 Pop-Location
             }
+        }
+
+        It 'New-Item fails creating junction when target is not on NTFS volume' -Skip:(!$IsWindows -or $null -eq $nonNtfsRoot) {
+            { New-Item -ItemType Junction -Path "$TestDrive\junction-to-nonntfs" -Target $nonNtfsRoot -ErrorAction Stop } | Should -Throw -ErrorId "JunctionTargetNotNtfs,Microsoft.PowerShell.Commands.NewItemCommand"
         }
 
         It 'New-Item can create hardlink with relative path' {
