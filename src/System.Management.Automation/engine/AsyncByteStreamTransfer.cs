@@ -26,6 +26,8 @@ internal sealed class AsyncByteStreamTransfer : IDisposable
 
     private Task? _readToBufferTask;
 
+    private int _disposed;
+
     public AsyncByteStreamTransfer(
         BytePipe bytePipe,
         BytePipe destinationPipe)
@@ -41,7 +43,18 @@ internal sealed class AsyncByteStreamTransfer : IDisposable
         _readToBufferTask = Task.Run(ReadBufferAsync);
     }
 
-    public void Dispose() => _cts.Cancel();
+    public void Dispose()
+    {
+        // Dispose may be called from both the pipeline thread and StopProcessing,
+        // so guard against canceling or disposing the CancellationTokenSource twice.
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
+        _cts.Cancel();
+        _cts.Dispose();
+    }
 
     private async Task ReadBufferAsync()
     {
@@ -70,6 +83,10 @@ internal sealed class AsyncByteStreamTransfer : IDisposable
             return;
         }
         catch (OperationCanceledException)
+        {
+            return;
+        }
+        catch (ObjectDisposedException)
         {
             return;
         }

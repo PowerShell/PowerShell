@@ -444,6 +444,20 @@ namespace System.Management.Automation
         public event EventHandler<AsyncCompletedEventArgs> UnblockJobCompleted;
 
         #endregion State Management
+
+        /// <summary>
+        /// Release the resources used by this job.
+        /// </summary>
+        /// <param name="disposing">True when called from Dispose.</param>
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _tracer.Dispose();
+            }
+
+            base.Dispose(disposing);
+        }
     }
 
     /// <summary>
@@ -2021,6 +2035,7 @@ namespace System.Management.Automation
 
                 _jobRunning?.Dispose();
                 _jobSuspendedOrAborted?.Dispose();
+                _tracer.Dispose();
             }
             finally
             {

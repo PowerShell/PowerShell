@@ -610,6 +610,8 @@ namespace System.Management.Automation.Internal
         {
             if (disposing)
             {
+                // Dispose the enumerator before closing the underlying stream.
+                ((System.IDisposable)_enumerator).Dispose();
                 _stream.Close();
             }
         }
