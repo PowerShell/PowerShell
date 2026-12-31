@@ -343,4 +343,88 @@ Describe "Update-TypeData basic functionality" -Tags "CI" {
             $ps.HadErrors | Should -BeFalse
         }
     }
+
+    Context "TypeConverter validation" {
+        BeforeAll {
+            Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Management.Automation;
+
+public class UpdateTypeDataNonConverterProbe
+{
+    public static int CtorCount;
+
+    public UpdateTypeDataNonConverterProbe()
+    {
+        CtorCount++;
+    }
+}
+
+public class UpdateTypeDataValidTypeConverter : TypeConverter
+{
+}
+
+public class UpdateTypeDataValidPSTypeConverter : PSTypeConverter
+{
+    public override bool CanConvertFrom(object sourceValue, Type destinationType) => false;
+    public override object ConvertFrom(object sourceValue, Type destinationType, IFormatProvider formatProvider, bool ignoreCase) => null;
+    public override bool CanConvertTo(object sourceValue, Type destinationType) => false;
+    public override object ConvertTo(object sourceValue, Type destinationType, IFormatProvider formatProvider, bool ignoreCase) => null;
+}
+'@
+        }
+
+        BeforeEach {
+            [UpdateTypeDataNonConverterProbe]::CtorCount = 0
+        }
+
+        It "Rejects a non-converter type without invoking its constructor or caching it" {
+            $null = $ps.AddScript('Update-TypeData -TypeName TestNonConverter -TypeConverter ([UpdateTypeDataNonConverterProbe])')
+            $ps.Invoke()
+            $ps.HadErrors | Should -BeTrue
+            $ps.Streams.Error[0].FullyQualifiedErrorId | Should -BeExactly 'TypesDynamicUpdateException,Microsoft.PowerShell.Commands.UpdateTypeDataCommand'
+            [UpdateTypeDataNonConverterProbe]::CtorCount | Should -Be 0
+
+            $ps.Commands.Clear()
+            $ps.Streams.Error.Clear()
+            $null = $ps.AddScript('(Get-TypeData -TypeName TestNonConverter).TypeConverter')
+            $ps.Invoke() | Should -BeNullOrEmpty
+        }
+
+        It "Rejects a non-converter type in ConstrainedLanguage mode without invoking its constructor or caching it" {
+            $null = $ps.AddScript('$ExecutionContext.SessionState.LanguageMode = "ConstrainedLanguage"')
+            $null = $ps.Commands.AddStatement()
+            $null = $ps.AddScript('Update-TypeData -TypeName TestNonConverterCLM -TypeConverter ([UpdateTypeDataNonConverterProbe])')
+            $ps.Invoke()
+            $ps.HadErrors | Should -BeTrue
+            $ps.Streams.Error[0].FullyQualifiedErrorId | Should -BeExactly 'TypesDynamicUpdateException,Microsoft.PowerShell.Commands.UpdateTypeDataCommand'
+            [UpdateTypeDataNonConverterProbe]::CtorCount | Should -Be 0
+
+            $ps.Commands.Clear()
+            $ps.Streams.Error.Clear()
+            $null = $ps.AddScript('(Get-TypeData -TypeName TestNonConverterCLM).TypeConverter')
+            $ps.Invoke() | Should -BeNullOrEmpty
+        }
+
+        It "Registers a valid TypeConverter subclass" {
+            $null = $ps.AddScript('Update-TypeData -TypeName TestValidTypeConverter -TypeConverter ([UpdateTypeDataValidTypeConverter])')
+            $ps.Invoke()
+            $ps.HadErrors | Should -BeFalse
+
+            $ps.Commands.Clear()
+            $null = $ps.AddScript('(Get-TypeData -TypeName TestValidTypeConverter).TypeConverter')
+            $ps.Invoke() | Should -Be ([UpdateTypeDataValidTypeConverter])
+        }
+
+        It "Registers a valid PSTypeConverter subclass" {
+            $null = $ps.AddScript('Update-TypeData -TypeName TestValidPSTypeConverter -TypeConverter ([UpdateTypeDataValidPSTypeConverter])')
+            $ps.Invoke()
+            $ps.HadErrors | Should -BeFalse
+
+            $ps.Commands.Clear()
+            $null = $ps.AddScript('(Get-TypeData -TypeName TestValidPSTypeConverter).TypeConverter')
+            $ps.Invoke() | Should -Be ([UpdateTypeDataValidPSTypeConverter])
+        }
+    }
 }
