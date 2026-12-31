@@ -163,7 +163,7 @@ jobs:
             throw "Global tool Get-Date check failed (exit code $LASTEXITCODE)"
         }
 
-        if ( $dateYear -ne [DateTime]::Now.Year)
+        if ( $dateYear -ne [datetime]::Now.Year)
         {
             throw "Get-Date returned incorrect year: $dateYear"
         }
