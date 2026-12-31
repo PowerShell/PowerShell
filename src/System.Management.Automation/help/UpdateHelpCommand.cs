@@ -347,10 +347,11 @@ namespace Microsoft.PowerShell.Commands
             else
             {
                 // Form the actual HelpInfo.xml uri
-                helpInfoUri = _helpSystem.GetHelpInfoUri(module, null).ResolvedUri;
+                UpdatableHelpUri resolvedHelpInfoUri = _helpSystem.GetHelpInfoUri(module, null);
+                helpInfoUri = resolvedHelpInfoUri.ResolvedUri;
                 string uri = helpInfoUri + module.GetHelpInfoName();
 
-                newHelpInfo = _helpSystem.GetHelpInfo(UpdatableHelpCommandType.UpdateHelpCommand, uri, module.ModuleName, module.ModuleGuid, culture);
+                newHelpInfo = _helpSystem.GetHelpInfo(UpdatableHelpCommandType.UpdateHelpCommand, uri, module.ModuleName, module.ModuleGuid, culture, resolvedHelpInfoUri.UseDefaultCredentials);
             }
 
             if (newHelpInfo == null)
@@ -468,7 +469,7 @@ namespace Microsoft.PowerShell.Commands
 
                             // Download and install help content
                             if (!_helpSystem.DownloadAndInstallHelpContent(UpdatableHelpCommandType.UpdateHelpCommand, Context,
-                                destPaths, module.GetHelpContentName(contentUri.Culture), contentUri.Culture, helpContentUri, xsdPath, out filesInstalled))
+                                destPaths, module.GetHelpContentName(contentUri.Culture), contentUri.Culture, helpContentUri, xsdPath, out filesInstalled, contentUri.UseDefaultCredentials))
                             {
                                 installed = false;
                                 continue;

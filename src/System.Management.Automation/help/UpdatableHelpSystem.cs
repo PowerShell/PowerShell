@@ -312,7 +312,8 @@ namespace System.Management.Automation.Help
         /// <returns>Internal help uri representation.</returns>
         internal UpdatableHelpUri GetHelpInfoUri(UpdatableHelpModuleInfo module, CultureInfo culture)
         {
-            return new UpdatableHelpUri(module.ModuleName, module.ModuleGuid, culture, ResolveUri(module.HelpInfoUri, false));
+            string resolvedUri = ResolveUri(module.HelpInfoUri, false, UseDefaultCredentials, out bool useDefaultCredentials);
+            return new UpdatableHelpUri(module.ModuleName, module.ModuleGuid, culture, resolvedUri, useDefaultCredentials);
         }
 
         /// <summary>
@@ -325,16 +326,30 @@ namespace System.Management.Automation.Help
         /// <param name="culture">Current UI culture.</param>
         /// <returns>HelpInfo object.</returns>
         internal UpdatableHelpInfo GetHelpInfo(UpdatableHelpCommandType commandType, string uri, string moduleName, Guid moduleGuid, string culture)
+            => GetHelpInfo(commandType, uri, moduleName, moduleGuid, culture, UseDefaultCredentials);
+
+        /// <summary>
+        /// Gets the HelpInfo xml from the given URI using the resolved credential policy.
+        /// </summary>
+        /// <param name="commandType">Command type.</param>
+        /// <param name="uri">HelpInfo URI.</param>
+        /// <param name="moduleName">Module name.</param>
+        /// <param name="moduleGuid">Module GUID.</param>
+        /// <param name="culture">Current UI culture.</param>
+        /// <param name="useDefaultCredentials">Whether default credentials may be sent to <paramref name="uri"/>.</param>
+        /// <returns>HelpInfo object.</returns>
+        internal UpdatableHelpInfo GetHelpInfo(UpdatableHelpCommandType commandType, string uri, string moduleName, Guid moduleGuid, string culture, bool useDefaultCredentials)
         {
             try
             {
                 OnProgressChanged(this, new UpdatableHelpProgressEventArgs(CurrentModule, commandType, StringUtil.Format(
                     HelpDisplayStrings.UpdateProgressLocating), 0));
 
+                bool allowDefaultCredentials = UseDefaultCredentials && useDefaultCredentials;
                 string xml;
                 using (HttpClientHandler handler = new HttpClientHandler())
                 {
-                    handler.UseDefaultCredentials = UseDefaultCredentials;
+                    handler.UseDefaultCredentials = allowDefaultCredentials;
                     using (HttpClient client = new HttpClient(handler))
                     {
                         client.Timeout = _defaultTimeout;
@@ -349,7 +364,8 @@ namespace System.Management.Automation.Help
 
                 UpdatableHelpInfo helpInfo = CreateHelpInfo(xml, moduleName, moduleGuid,
                                                             currentCulture: culture, pathOverride: null, verbose: true,
-                                                            shouldResolveUri: true, ignoreValidationException: false);
+                                                            shouldResolveUri: true, ignoreValidationException: false,
+                                                            useDefaultCredentials: allowDefaultCredentials);
 
                 return helpInfo;
             }
@@ -371,10 +387,14 @@ namespace System.Management.Automation.Help
         /// </summary>
         /// <param name="baseUri">Base URI.</param>
         /// <param name="verbose"></param>
+        /// <param name="initialUseDefaultCredentials">Initial credential policy for <paramref name="baseUri"/>.</param>
+        /// <param name="useDefaultCredentials">Credential policy to honor when requesting the resolved URI.</param>
         /// <returns>Resolved URI.</returns>
-        private string ResolveUri(string baseUri, bool verbose)
+        private string ResolveUri(string baseUri, bool verbose, bool initialUseDefaultCredentials, out bool useDefaultCredentials)
         {
             Debug.Assert(!string.IsNullOrEmpty(baseUri));
+
+            useDefaultCredentials = UseDefaultCredentials && initialUseDefaultCredentials;
 
             // Directory.Exists checks if baseUri is a network drive or
             // a local directory. If baseUri is local, we don't need to resolve it.
@@ -405,7 +425,6 @@ namespace System.Management.Automation.Help
             try
             {
                 Uri initialUri = new Uri(uri);
-                bool sendDefaultCredentials = UseDefaultCredentials;
 
                 // We only allow 10 redirections
                 for (int i = 0; i < 10; i++)
@@ -418,7 +437,7 @@ namespace System.Management.Automation.Help
                     using (HttpClientHandler handler = new HttpClientHandler())
                     {
                         handler.AllowAutoRedirect = false;
-                        handler.UseDefaultCredentials = sendDefaultCredentials;
+                        handler.UseDefaultCredentials = useDefaultCredentials;
                         using (HttpClient client = new HttpClient(handler))
                         {
                             client.Timeout = new TimeSpan(0, 0, 30); // Set 30 second timeout
@@ -429,7 +448,9 @@ namespace System.Management.Automation.Help
                                 if (response.StatusCode == HttpStatusCode.Found ||
                                     response.StatusCode == HttpStatusCode.Redirect ||
                                     response.StatusCode == HttpStatusCode.Moved ||
-                                    response.StatusCode == HttpStatusCode.MovedPermanently)
+                                    response.StatusCode == HttpStatusCode.MovedPermanently ||
+                                    response.StatusCode == HttpStatusCode.TemporaryRedirect ||
+                                    response.StatusCode == HttpStatusCode.PermanentRedirect)
                                 {
                                     Uri responseUri = response.Headers.Location;
                                     Uri originalAbs = new Uri(uri);
@@ -442,7 +463,7 @@ namespace System.Management.Automation.Help
                                         !string.Equals(initialUri.Host, nextUri.Host, StringComparison.OrdinalIgnoreCase) ||
                                         initialUri.Port != nextUri.Port)
                                     {
-                                        sendDefaultCredentials = false;
+                                        useDefaultCredentials = false;
                                     }
 
                                     uri = nextUri.ToString().Trim();
@@ -532,9 +553,11 @@ namespace System.Management.Automation.Help
         /// to handle redirections if any.
         /// </param>
         /// <param name="ignoreValidationException">Ignore the xsd validation exception and return null in such case.</param>
+        /// <param name="useDefaultCredentials">Optional initial credential policy; defaults to <see cref="UseDefaultCredentials"/>.</param>
         /// <returns>HelpInfo object.</returns>
         internal UpdatableHelpInfo CreateHelpInfo(string xml, string moduleName, Guid moduleGuid,
-            string currentCulture, string pathOverride, bool verbose, bool shouldResolveUri, bool ignoreValidationException)
+            string currentCulture, string pathOverride, bool verbose, bool shouldResolveUri, bool ignoreValidationException,
+            bool? useDefaultCredentials = null)
         {
             XmlDocument document = null;
             try
@@ -565,12 +588,13 @@ namespace System.Management.Automation.Help
 
             string uri = pathOverride;
             string unresolvedUri = document["HelpInfo"]["HelpContentURI"].InnerText;
+            bool resolvedUseDefaultCredentials = UseDefaultCredentials && (useDefaultCredentials ?? UseDefaultCredentials);
 
             if (string.IsNullOrEmpty(pathOverride))
             {
                 if (shouldResolveUri)
                 {
-                    uri = ResolveUri(unresolvedUri, verbose);
+                    uri = ResolveUri(unresolvedUri, verbose, resolvedUseDefaultCredentials, out resolvedUseDefaultCredentials);
                 }
                 else
                 {
@@ -597,7 +621,7 @@ namespace System.Management.Automation.Help
                 {
                     if (updatableHelpItem[i].IsCultureSupported(currentCulture))
                     {
-                        helpInfo.HelpContentUriCollection.Add(new UpdatableHelpUri(moduleName, moduleGuid, updatableHelpItem[i].Culture, uri));
+                        helpInfo.HelpContentUriCollection.Add(new UpdatableHelpUri(moduleName, moduleGuid, updatableHelpItem[i].Culture, uri, resolvedUseDefaultCredentials));
                     }
                 }
             }
@@ -722,7 +746,7 @@ namespace System.Management.Automation.Help
         /// <param name="installed">Files installed.</param>
         /// <returns>True if the operation succeeded, false if not.</returns>
         internal bool DownloadAndInstallHelpContent(UpdatableHelpCommandType commandType, ExecutionContext context, Collection<string> destPaths,
-            string fileName, CultureInfo culture, string helpContentUri, string xsdPath, out Collection<string> installed)
+            string fileName, CultureInfo culture, string helpContentUri, string xsdPath, out Collection<string> installed, bool? useDefaultCredentials = null)
         {
             if (_stopping)
             {
@@ -732,7 +756,7 @@ namespace System.Management.Automation.Help
 
             string cache = Path.Combine(Path.GetTempPath(), Path.GetFileNameWithoutExtension(Path.GetRandomFileName()));
 
-            if (!DownloadHelpContent(commandType, cache, helpContentUri, fileName, culture.Name))
+            if (!DownloadHelpContent(commandType, cache, helpContentUri, fileName, culture.Name, useDefaultCredentials))
             {
                 installed = new Collection<string>();
                 return false;
@@ -751,8 +775,9 @@ namespace System.Management.Automation.Help
         /// <param name="helpContentUri">Help content uri.</param>
         /// <param name="fileName">Combined file name.</param>
         /// <param name="culture">Culture name.</param>
+        /// <param name="useDefaultCredentials">Optional credential policy; defaults to <see cref="UseDefaultCredentials"/>.</param>
         /// <returns>True if the operation succeeded, false if not.</returns>
-        internal bool DownloadHelpContent(UpdatableHelpCommandType commandType, string path, string helpContentUri, string fileName, string culture)
+        internal bool DownloadHelpContent(UpdatableHelpCommandType commandType, string path, string helpContentUri, string fileName, string culture, bool? useDefaultCredentials = null)
         {
             if (_stopping)
             {
@@ -769,7 +794,7 @@ namespace System.Management.Automation.Help
 
             string uri = helpContentUri + fileName;
 
-            return DownloadHelpContentHttpClient(uri, Path.Combine(path, fileName), commandType);
+            return DownloadHelpContentHttpClient(uri, Path.Combine(path, fileName), commandType, UseDefaultCredentials && (useDefaultCredentials ?? UseDefaultCredentials));
         }
 
         /// <summary>
@@ -778,14 +803,15 @@ namespace System.Management.Automation.Help
         /// <param name="uri"></param>
         /// <param name="fileName"></param>
         /// <param name="commandType"></param>
+        /// <param name="useDefaultCredentials"></param>
         /// <returns></returns>
-        private bool DownloadHelpContentHttpClient(string uri, string fileName, UpdatableHelpCommandType commandType)
+        private bool DownloadHelpContentHttpClient(string uri, string fileName, UpdatableHelpCommandType commandType, bool useDefaultCredentials)
         {
             // TODO: Was it intentional for them to remove IDisposable from Task?
             using (HttpClientHandler handler = new HttpClientHandler())
             {
                 handler.AllowAutoRedirect = false;
-                handler.UseDefaultCredentials = UseDefaultCredentials;
+                handler.UseDefaultCredentials = UseDefaultCredentials && useDefaultCredentials;
                 using (HttpClient client = new HttpClient(handler))
                 {
                     client.Timeout = _defaultTimeout;

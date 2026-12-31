@@ -303,10 +303,11 @@ namespace Microsoft.PowerShell.Commands
                 _alreadyCheckedOncePerDayPerModule = true;
 
                 // Form the actual HelpInfo.xml uri
-                helpInfoUri = _helpSystem.GetHelpInfoUri(module, null).ResolvedUri;
+                UpdatableHelpUri resolvedHelpInfoUri = _helpSystem.GetHelpInfoUri(module, null);
+                helpInfoUri = resolvedHelpInfoUri.ResolvedUri;
                 string uri = helpInfoUri + module.GetHelpInfoName();
 
-                newHelpInfo = _helpSystem.GetHelpInfo(_commandType, uri, module.ModuleName, module.ModuleGuid, culture);
+                newHelpInfo = _helpSystem.GetHelpInfo(_commandType, uri, module.ModuleName, module.ModuleGuid, culture, resolvedHelpInfoUri.UseDefaultCredentials);
 
                 if (newHelpInfo == null)
                 {
@@ -352,7 +353,7 @@ namespace Microsoft.PowerShell.Commands
                                     {
                                         helpContentDrive = new UpdatableHelpSystemDrive(this, path, _credential);
 
-                                        if (!_helpSystem.DownloadHelpContent(_commandType, tempPath, helpContentUri, helpContentName, culture))
+                                        if (!_helpSystem.DownloadHelpContent(_commandType, tempPath, helpContentUri, helpContentName, culture, contentUri.UseDefaultCredentials))
                                         {
                                             installed = false;
                                             continue;
@@ -370,7 +371,7 @@ namespace Microsoft.PowerShell.Commands
                                 }
                                 else
                                 {
-                                    if (!_helpSystem.DownloadHelpContent(_commandType, path, helpContentUri, helpContentName, culture))
+                                    if (!_helpSystem.DownloadHelpContent(_commandType, path, helpContentUri, helpContentName, culture, contentUri.UseDefaultCredentials))
                                     {
                                         installed = false;
                                         continue;
