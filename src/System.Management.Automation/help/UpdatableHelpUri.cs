@@ -18,7 +18,8 @@ namespace System.Management.Automation.Help
         /// <param name="moduleGuid">Module guid.</param>
         /// <param name="culture">UI culture.</param>
         /// <param name="resolvedUri">Resolved URI.</param>
-        internal UpdatableHelpUri(string moduleName, Guid moduleGuid, CultureInfo culture, string resolvedUri)
+        /// <param name="useDefaultCredentials">Whether default credentials may be sent to <paramref name="resolvedUri"/>.</param>
+        internal UpdatableHelpUri(string moduleName, Guid moduleGuid, CultureInfo culture, string resolvedUri, bool useDefaultCredentials = true)
         {
             Debug.Assert(!string.IsNullOrEmpty(moduleName));
             Debug.Assert(!string.IsNullOrEmpty(resolvedUri));
@@ -27,6 +28,7 @@ namespace System.Management.Automation.Help
             ModuleGuid = moduleGuid;
             Culture = culture;
             ResolvedUri = resolvedUri;
+            UseDefaultCredentials = useDefaultCredentials;
         }
 
         /// <summary>
@@ -48,5 +50,10 @@ namespace System.Management.Automation.Help
         /// Resolved URI.
         /// </summary>
         internal string ResolvedUri { get; }
+
+        /// <summary>
+        /// Gets a value indicating whether default credentials may be sent when requesting <see cref="ResolvedUri"/>.
+        /// </summary>
+        internal bool UseDefaultCredentials { get; }
     }
 }
