@@ -404,6 +404,9 @@ namespace System.Management.Automation.Help
 
             try
             {
+                Uri initialUri = new Uri(uri);
+                bool sendDefaultCredentials = UseDefaultCredentials;
+
                 // We only allow 10 redirections
                 for (int i = 0; i < 10; i++)
                 {
@@ -415,7 +418,7 @@ namespace System.Management.Automation.Help
                     using (HttpClientHandler handler = new HttpClientHandler())
                     {
                         handler.AllowAutoRedirect = false;
-                        handler.UseDefaultCredentials = UseDefaultCredentials;
+                        handler.UseDefaultCredentials = sendDefaultCredentials;
                         using (HttpClient client = new HttpClient(handler))
                         {
                             client.Timeout = new TimeSpan(0, 0, 30); // Set 30 second timeout
@@ -429,18 +432,20 @@ namespace System.Management.Automation.Help
                                     response.StatusCode == HttpStatusCode.MovedPermanently)
                                 {
                                     Uri responseUri = response.Headers.Location;
+                                    Uri originalAbs = new Uri(uri);
+                                    Uri nextUri = responseUri.IsAbsoluteUri
+                                        ? responseUri
+                                        : new Uri(originalAbs, responseUri);
 
-                                    if (responseUri.IsAbsoluteUri)
+                                    // Drop default credentials on cross-origin redirects or scheme changes (e.g. HTTPS -> HTTP).
+                                    if (!string.Equals(initialUri.Scheme, nextUri.Scheme, StringComparison.OrdinalIgnoreCase) ||
+                                        !string.Equals(initialUri.Host, nextUri.Host, StringComparison.OrdinalIgnoreCase) ||
+                                        initialUri.Port != nextUri.Port)
                                     {
-                                        uri = responseUri.ToString();
-                                    }
-                                    else
-                                    {
-                                        Uri originalAbs = new Uri(uri);
-                                        uri = uri.Replace(originalAbs.AbsolutePath, responseUri.ToString());
+                                        sendDefaultCredentials = false;
                                     }
 
-                                    uri = uri.Trim();
+                                    uri = nextUri.ToString().Trim();
 
                                     if (verbose)
                                     {
