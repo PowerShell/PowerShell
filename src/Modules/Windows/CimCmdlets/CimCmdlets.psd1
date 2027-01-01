@@ -4,15 +4,15 @@ Author="PowerShell"
 CompanyName="Microsoft Corporation"
 Copyright="Copyright (c) Microsoft Corporation."
 ModuleVersion="7.0.0.0"
-CompatiblePSEditions = @("Core")
+CompatiblePSEditions=@("Core")
 PowerShellVersion="3.0"
 RootModule="Microsoft.Management.Infrastructure.CimCmdlets"
 RequiredAssemblies="Microsoft.Management.Infrastructure.CimCmdlets.dll","Microsoft.Management.Infrastructure.Dll"
-FunctionsToExport = @()
-CmdletsToExport= "Get-CimAssociatedInstance", "Get-CimClass", "Get-CimInstance", "Get-CimSession", "Invoke-CimMethod",
+FunctionsToExport=@()
+CmdletsToExport="Get-CimAssociatedInstance", "Get-CimClass", "Get-CimInstance", "Get-CimSession", "Invoke-CimMethod",
     "New-CimInstance","New-CimSession","New-CimSessionOption","Register-CimIndicationEvent","Remove-CimInstance",
     "Remove-CimSession","Set-CimInstance",
     "Export-BinaryMiLog","Import-BinaryMiLog"
-AliasesToExport = "gcim","scim","ncim", "rcim","icim","gcai","rcie","ncms","rcms","gcms","ncso","gcls"
-HelpInfoUri="https://aka.ms/powershell75-help"
+AliasesToExport="gcim","scim","ncim", "rcim","icim","gcai","rcie","ncms","rcms","gcms","ncso","gcls"
+HelpInfoURI='https://aka.ms/powershell77-help'
 }

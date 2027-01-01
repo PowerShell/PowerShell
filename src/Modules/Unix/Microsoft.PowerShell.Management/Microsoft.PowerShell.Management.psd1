@@ -4,12 +4,12 @@ Author="PowerShell"
 CompanyName="Microsoft Corporation"
 Copyright="Copyright (c) Microsoft Corporation."
 ModuleVersion="7.0.0.0"
-CompatiblePSEditions = @("Core")
+CompatiblePSEditions=@("Core")
 PowerShellVersion="3.0"
 NestedModules="Microsoft.PowerShell.Commands.Management.dll"
-HelpInfoURI = 'https://aka.ms/powershell75-help'
-FunctionsToExport = @()
-AliasesToExport = @("gcb", "gtz", "scb")
+HelpInfoURI='https://aka.ms/powershell77-help'
+FunctionsToExport=@()
+AliasesToExport=@("gcb", "gtz", "scb")
 CmdletsToExport=@("Add-Content",
     "Clear-Content",
     "Clear-ItemProperty",
