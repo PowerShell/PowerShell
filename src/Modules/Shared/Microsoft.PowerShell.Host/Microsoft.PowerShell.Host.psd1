@@ -4,11 +4,11 @@ Author="PowerShell"
 CompanyName="Microsoft Corporation"
 Copyright="Copyright (c) Microsoft Corporation."
 ModuleVersion="7.0.0.0"
-CompatiblePSEditions = @("Core")
+CompatiblePSEditions=@("Core")
 PowerShellVersion="3.0"
-FunctionsToExport = @()
+FunctionsToExport=@()
 CmdletsToExport="Start-Transcript", "Stop-Transcript"
-AliasesToExport = @()
+AliasesToExport=@()
 NestedModules="Microsoft.PowerShell.ConsoleHost.dll"
-HelpInfoURI = 'https://aka.ms/powershell77-help'
+HelpInfoURI='https://aka.ms/powershell77-help'
 }

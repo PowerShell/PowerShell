@@ -4,11 +4,11 @@
     CompanyName="Microsoft Corporation"
     Copyright="Copyright (c) Microsoft Corporation."
     ModuleVersion="7.0.0.0"
-    CompatiblePSEditions = @("Core")
+    CompatiblePSEditions=@("Core")
     PowerShellVersion="3.0"
     ModuleToProcess="PSDiagnostics.psm1"
     FunctionsToExport="Disable-PSTrace","Disable-PSWSManCombinedTrace","Disable-WSManTrace","Enable-PSTrace","Enable-PSWSManCombinedTrace","Enable-WSManTrace","Get-LogProperties","Set-LogProperties","Start-Trace","Stop-Trace"
-    CmdletsToExport = @()
-    AliasesToExport = @()
-    HelpInfoURI = 'https://aka.ms/powershell77-help'
+    CmdletsToExport=@()
+    AliasesToExport=@()
+    HelpInfoURI='https://aka.ms/powershell77-help'
 }

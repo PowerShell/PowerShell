@@ -1,12 +1,12 @@
 @{
-GUID = "1DA87E53-152B-403E-98DC-74D7B4D63D59"
-Author = "PowerShell"
-CompanyName = "Microsoft Corporation"
-Copyright = "Copyright (c) Microsoft Corporation."
-ModuleVersion = "7.0.0.0"
-CompatiblePSEditions = @("Core")
-PowerShellVersion = "3.0"
-CmdletsToExport = @(
+GUID="1DA87E53-152B-403E-98DC-74D7B4D63D59"
+Author="PowerShell"
+CompanyName="Microsoft Corporation"
+Copyright="Copyright (c) Microsoft Corporation."
+ModuleVersion="7.0.0.0"
+CompatiblePSEditions=@("Core")
+PowerShellVersion="3.0"
+CmdletsToExport=@(
   'Export-Alias', 'Get-Alias', 'Import-Alias', 'New-Alias', 'Remove-Alias', 'Set-Alias', 'Export-Clixml', 'Import-Clixml',
   'Measure-Command', 'Trace-Command', 'ConvertFrom-Csv', 'ConvertTo-Csv', 'Export-Csv', 'Import-Csv', 'Get-Culture',
   'Format-Custom', 'Get-Date', 'Set-Date', 'Write-Debug', 'Wait-Debugger', 'Register-EngineEvent', 'Write-Error',
@@ -26,8 +26,8 @@ CmdletsToExport = @(
   'Write-Warning', 'Invoke-WebRequest', 'Format-Wide', 'ConvertTo-Xml', 'Select-Xml', 'Get-Error', 'Update-List',
   'Out-GridView', 'Show-Command', 'Out-Printer', 'ConvertTo-CliXml', 'ConvertFrom-CliXml'
 )
-FunctionsToExport = @()
-AliasesToExport = @('fhx')
-NestedModules = @("Microsoft.PowerShell.Commands.Utility.dll")
-HelpInfoURI = 'https://aka.ms/powershell77-help'
+FunctionsToExport=@()
+AliasesToExport=@('fhx')
+NestedModules=@("Microsoft.PowerShell.Commands.Utility.dll")
+HelpInfoURI='https://aka.ms/powershell77-help'
 }

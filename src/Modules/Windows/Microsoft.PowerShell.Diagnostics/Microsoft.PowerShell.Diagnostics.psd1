@@ -4,13 +4,13 @@ Author="PowerShell"
 CompanyName="Microsoft Corporation"
 Copyright="Copyright (c) Microsoft Corporation."
 ModuleVersion="7.0.0.0"
-CompatiblePSEditions = @("Core")
+CompatiblePSEditions=@("Core")
 PowerShellVersion="3.0"
-FunctionsToExport = @()
+FunctionsToExport=@()
 CmdletsToExport="Get-WinEvent", "New-WinEvent", "Get-Counter"
-AliasesToExport = @()
+AliasesToExport=@()
 NestedModules="Microsoft.PowerShell.Commands.Diagnostics.dll"
 TypesToProcess="GetEvent.types.ps1xml"
 FormatsToProcess="Event.format.ps1xml", "Diagnostics.format.ps1xml"
-HelpInfoURI = 'https://aka.ms/powershell77-help'
+HelpInfoURI='https://aka.ms/powershell77-help'
 }

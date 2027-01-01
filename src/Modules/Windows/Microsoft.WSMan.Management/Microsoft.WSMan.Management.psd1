@@ -4,12 +4,12 @@ Author="PowerShell"
 CompanyName="Microsoft Corporation"
 Copyright="Copyright (c) Microsoft Corporation."
 ModuleVersion="7.0.0.0"
-CompatiblePSEditions = @("Core")
+CompatiblePSEditions=@("Core")
 PowerShellVersion="3.0"
-FunctionsToExport = @()
+FunctionsToExport=@()
 CmdletsToExport="Disable-WSManCredSSP", "Enable-WSManCredSSP", "Get-WSManCredSSP", "Set-WSManQuickConfig", "Test-WSMan", "Invoke-WSManAction", "Connect-WSMan", "Disconnect-WSMan", "Get-WSManInstance", "Set-WSManInstance", "Remove-WSManInstance", "New-WSManInstance", "New-WSManSessionOption"
-AliasesToExport = @()
+AliasesToExport=@()
 NestedModules="Microsoft.WSMan.Management.dll"
 FormatsToProcess="WSMan.format.ps1xml"
-HelpInfoURI = 'https://aka.ms/powershell77-help'
+HelpInfoURI='https://aka.ms/powershell77-help'
 }
