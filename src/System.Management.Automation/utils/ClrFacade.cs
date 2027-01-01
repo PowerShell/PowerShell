@@ -63,14 +63,13 @@ namespace System.Management.Automation
         }
 
         /// <summary>
-        /// Return assemblies from the default load context and the 'individual' load contexts.
+        /// Return assemblies from the default load context, the 'individual' load contexts, and custom load contexts
+        /// that are explicitly marked as visible to PowerShell type resolution.
         /// The 'individual' load contexts are the ones holding assemblies loaded via 'Assembly.Load(byte[])' and 'Assembly.LoadFile'.
-        /// Assemblies loaded in any custom load contexts are not consider visible to PowerShell to avoid type identity issues.
+        /// Assemblies loaded in any other custom load contexts are not considered visible to PowerShell to avoid type identity issues.
         /// </summary>
         private static IEnumerable<Assembly> GetPSVisibleAssemblies()
         {
-            const string IndividualAssemblyLoadContext = "System.Runtime.Loader.IndividualAssemblyLoadContext";
-
             foreach (Assembly assembly in AssemblyLoadContext.Default.Assemblies)
             {
                 if (!assembly.FullName.StartsWith(TypeDefiner.DynamicClassAssemblyFullNamePrefix, StringComparison.Ordinal))
@@ -81,7 +80,7 @@ namespace System.Management.Automation
 
             foreach (AssemblyLoadContext context in AssemblyLoadContext.All)
             {
-                if (IndividualAssemblyLoadContext.Equals(context.GetType().FullName, StringComparison.Ordinal))
+                if (IsPSVisibleAssemblyLoadContext(context))
                 {
                     foreach (Assembly assembly in context.Assemblies)
                     {
@@ -89,6 +88,36 @@ namespace System.Management.Automation
                     }
                 }
             }
+        }
+
+        /// <summary>
+        /// Determine whether assemblies in the given load context should be visible to PowerShell type resolution.
+        /// </summary>
+        private static bool IsPSVisibleAssemblyLoadContext(AssemblyLoadContext context)
+        {
+            const string IndividualAssemblyLoadContext = "System.Runtime.Loader.IndividualAssemblyLoadContext";
+
+            Type contextType = context.GetType();
+            if (IndividualAssemblyLoadContext.Equals(contextType.FullName, StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            // Compare the attribute by full name rather than type identity, so that a custom load context can opt in
+            // even when it loads its own copy of System.Management.Automation.
+            string visibleAttributeFullName = typeof(PowerShellVisibleAssemblyLoadContextAttribute).FullName;
+            for (Type type = contextType; type is not null; type = type.BaseType)
+            {
+                foreach (CustomAttributeData attribute in type.GetCustomAttributesData())
+                {
+                    if (string.Equals(visibleAttributeFullName, attribute.AttributeType.FullName, StringComparison.Ordinal))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
         }
 
         /// <summary>

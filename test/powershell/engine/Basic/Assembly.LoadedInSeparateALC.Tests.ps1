@@ -64,3 +64,48 @@ Describe "Assembly loaded in a separate AssemblyLoadContext should not be seen b
         & $resolve_v1_Blah_script | Should -BeExactly "1.0.0.0"
     }
 }
+
+Describe "Assembly loaded in a custom AssemblyLoadContext marked as visible should be seen by PowerShell type resolution" -Tags "CI" {
+    BeforeAll {
+        $code = @'
+        namespace ALC.VisibleTest {
+            public class VisibleType {
+                public static string GetName() { return "VisibleType"; }
+            }
+        }
+'@
+
+        $contextCode = @'
+        using System.Management.Automation;
+        using System.Runtime.Loader;
+
+        namespace ALC.VisibleTest {
+            [PowerShellVisibleAssemblyLoadContext]
+            public sealed class VisibleAssemblyLoadContext : AssemblyLoadContext
+            {
+                public VisibleAssemblyLoadContext(string name) : base(name) { }
+            }
+        }
+'@
+
+        $tempFolderPath = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "ALCTest", "Visible")
+        $null = New-Item $tempFolderPath -ItemType Directory -Force
+        $assemblyFile = [System.IO.Path]::Combine($tempFolderPath, "VisibleTest.dll")
+
+        if (-not (Test-Path $assemblyFile)) {
+            Add-Type -TypeDefinition $code -OutputAssembly $assemblyFile
+        }
+
+        if (-not ('ALC.VisibleTest.VisibleAssemblyLoadContext' -as [type])) {
+            Add-Type -TypeDefinition $contextCode
+        }
+    }
+
+    It "Type from the marked assembly load context should be resolved by PowerShell" {
+        ## Load the assembly in a custom ALC that is marked as visible to PowerShell.
+        $alc = [ALC.VisibleTest.VisibleAssemblyLoadContext]::new("VisibleALC")
+        $null = $alc.LoadFromAssemblyPath($assemblyFile)
+
+        [ALC.VisibleTest.VisibleType]::GetName() | Should -BeExactly "VisibleType"
+    }
+}
