@@ -285,6 +285,41 @@ $PID
         $logs = $items | Where-Object { $_.ProcessId -eq $result }
         $logs | Should -BeNullOrEmpty
     }
+
+    It 'Verifies command lifecycle events are logged when the Analytic channel is enabled' -Skip:(!$IsSupportedEnvironment) {
+        $configFile = WriteLogSettings -LogId $logId -LogChannels Analytic
+        & $powershell -NoProfile -SettingsFile $configFile -Command 'function Test-CommandLifecycle { }; Test-CommandLifecycle'
+
+        # Wait for the stop event, because syslog writes entries asynchronously.
+        $stopPattern = '*Command Test-CommandLifecycle is Stopped.*'
+        Wait-UntilTrue -TimeoutInMilliseconds 10000 -IntervalInMilliseconds 200 -sb {
+            @(Get-PSSysLog -Path $SyslogFile -Id $logId | Where-Object Message -like $stopPattern).Count -gt 0
+        } | Should -BeTrue -Because 'the stop event should be logged'
+
+        $items = @(Get-PSSysLog -Path $SyslogFile -Id $logId | Where-Object Message -like '*Command Test-CommandLifecycle is *')
+        $items.Count | Should -Be 2
+        $items[0].EventId | Should -BeExactly 'Command_Lifecycle:CommandStart.Method.Informational'
+        $items[0].Message | Should -BeLike '*Command Test-CommandLifecycle is Started.*'
+        $items[1].EventId | Should -BeExactly 'Command_Lifecycle:CommandStop.Method.Informational'
+        $items[1].Message | Should -BeLike $stopPattern
+    }
+
+    It 'Verifies command lifecycle events are not logged by default' -Skip:(!$IsSupportedEnvironment) {
+        $configFile = WriteLogSettings -LogId $logId
+        $command = 'function Test-CommandLifecycle { }; Test-CommandLifecycle'
+        & $powershell -NoProfile -SettingsFile $configFile -Command $command
+
+        # Start PowerShell again and wait for its startup event. Entries are written in order, so
+        # once that arrives, anything the first process logged has arrived too.
+        & $powershell -NoProfile -SettingsFile $configFile -Command $command
+        $startupEventId = 'Perftrack_ConsoleStartupStop:PowershellConsoleStartup.WinStop.Informational'
+        Wait-UntilTrue -TimeoutInMilliseconds 10000 -IntervalInMilliseconds 200 -sb {
+            @(Get-PSSysLog -Path $SyslogFile -Id $logId | Where-Object EventId -eq $startupEventId).Count -eq 2
+        } | Should -BeTrue -Because 'both processes should log their startup events'
+
+        $items = Get-PSSysLog -Path $SyslogFile -Id $logId | Where-Object EventId -like 'Command_Lifecycle:*'
+        $items | Should -BeNullOrEmpty
+    }
 }
 
 Describe 'Basic os_log tests on MacOS' -Tag @('CI','RequireSudoOnUnix') {
