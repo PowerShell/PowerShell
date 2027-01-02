@@ -826,27 +826,52 @@ namespace System.Management.Automation
 
         internal static Collection<PSModuleInfo> AutoloadSpecifiedModule(string moduleName, ExecutionContext context, SessionStateEntryVisibility visibility, out Exception exception)
         {
+            return AutoloadSpecifiedModule(moduleName, null, context, visibility, out exception);
+        }
+
+        internal static Collection<PSModuleInfo> AutoloadSpecifiedModule(ModuleSpecification moduleSpecification, ExecutionContext context, SessionStateEntryVisibility visibility, out Exception exception)
+        {
+            return AutoloadSpecifiedModule(null, moduleSpecification, context, visibility, out exception);
+        }
+
+        private static Collection<PSModuleInfo> AutoloadSpecifiedModule(
+            string moduleName,
+            ModuleSpecification moduleSpecification,
+            ExecutionContext context,
+            SessionStateEntryVisibility visibility,
+            out Exception exception)
+        {
             exception = null;
             Collection<PSModuleInfo> matchingModules = null;
             CommandInfo commandInfo = new CmdletInfo("Import-Module", typeof(ImportModuleCommand), null, null, context);
             commandInfo.Visibility = visibility;
             Command importModuleCommand = new Command(commandInfo);
 
-            discoveryTracer.WriteLine("Attempting to load module: {0}", moduleName);
+            discoveryTracer.WriteLine("Attempting to load module: {0}", moduleSpecification?.Name ?? moduleName);
 
             PowerShell ps = null;
             try
             {
                 ps = PowerShell.Create(RunspaceMode.CurrentRunspace)
-                    .AddCommand(importModuleCommand)
-                    .AddParameter("Name", moduleName)
-                     .AddParameter("Scope", StringLiterals.Global)
-                     .AddParameter("PassThru")
-                     .AddParameter("ErrorAction", ActionPreference.Ignore)
-                     .AddParameter("WarningAction", ActionPreference.Ignore)
-                     .AddParameter("InformationAction", ActionPreference.Ignore)
-                     .AddParameter("Verbose", false)
-                     .AddParameter("Debug", false);
+                    .AddCommand(importModuleCommand);
+
+                if (moduleSpecification is not null)
+                {
+                    ps.AddParameter("FullyQualifiedName", new[] { moduleSpecification });
+                }
+                else
+                {
+                    ps.AddParameter("Name", moduleName);
+                }
+
+                ps.AddParameter("Scope", StringLiterals.Global)
+                    .AddParameter("PassThru")
+                    .AddParameter("ErrorAction", ActionPreference.Ignore)
+                    .AddParameter("WarningAction", ActionPreference.Ignore)
+                    .AddParameter("InformationAction", ActionPreference.Ignore)
+                    .AddParameter("Verbose", false)
+                    .AddParameter("Debug", false);
+
                 matchingModules = (Collection<PSModuleInfo>)ps.Invoke<PSModuleInfo>();
             }
             catch (Exception e)
@@ -1153,7 +1178,7 @@ namespace System.Management.Automation
             return result;
         }
 
-        internal void RegisterLookupCommandInfoAction(string currentAction, string command)
+        internal bool TryRegisterLookupCommandInfoAction(string currentAction, string command)
         {
             HashSet<string> currentActionSet = null;
             switch (currentAction)
@@ -1164,7 +1189,12 @@ namespace System.Management.Automation
                 case "ActivePostCommand": currentActionSet = _activePostCommand; break;
             }
 
-            if (!currentActionSet.Add(command))
+            return currentActionSet.Add(command);
+        }
+
+        internal void RegisterLookupCommandInfoAction(string currentAction, string command)
+        {
+            if (!TryRegisterLookupCommandInfoAction(currentAction, command))
                 throw new InvalidOperationException();
         }
 
