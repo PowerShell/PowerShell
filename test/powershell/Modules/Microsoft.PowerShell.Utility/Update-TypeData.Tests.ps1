@@ -379,32 +379,45 @@ public class UpdateTypeDataValidPSTypeConverter : PSTypeConverter
             [UpdateTypeDataNonConverterProbe]::CtorCount = 0
         }
 
-        It "Rejects a non-converter type without invoking its constructor or caching it" {
+        It "Rejects a non-converter without construction or caching in <LanguageMode> mode" -TestCases @(
+            @{ LanguageMode = 'FullLanguage' }
+            @{ LanguageMode = 'ConstrainedLanguage' }
+        ) {
+            param($LanguageMode)
+
+            $rs.SessionStateProxy.LanguageMode = $LanguageMode
+            $rs.SessionStateProxy.LanguageMode.ToString() | Should -BeExactly $LanguageMode
             $null = $ps.AddScript('Update-TypeData -TypeName TestNonConverter -TypeConverter ([UpdateTypeDataNonConverterProbe])')
-            $ps.Invoke()
-            $ps.HadErrors | Should -BeTrue
+            $null = $ps.Invoke()
+            $ps.Streams.Error.Count | Should -Be 1
             $ps.Streams.Error[0].FullyQualifiedErrorId | Should -BeExactly 'TypesDynamicUpdateException,Microsoft.PowerShell.Commands.UpdateTypeDataCommand'
             [UpdateTypeDataNonConverterProbe]::CtorCount | Should -Be 0
 
             $ps.Commands.Clear()
             $ps.Streams.Error.Clear()
             $null = $ps.AddScript('(Get-TypeData -TypeName TestNonConverter).TypeConverter')
-            $ps.Invoke() | Should -BeNullOrEmpty
+            $converter = $ps.Invoke()
+            $ps.Streams.Error.Count | Should -Be 0
+            $converter | Should -BeNullOrEmpty
         }
 
-        It "Rejects a non-converter type in ConstrainedLanguage mode without invoking its constructor or caching it" {
-            $null = $ps.AddScript('$ExecutionContext.SessionState.LanguageMode = "ConstrainedLanguage"')
-            $null = $ps.Commands.AddStatement()
-            $null = $ps.AddScript('Update-TypeData -TypeName TestNonConverterCLM -TypeConverter ([UpdateTypeDataNonConverterProbe])')
-            $ps.Invoke()
-            $ps.HadErrors | Should -BeTrue
+        It "Allows registration for the same type after converter construction fails" {
+            # NullableConverter derives from TypeConverter but has no parameterless constructor.
+            $null = $ps.AddScript('Update-TypeData -TypeName TestConverterRetry -TypeConverter ([System.ComponentModel.NullableConverter])')
+            $null = $ps.Invoke()
+            $ps.Streams.Error.Count | Should -Be 1
             $ps.Streams.Error[0].FullyQualifiedErrorId | Should -BeExactly 'TypesDynamicUpdateException,Microsoft.PowerShell.Commands.UpdateTypeDataCommand'
-            [UpdateTypeDataNonConverterProbe]::CtorCount | Should -Be 0
 
             $ps.Commands.Clear()
             $ps.Streams.Error.Clear()
-            $null = $ps.AddScript('(Get-TypeData -TypeName TestNonConverterCLM).TypeConverter')
-            $ps.Invoke() | Should -BeNullOrEmpty
+            $null = $ps.AddScript('Update-TypeData -TypeName TestConverterRetry -TypeConverter ([System.ComponentModel.StringConverter])')
+            $null = $ps.Invoke()
+            $ps.Streams.Error.Count | Should -Be 0
+
+            $ps.Commands.Clear()
+            $null = $ps.AddScript('(Get-TypeData -TypeName TestConverterRetry).TypeConverter')
+            $ps.Invoke() | Should -Be ([System.ComponentModel.StringConverter])
+            $ps.Streams.Error.Count | Should -Be 0
         }
 
         It "Registers a valid TypeConverter subclass" {
