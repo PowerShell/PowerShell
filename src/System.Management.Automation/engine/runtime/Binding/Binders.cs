@@ -28,12 +28,14 @@ namespace System.Management.Automation.Language
     // Item2 - class containing dynamic site (for protected/private member access)
     // Item3 - static (true) or instance (false)
     // Item4 - enumerating (true) or not (false)
-    using PSGetMemberBinderKeyType = Tuple<string, Type, bool, bool>;
+    // Item5 - target interface type (from an explicit interface cast on the receiver, or null)
+    using PSGetMemberBinderKeyType = Tuple<string, Type, bool, bool, Type>;
 
     // Item1 - member name
     // Item2 - class containing dynamic site (for protected/private member access)
-    // Item3 - enumerating (true) or not (false)
-    using PSSetMemberBinderKeyType = Tuple<string, Type, bool>;
+    // Item3 - static (true) or instance (false)
+    // Item4 - target interface type (from an explicit interface cast on the receiver, or null)
+    using PSSetMemberBinderKeyType = Tuple<string, Type, bool, Type>;
 
     // Item1 - member name
     // Item2 - callinfo (# of args and (not used) named arguments)
@@ -53,7 +55,8 @@ namespace System.Management.Automation.Language
 
     // Item1 - class containing dynamic site (for protected/private member access)
     // Item2 - static (true) or instance (false)
-    using PSGetOrSetDynamicMemberBinderKeyType = Tuple<Type, bool>;
+    // Item3 - target interface type (from an explicit interface cast on the receiver, or null)
+    using PSGetOrSetDynamicMemberBinderKeyType = Tuple<Type, bool, Type>;
 
     /// <summary>
     /// Extension methods for DynamicMetaObject.  Some of these extensions help handle PSObject, both in terms of
@@ -1279,7 +1282,7 @@ namespace System.Management.Automation.Language
     {
         public bool Equals(PSGetOrSetDynamicMemberBinderKeyType x, PSGetOrSetDynamicMemberBinderKeyType y)
         {
-            return x.Item1 == y.Item1 && x.Item2 == y.Item2;
+            return x.Item1 == y.Item1 && x.Item2 == y.Item2 && x.Item3 == y.Item3;
         }
 
         public int GetHashCode(PSGetOrSetDynamicMemberBinderKeyType obj)
@@ -1293,16 +1296,25 @@ namespace System.Management.Automation.Language
         private static readonly Dictionary<PSGetOrSetDynamicMemberBinderKeyType, PSGetDynamicMemberBinder> s_binderCache =
             new Dictionary<PSGetOrSetDynamicMemberBinderKeyType, PSGetDynamicMemberBinder>(new PSDynamicGetOrSetBinderKeyComparer());
 
-        internal static PSGetDynamicMemberBinder Get(TypeDefinitionAst classScope, bool @static)
+        internal static PSGetDynamicMemberBinder Get(
+            TypeDefinitionAst classScope,
+            bool @static,
+            Type targetInterfaceType = null,
+            ITypeName unresolvedTargetType = null)
         {
+            if (unresolvedTargetType != null)
+            {
+                return new PSGetDynamicMemberBinder(classScope?.Type, @static, targetInterfaceType: null, unresolvedTargetType);
+            }
+
             PSGetDynamicMemberBinder binder;
             lock (s_binderCache)
             {
                 var type = classScope?.Type;
-                var tuple = Tuple.Create(type, @static);
+                var tuple = Tuple.Create(type, @static, targetInterfaceType);
                 if (!s_binderCache.TryGetValue(tuple, out binder))
                 {
-                    binder = new PSGetDynamicMemberBinder(type, @static);
+                    binder = new PSGetDynamicMemberBinder(type, @static, targetInterfaceType, unresolvedTargetType: null);
                     s_binderCache.Add(tuple, binder);
                 }
             }
@@ -1312,11 +1324,15 @@ namespace System.Management.Automation.Language
 
         private readonly bool _static;
         private readonly Type _classScope;
+        private readonly Type _targetInterfaceType;
+        private readonly ITypeName _unresolvedTargetType;
 
-        private PSGetDynamicMemberBinder(Type classScope, bool @static)
+        private PSGetDynamicMemberBinder(Type classScope, bool @static, Type targetInterfaceType, ITypeName unresolvedTargetType)
         {
             _static = @static;
             _classScope = classScope;
+            _targetInterfaceType = targetInterfaceType;
+            _unresolvedTargetType = unresolvedTargetType;
         }
 
         public override DynamicMetaObject Bind(DynamicMetaObject target, DynamicMetaObject[] args)
@@ -1364,7 +1380,8 @@ namespace System.Management.Automation.Language
                 bindingStrExpr = PSToStringBinder.InvokeToString(ExpressionCache.NullConstant, memberNameArg.Expression);
             }
 
-            var result = DynamicExpression.Dynamic(PSGetMemberBinder.Get(memberName, _classScope, _static), typeof(object), target.Expression);
+            Type targetInterfaceType = PSGetMemberBinder.ResolveTargetInterfaceType(_targetInterfaceType, _unresolvedTargetType);
+            var result = DynamicExpression.Dynamic(PSGetMemberBinder.Get(memberName, _classScope, _static, targetInterfaceType), typeof(object), target.Expression);
             restrictions = BindingRestrictions.Empty;
             restrictions = restrictions.Merge(args[0].PSGetTypeRestriction());
             restrictions = restrictions.Merge(BindingRestrictions.GetExpressionRestriction(
@@ -1403,16 +1420,25 @@ namespace System.Management.Automation.Language
         private static readonly Dictionary<PSGetOrSetDynamicMemberBinderKeyType, PSSetDynamicMemberBinder> s_binderCache =
             new Dictionary<PSGetOrSetDynamicMemberBinderKeyType, PSSetDynamicMemberBinder>(new PSDynamicGetOrSetBinderKeyComparer());
 
-        internal static PSSetDynamicMemberBinder Get(TypeDefinitionAst classScope, bool @static)
+        internal static PSSetDynamicMemberBinder Get(
+            TypeDefinitionAst classScope,
+            bool @static,
+            Type targetInterfaceType = null,
+            ITypeName unresolvedTargetType = null)
         {
+            if (unresolvedTargetType != null)
+            {
+                return new PSSetDynamicMemberBinder(classScope?.Type, @static, targetInterfaceType: null, unresolvedTargetType);
+            }
+
             PSSetDynamicMemberBinder binder;
             lock (s_binderCache)
             {
                 var type = classScope?.Type;
-                var tuple = Tuple.Create(type, @static);
+                var tuple = Tuple.Create(type, @static, targetInterfaceType);
                 if (!s_binderCache.TryGetValue(tuple, out binder))
                 {
-                    binder = new PSSetDynamicMemberBinder(type, @static);
+                    binder = new PSSetDynamicMemberBinder(type, @static, targetInterfaceType, unresolvedTargetType: null);
                     s_binderCache.Add(tuple, binder);
                 }
             }
@@ -1422,11 +1448,15 @@ namespace System.Management.Automation.Language
 
         private readonly bool _static;
         private readonly Type _classScope;
+        private readonly Type _targetInterfaceType;
+        private readonly ITypeName _unresolvedTargetType;
 
-        private PSSetDynamicMemberBinder(Type classScope, bool @static)
+        private PSSetDynamicMemberBinder(Type classScope, bool @static, Type targetInterfaceType, ITypeName unresolvedTargetType)
         {
             _static = @static;
             _classScope = classScope;
+            _targetInterfaceType = targetInterfaceType;
+            _unresolvedTargetType = unresolvedTargetType;
         }
 
         public override DynamicMetaObject Bind(DynamicMetaObject target, DynamicMetaObject[] args)
@@ -1461,7 +1491,8 @@ namespace System.Management.Automation.Language
                 bindingStrExpr = PSToStringBinder.InvokeToString(ExpressionCache.NullConstant, memberNameArg.Expression);
             }
 
-            var result = DynamicExpression.Dynamic(PSSetMemberBinder.Get(memberName, _classScope, _static), typeof(object), target.Expression, args[1].Expression);
+            Type targetInterfaceType = PSGetMemberBinder.ResolveTargetInterfaceType(_targetInterfaceType, _unresolvedTargetType);
+            var result = DynamicExpression.Dynamic(PSSetMemberBinder.Get(memberName, _classScope, _static, targetInterfaceType), typeof(object), target.Expression, args[1].Expression);
             var restrictions = BindingRestrictions.Empty;
             // Note: Optimal restriction is test target type is IDictionary or not
             restrictions = restrictions.Merge(args[0].PSGetTypeRestriction());
@@ -1469,7 +1500,8 @@ namespace System.Management.Automation.Language
                 Expression.Call(CachedReflectionInfo.String_Equals, Expression.Constant(memberName), bindingStrExpr, ExpressionCache.Ordinal)));
 
             Expression resultExpr;
-            if (target.Value is IDictionary)
+            if (target.Value is IDictionary &&
+                (memberNameValue is not string || !PSGetMemberBinder.HasTargetInterfaceProperty(targetInterfaceType, PSObject.Base(target.Value), memberName)))
             {
                 // We should first try:
                 //     $target[$arg[0]] = $arg[1]
@@ -4920,22 +4952,25 @@ namespace System.Management.Automation.Language
                 return x.Item1.Equals(y.Item1, stringComparison) &&
                        x.Item2 == y.Item2 &&
                        x.Item3 == y.Item3 &&
-                       x.Item4 == y.Item4;
+                       x.Item4 == y.Item4 &&
+                       x.Item5 == y.Item5;
             }
 
             public int GetHashCode(PSGetMemberBinderKeyType obj)
             {
                 var stringComparer = obj.Item3 ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
-                return Utils.CombineHashCodes(stringComparer.GetHashCode(obj.Item1),
-                    obj.Item2 == null ? 0 : obj.Item2.GetHashCode(),
-                    obj.Item3.GetHashCode(),
-                    obj.Item4.GetHashCode());
+                return HashCode.Combine(
+                    stringComparer.GetHashCode(obj.Item1),
+                    obj.Item2,
+                    obj.Item3,
+                    obj.Item4,
+                    obj.Item5);
             }
         }
 
         private sealed class ReservedMemberBinder : PSGetMemberBinder
         {
-            internal ReservedMemberBinder(string name, bool ignoreCase, bool @static) : base(name, null, ignoreCase, @static, nonEnumerating: false)
+            internal ReservedMemberBinder(string name, bool ignoreCase, bool @static) : base(name, null, ignoreCase, @static, nonEnumerating: false, targetInterfaceType: null)
             {
             }
 
@@ -4984,21 +5019,55 @@ namespace System.Management.Automation.Language
 
         static PSGetMemberBinder()
         {
-            s_binderCache.Add(Tuple.Create(PSObject.AdaptedMemberSetName, (Type)null, false, false),
+            s_binderCache.Add(Tuple.Create(PSObject.AdaptedMemberSetName, (Type)null, false, false, (Type)null),
                 new ReservedMemberBinder(PSObject.AdaptedMemberSetName, ignoreCase: true, @static: false));
-            s_binderCache.Add(Tuple.Create(PSObject.ExtendedMemberSetName, (Type)null, false, false),
+            s_binderCache.Add(Tuple.Create(PSObject.ExtendedMemberSetName, (Type)null, false, false, (Type)null),
                 new ReservedMemberBinder(PSObject.ExtendedMemberSetName, ignoreCase: true, @static: false));
-            s_binderCache.Add(Tuple.Create(PSObject.BaseObjectMemberSetName, (Type)null, false, false),
+            s_binderCache.Add(Tuple.Create(PSObject.BaseObjectMemberSetName, (Type)null, false, false, (Type)null),
                 new ReservedMemberBinder(PSObject.BaseObjectMemberSetName, ignoreCase: true, @static: false));
-            s_binderCache.Add(Tuple.Create(PSObject.PSObjectMemberSetName, (Type)null, false, false),
+            s_binderCache.Add(Tuple.Create(PSObject.PSObjectMemberSetName, (Type)null, false, false, (Type)null),
                 new ReservedMemberBinder(PSObject.PSObjectMemberSetName, ignoreCase: true, @static: false));
-            s_binderCache.Add(Tuple.Create(PSObject.PSTypeNames, (Type)null, false, false),
+            s_binderCache.Add(Tuple.Create(PSObject.PSTypeNames, (Type)null, false, false, (Type)null),
                 new ReservedMemberBinder(PSObject.PSTypeNames, ignoreCase: true, @static: false));
+        }
+
+        private sealed class DeferredInterfaceGetMemberBinder : PSGetMemberBinder
+        {
+            private readonly ITypeName _unresolvedTargetType;
+
+            internal DeferredInterfaceGetMemberBinder(string name, Type classScope, bool @static, ITypeName unresolvedTargetType)
+                : base(name, classScope, ignoreCase: true, @static, nonEnumerating: false, targetInterfaceType: null)
+            {
+                _unresolvedTargetType = unresolvedTargetType;
+            }
+
+            public override string ToString()
+            {
+                return string.Format(
+                    CultureInfo.InvariantCulture,
+                    "GetMember: {0}{1} target:{2}",
+                    Name,
+                    _static ? " static" : string.Empty,
+                    _unresolvedTargetType.FullName);
+            }
+
+            public override DynamicMetaObject FallbackGetMember(DynamicMetaObject target, DynamicMetaObject errorSuggestion)
+            {
+                if (!target.HasValue)
+                {
+                    return Defer(target);
+                }
+
+                Type targetInterfaceType = ResolveTargetInterfaceType(targetInterfaceType: null, _unresolvedTargetType);
+                return PSGetMemberBinder.Get(Name, _classScope, _static, nonEnumerating: false, targetInterfaceType)
+                    .FallbackGetMember(target, errorSuggestion);
+            }
         }
 
         private readonly bool _static;
         private readonly bool _nonEnumerating;
         private readonly Type _classScope;
+        private readonly Type _targetInterfaceType;
         internal int _version;
 
         private bool _hasInstanceMember;
@@ -5096,26 +5165,41 @@ namespace System.Management.Automation.Language
 
         public static PSGetMemberBinder Get(string memberName, TypeDefinitionAst classScope, bool @static)
         {
-            return Get(memberName, classScope?.Type, @static, false);
+            return Get(memberName, classScope?.Type, @static, false, targetInterfaceType: null);
         }
 
-        public static PSGetMemberBinder Get(string memberName, Type classScope, bool @static)
+        public static PSGetMemberBinder Get(
+            string memberName,
+            TypeDefinitionAst classScope,
+            bool @static,
+            Type targetInterfaceType,
+            ITypeName unresolvedTargetType)
         {
-            return Get(memberName, classScope, @static, false);
+            if (unresolvedTargetType != null && !PSMemberInfoCollection<PSMemberInfo>.IsReservedName(memberName))
+            {
+                return new DeferredInterfaceGetMemberBinder(memberName, classScope?.Type, @static, unresolvedTargetType);
+            }
+
+            return Get(memberName, classScope?.Type, @static, nonEnumerating: false, targetInterfaceType);
+        }
+
+        public static PSGetMemberBinder Get(string memberName, Type classScope, bool @static, Type targetInterfaceType = null)
+        {
+            return Get(memberName, classScope, @static, false, targetInterfaceType);
         }
 
         private PSGetMemberBinder GetNonEnumeratingBinder()
         {
-            return Get(this.Name, _classScope, @static: false, nonEnumerating: true);
+            return Get(this.Name, _classScope, @static: false, nonEnumerating: true, targetInterfaceType: null);
         }
 
-        private static PSGetMemberBinder Get(string memberName, Type classScope, bool @static, bool nonEnumerating)
+        private static PSGetMemberBinder Get(string memberName, Type classScope, bool @static, bool nonEnumerating, Type targetInterfaceType)
         {
             PSGetMemberBinder result;
 
             lock (s_binderCache)
             {
-                var tuple = Tuple.Create(memberName, classScope, @static, nonEnumerating);
+                var tuple = Tuple.Create(memberName, classScope, @static, nonEnumerating, targetInterfaceType);
                 if (!s_binderCache.TryGetValue(tuple, out result))
                 {
                     // We might be seeing a reserved name with a different case.  Check for that before
@@ -5123,12 +5207,12 @@ namespace System.Management.Automation.Language
                     // any case.
                     if (PSMemberInfoCollection<PSMemberInfo>.IsReservedName(memberName))
                     {
-                        var tupleLower = Tuple.Create(memberName.ToLowerInvariant(), (Type)null, @static, nonEnumerating);
+                        var tupleLower = Tuple.Create(memberName.ToLowerInvariant(), (Type)null, @static, nonEnumerating, (Type)null);
                         result = s_binderCache[tupleLower];
                     }
                     else
                     {
-                        result = new PSGetMemberBinder(memberName, classScope, true, @static, nonEnumerating);
+                        result = new PSGetMemberBinder(memberName, classScope, true, @static, nonEnumerating, targetInterfaceType);
                         if (!@static)
                         {
                             var binderList = s_binderCacheIgnoringCase.GetOrAdd(memberName, static _ => new List<PSGetMemberBinder>());
@@ -5157,11 +5241,12 @@ namespace System.Management.Automation.Language
             return result;
         }
 
-        private PSGetMemberBinder(string name, Type classScope, bool ignoreCase, bool @static, bool nonEnumerating)
+        private PSGetMemberBinder(string name, Type classScope, bool ignoreCase, bool @static, bool nonEnumerating, Type targetInterfaceType)
             : base(name, ignoreCase)
         {
             _static = @static;
             _classScope = classScope;
+            _targetInterfaceType = targetInterfaceType;
             this._version = 0;
             _nonEnumerating = nonEnumerating;
         }
@@ -5170,10 +5255,11 @@ namespace System.Management.Automation.Language
         {
             return string.Format(
                 CultureInfo.InvariantCulture,
-                "GetMember: {0}{1}{2} ver:{3}",
+                "GetMember: {0}{1}{2}{3} ver:{4}",
                 Name,
                 _static ? " static" : string.Empty,
                 _nonEnumerating ? " nonEnumerating" : string.Empty,
+                _targetInterfaceType != null ? " target:" + _targetInterfaceType : string.Empty,
                 _version);
         }
 
@@ -5365,7 +5451,7 @@ namespace System.Management.Automation.Language
                 }
             }
 
-            if (targetValue is IDictionary)
+            if (targetValue is IDictionary && !IsBoundToTargetInterfaceProperty(memberInfo))
             {
                 Type genericTypeArg = null;
                 bool isGeneric = IsGenericDictionary(targetValue, ref genericTypeArg);
@@ -5703,6 +5789,18 @@ namespace System.Management.Automation.Language
             object value = isTargetDeserializedObject ? target.Value : PSObject.Base(target.Value);
 
             var adapterSet = PSObject.GetMappedAdapter(value, typeTable);
+            bool boundToTargetInterface = false;
+            if (memberInfo == null && _targetInterfaceType != null && memberTypeToOperateOn == MemberTypes.Property && _targetInterfaceType.IsInstanceOfType(value))
+            {
+                PropertyInfo interfaceProperty = FindInterfaceProperty(_targetInterfaceType, Name);
+                if (interfaceProperty != null)
+                {
+                    canOptimize = true;
+                    boundToTargetInterface = true;
+                    memberInfo = new PSProperty(interfaceProperty.Name, PSObject.DotNetInstanceAdapter, value, new DotNetAdapter.PropertyCacheEntry(interfaceProperty));
+                }
+            }
+
             if (memberInfo == null)
             {
                 canOptimize = adapterSet.OriginalAdapter.CanSiteBinderOptimize(memberTypeToOperateOn);
@@ -5746,7 +5844,7 @@ namespace System.Management.Automation.Language
                 }
             }
 
-            if (_classScope != null && (target.LimitType == _classScope || target.LimitType.IsSubclassOf(_classScope)) && adapterSet.OriginalAdapter == PSObject.DotNetInstanceAdapter)
+            if (!boundToTargetInterface && _classScope != null && (target.LimitType == _classScope || target.LimitType.IsSubclassOf(_classScope)) && adapterSet.OriginalAdapter == PSObject.DotNetInstanceAdapter)
             {
                 List<MethodBase> candidateMethods = null;
                 foreach (var member in _classScope.GetMembers(BindingFlags.Instance | BindingFlags.FlattenHierarchy | BindingFlags.NonPublic))
@@ -5846,6 +5944,174 @@ namespace System.Management.Automation.Language
             }
 
             return memberInfo;
+        }
+
+        private bool IsBoundToTargetInterfaceProperty(PSMemberInfo memberInfo)
+        {
+            if (_targetInterfaceType == null ||
+                memberInfo is not PSProperty psProperty ||
+                psProperty.adapterData is not DotNetAdapter.PropertyCacheEntry entry ||
+                !entry.member.DeclaringType.IsInterface)
+            {
+                return false;
+            }
+
+            return entry.member.DeclaringType == _targetInterfaceType ||
+                IsInheritedInterface(entry.member.DeclaringType, _targetInterfaceType);
+        }
+
+        private static bool IsInheritedInterface(Type candidateBase, Type derivedInterface)
+        {
+            Type[] inherited = derivedInterface.GetInterfaces();
+            for (int i = 0; i < inherited.Length; i++)
+            {
+                if (inherited[i] == candidateBase)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        internal static Type ResolveTargetInterfaceType(Type targetInterfaceType, ITypeName unresolvedTargetType)
+        {
+            if (targetInterfaceType != null)
+            {
+                return targetInterfaceType;
+            }
+
+            return unresolvedTargetType?.GetReflectionType() is { IsInterface: true } resolvedType
+                ? resolvedType
+                : null;
+        }
+
+        internal bool HasTargetInterfaceProperty(object targetValue)
+        {
+            return HasTargetInterfaceProperty(_targetInterfaceType, targetValue, Name);
+        }
+
+        internal static bool HasTargetInterfaceProperty(Type targetInterfaceType, object targetValue, string memberName)
+        {
+            return targetInterfaceType != null &&
+                targetInterfaceType.IsInstanceOfType(targetValue) &&
+                FindInterfaceProperty(targetInterfaceType, memberName) != null;
+        }
+
+        private static PropertyInfo FindInterfaceProperty(Type interfaceType, string memberName)
+        {
+            if (interfaceType == null || !interfaceType.IsInterface || !TypeResolver.IsPublic(interfaceType))
+            {
+                return null;
+            }
+
+            PropertyInfo declared = GetDeclaredInterfaceProperty(interfaceType, memberName);
+            if (declared != null)
+            {
+                return declared;
+            }
+
+            Type[] baseInterfaces = interfaceType.GetInterfaces();
+            if (baseInterfaces.Length == 0)
+            {
+                return null;
+            }
+
+            List<PropertyInfo> candidates = null;
+            for (int i = 0; i < baseInterfaces.Length; i++)
+            {
+                Type baseInterface = baseInterfaces[i];
+                if (!TypeResolver.IsPublic(baseInterface))
+                {
+                    continue;
+                }
+
+                PropertyInfo property = GetDeclaredInterfaceProperty(baseInterface, memberName);
+                if (property != null)
+                {
+                    candidates ??= new List<PropertyInfo>();
+                    candidates.Add(property);
+                }
+            }
+
+            if (candidates == null)
+            {
+                return null;
+            }
+
+            if (candidates.Count == 1)
+            {
+                return candidates[0];
+            }
+
+            // Prefer a property declared on a more-derived base interface over one it hides.
+            PropertyInfo best = null;
+            for (int i = 0; i < candidates.Count; i++)
+            {
+                PropertyInfo candidate = candidates[i];
+                bool isHidden = false;
+                for (int j = 0; j < candidates.Count; j++)
+                {
+                    if (i != j &&
+                        candidate.DeclaringType != candidates[j].DeclaringType &&
+                        IsInheritedInterface(candidate.DeclaringType, candidates[j].DeclaringType))
+                    {
+                        isHidden = true;
+                        break;
+                    }
+                }
+
+                if (!isHidden)
+                {
+                    if (best != null)
+                    {
+                        // Ambiguous across unrelated base interfaces.
+                        return null;
+                    }
+
+                    best = candidate;
+                }
+            }
+
+            return best;
+        }
+
+        private static PropertyInfo GetDeclaredInterfaceProperty(Type interfaceType, string memberName)
+        {
+            PropertyInfo[] properties = interfaceType.GetProperties(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly);
+            PropertyInfo match = null;
+            PropertyInfo exactMatch = null;
+            bool multipleMatches = false;
+
+            for (int i = 0; i < properties.Length; i++)
+            {
+                PropertyInfo property = properties[i];
+                if (property.GetIndexParameters().Length != 0)
+                {
+                    continue;
+                }
+
+                if (!property.Name.Equals(memberName, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (match == null)
+                {
+                    match = property;
+                }
+                else
+                {
+                    multipleMatches = true;
+                }
+
+                if (property.Name.Equals(memberName, StringComparison.Ordinal))
+                {
+                    exactMatch = property;
+                }
+            }
+
+            return multipleMatches ? exactMatch : match;
         }
 
         #region Runtime helper methods
@@ -5970,15 +6236,51 @@ namespace System.Management.Automation.Language
                 var stringComparison = x.Item3 ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
                 return x.Item1.Equals(y.Item1, stringComparison) &&
                        x.Item2 == y.Item2 &&
-                       x.Item3 == y.Item3;
+                       x.Item3 == y.Item3 &&
+                       x.Item4 == y.Item4;
             }
 
             public int GetHashCode(PSSetMemberBinderKeyType obj)
             {
                 var stringComparer = obj.Item3 ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
-                return Utils.CombineHashCodes(stringComparer.GetHashCode(obj.Item1),
-                    obj.Item2 == null ? 0 : obj.Item2.GetHashCode(),
-                    obj.Item3.GetHashCode());
+                return HashCode.Combine(
+                    stringComparer.GetHashCode(obj.Item1),
+                    obj.Item2,
+                    obj.Item3,
+                    obj.Item4);
+            }
+        }
+
+        private sealed class DeferredInterfaceSetMemberBinder : PSSetMemberBinder
+        {
+            private readonly ITypeName _unresolvedTargetType;
+
+            internal DeferredInterfaceSetMemberBinder(string name, bool @static, Type classScope, ITypeName unresolvedTargetType)
+                : base(name, ignoreCase: true, @static, classScope, getMemberBinder: null)
+            {
+                _unresolvedTargetType = unresolvedTargetType;
+            }
+
+            public override string ToString()
+            {
+                return string.Format(
+                    CultureInfo.InvariantCulture,
+                    "SetMember: {0}{1} target:{2}",
+                    _static ? "static " : string.Empty,
+                    Name,
+                    _unresolvedTargetType.FullName);
+            }
+
+            public override DynamicMetaObject FallbackSetMember(DynamicMetaObject target, DynamicMetaObject value, DynamicMetaObject errorSuggestion)
+            {
+                if (!target.HasValue || !value.HasValue)
+                {
+                    return Defer(target, value);
+                }
+
+                Type targetInterfaceType = PSGetMemberBinder.ResolveTargetInterfaceType(targetInterfaceType: null, _unresolvedTargetType);
+                return PSSetMemberBinder.Get(Name, _classScope, _static, targetInterfaceType)
+                    .FallbackSetMember(target, value, errorSuggestion);
             }
         }
 
@@ -5995,16 +6297,32 @@ namespace System.Management.Automation.Language
             return Get(memberName, classScope, @static);
         }
 
-        public static PSSetMemberBinder Get(string memberName, Type classScope, bool @static)
+        public static PSSetMemberBinder Get(
+            string memberName,
+            TypeDefinitionAst classScopeAst,
+            bool @static,
+            Type targetInterfaceType,
+            ITypeName unresolvedTargetType)
+        {
+            var classScope = classScopeAst?.Type;
+            if (unresolvedTargetType != null)
+            {
+                return new DeferredInterfaceSetMemberBinder(memberName, @static, classScope, unresolvedTargetType);
+            }
+
+            return Get(memberName, classScope, @static, targetInterfaceType);
+        }
+
+        public static PSSetMemberBinder Get(string memberName, Type classScope, bool @static, Type targetInterfaceType = null)
         {
             PSSetMemberBinder result;
 
             lock (s_binderCache)
             {
-                var tuple = Tuple.Create(memberName, classScope, @static);
+                var tuple = Tuple.Create(memberName, classScope, @static, targetInterfaceType);
                 if (!s_binderCache.TryGetValue(tuple, out result))
                 {
-                    result = new PSSetMemberBinder(memberName, true, @static, classScope);
+                    result = new PSSetMemberBinder(memberName, true, @static, classScope, targetInterfaceType);
                     s_binderCache.Add(tuple, result);
                 }
             }
@@ -6012,12 +6330,17 @@ namespace System.Management.Automation.Language
             return result;
         }
 
-        public PSSetMemberBinder(string name, bool ignoreCase, bool @static, Type classScope)
+        public PSSetMemberBinder(string name, bool ignoreCase, bool @static, Type classScope, Type targetInterfaceType = null)
+            : this(name, ignoreCase, @static, classScope, PSGetMemberBinder.Get(name, classScope, @static, targetInterfaceType))
+        {
+        }
+
+        private PSSetMemberBinder(string name, bool ignoreCase, bool @static, Type classScope, PSGetMemberBinder getMemberBinder)
             : base(name, ignoreCase)
         {
             _static = @static;
             _classScope = classScope;
-            _getMemberBinder = PSGetMemberBinder.Get(name, _classScope, @static);
+            _getMemberBinder = getMemberBinder;
         }
 
         public override string ToString()
@@ -6154,7 +6477,7 @@ namespace System.Management.Automation.Language
                     .WriteToDebugLog(this);
             }
 
-            if (targetValue is IDictionary)
+            if (targetValue is IDictionary && !_getMemberBinder.HasTargetInterfaceProperty(targetValue))
             {
                 // We never look for properties in the underlying object, we always try to add the key.
                 Type genericTypeArg = null;
