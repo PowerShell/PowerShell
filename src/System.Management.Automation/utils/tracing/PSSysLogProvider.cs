@@ -183,7 +183,9 @@ namespace System.Management.Automation.Tracing
         /// <param name="newState"></param>
         internal override void LogCommandLifecycleEvent(Func<LogContext> getLogContext, CommandState newState)
         {
-            if (IsEnabled(PSLevel.Informational, PSKeyword.Cmdlets | PSKeyword.UseAlwaysAnalytic))
+            // This event goes to the Analytic channel, which is off by default. Check the channel up front,
+            // because building the log context is expensive and this runs twice for every command.
+            if (s_provider.ShouldLog(PSLevel.Informational, PSKeyword.Cmdlets | PSKeyword.UseAlwaysAnalytic, PSChannel.Analytic))
             {
                 LogContext logContext = getLogContext();
                 StringBuilder payload = PayloadBuilder;

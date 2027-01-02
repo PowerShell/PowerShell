@@ -183,7 +183,7 @@ namespace System.Management.Automation.Tracing
         // use flags that are not consistent with the event definition.
         // To ensure filtering of analytic events is consistent, both keyword and channel
         // filtering is performed to suppress analytic events.
-        private bool ShouldLog(PSLevel level, PSKeyword keywords, PSChannel channel)
+        internal bool ShouldLog(PSLevel level, PSKeyword keywords, PSChannel channel)
         {
             return (_channelFilter & (ulong)channel) != 0
                 && IsEnabled(level, keywords);
