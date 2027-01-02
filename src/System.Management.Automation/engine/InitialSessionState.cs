@@ -49,8 +49,8 @@ namespace System.Management.Automation.Runspaces
             {
                 // Language-mode selection waits for the policy query to finish.
                 _ = SystemPolicy.GetSystemLockdownPolicy();
-                // Amsi initialize can also be a little slow.
-                AmsiUtils.WinScanContent(content: string.Empty, sourceMetadata: string.Empty, warmUp: true);
+                // Amsi initialization can also be quite slow.
+                AmsiUtils.WarmUp();
             });
 #endif
             // Initialize the types 'Compiler', 'CachedReflectionInfo', and 'ExpressionCache'.
